@@ -35,7 +35,7 @@ PANGEA Desktop 是一个面向源码分析与测试设计的工作台。你提�
 
 若出现 **配置模型与 API** 引导，可以点击 **打开模型与 API 设置**。已经准备好外部 Agent、暂时只做源码分析时，也可以选择 **稍后配置**，先加入源码。
 
-本指南对应的 Windows 便携版将源码副本、任务和报告放在**程序目录下的 `launch-root\pangea-data`**。例如上述安装位置对应 `D:\Apps\PANGEA Desktop\launch-root\pangea-data`。`%APPDATA%\pangea-desktop` 还保存应用配置和升级记录。保留数据时需要同时考虑这两处；开发模式或专用测试入口的工作区可能另有位置。
+本指南对应的 Windows 便携版将源码副本、任务和报告放在**程序目录下的 `launch-root\pangea-data`**（例如上述安装位置对应 `D:\Apps\PANGEA Desktop\launch-root\pangea-data`）。经历应用内零拷贝升级后，真实的 `launch-root` 与 `local-skills` 会持久化在安装目录同级的 `pangea-data-<路径哈希>` 目录中，并通过目录联接点挂载回程序目录；`%APPDATA%\pangea-desktop` 保存应用配置、Harness profile 和升级记录。备份或迁移数据时需同时关注程序目录下的 `launch-root`（或同级 `pangea-data-*`）与 `%APPDATA%\pangea-desktop`；清理旧目录时切勿使用 PowerShell 5.1 的 `Remove-Item -Recurse` 穿透联接点，应使用资源管理器或 `cmd /c rd /s /q`；开发模式或专用测试入口的工作区可能另有位置。
 
 ### 先认识几个入口
 
@@ -644,9 +644,9 @@ git -C "D:\Code\storage" status --short
 3. 点击 **安装并重启**，等待应用重新打开。
 4. 回到工作台，确认任务和历史结果仍可读取。
 
-补丁包要求当前安装版本与它的基线匹配。当前升级入口要求源版本至少为 **2.1.23**。若提示版本不匹配，使用适用的完整包；若为 **2.1.22 或更早版本**，在独立目录安装完整包并保留旧目录及用户数据。独立安装有独立的工作区，不能假定新程序会自动显示旧任务。
+补丁包要求当前安装版本与它的基线匹配。当前升级入口要求源版本至少为 **3.0.24**。若提示版本不匹配，使用适用的完整包；若为 **3.0.23 或更早版本**，在独立目录安装完整包并保留旧目录及用户数据。独立安装有独立的工作区，不能假定新程序会自动显示旧任务。
 
-当前受支持的应用内升级会复制 `launch-root` 等用户目录，再切换程序目录。升级完成后仍需核对仓库列表、历史任务和报告。手动重新解压完整包时，完整保留旧安装目录中的 `launch-root` 与 `%APPDATA%\pangea-desktop`，在确认数据迁移和历史结果可读前不要删除旧目录。
+当前受支持的应用内升级会将 `launch-root` 和 `local-skills` 零拷贝迁入安装目录同级的 `pangea-data-<路径哈希>`，并通过目录联接点挂载回新版程序目录。升级完成后仍需核对仓库列表、历史任务和报告。若手动解压新版到**新路径**，需从同级 `pangea-data-<路径哈希>\launch-root`（或未迁移过的旧安装目录 `launch-root`）与 `local-skills` 复制真实数据目录，同时保留 `%APPDATA%\pangea-desktop`；切勿直接对含联接点的旧目录执行 PowerShell 5.1 `Remove-Item -Recurse`，在确认数据迁移和历史结果可读前不要删除旧目录或同级 `pangea-data-*`。
 
 ## 第一次使用完成检查
 

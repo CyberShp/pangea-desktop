@@ -15,8 +15,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: { getPath: mocks.getPath, getVersion: () => '1.0.4', isPackaged: true, quit: vi.fn() },
   BrowserWindow: { getFocusedWindow: () => undefined, getAllWindows: () => [] },
-  dialog: { showOpenDialog: mocks.showOpenDialog },
-  ipcMain: { handle: vi.fn() }
+  dialog: { showOpenDialog: mocks.showOpenDialog, showMessageBox: vi.fn() },
+  ipcMain: { handle: vi.fn() },
+  shell: { openPath: vi.fn(async () => '') }
 }))
 vi.mock('../src/main/update/update-capability', () => ({ canImportPortableUpdate: () => true }))
 vi.mock('../src/main/update/portable-package-validator', () => ({ stagePortablePackage: mocks.stagePortablePackage }))

@@ -16,6 +16,7 @@ export interface PendingPortableTransaction {
   state: string
   plan: Record<string, unknown>
   healthMarker?: string
+  planMissing?: boolean
   targetVersion: string
   newVersionStarted: boolean
   workerPid?: number
@@ -55,8 +56,42 @@ export async function readPendingPortableTransaction(
   if (['committed', 'restored'].includes(record.state)) return undefined
   if (!PENDING_STATES.has(record.state) || typeof record.plan_path !== 'string' || !isAbsolute(record.plan_path)
     || typeof record.target_version !== 'string' || !record.target_version) throw new Error('无法识别未完成的升级事务，请保留备份并查看升级日志。')
-  const updates = await realpath(join(userData, 'updates'))
-  if ((await lstat(record.plan_path)).isSymbolicLink()) throw new Error('升级恢复计划不能是符号链接。')
+  const updatesRaw = join(userData, 'updates')
+  const updates = await realpath(updatesRaw).catch(async error => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return join(await realpath(userData).catch(() => resolve(userData)), 'updates')
+    }
+    throw error
+  })
+  const resolvedPlan = await canonicalizeExistingPrefix(record.plan_path)
+  const relCheck = relative(updates, resolvedPlan)
+  if (!relCheck || relCheck.startsWith('..') || isAbsolute(relCheck)) throw new Error('升级恢复计划不在当前用户的升级目录中。')
+  let planExists = true
+  try {
+    const preInfo = await lstat(record.plan_path)
+    if (preInfo.isSymbolicLink()) throw new Error('升级恢复计划不能是符号链接。')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') planExists = false
+    else throw error
+  }
+  if (!planExists) {
+    const plan: Record<string, unknown> = {
+      schema_version: 2,
+      install_root: location.installRoot,
+      executable_name: basename(process.execPath),
+      expected_version: record.target_version,
+      package_path: join(updates, 'missing-package.zip'),
+      expected_size: 0,
+      expected_sha256: ''
+    }
+    return {
+      ...location, planPath: resolvedPlan, state: record.state, plan, healthMarker: undefined, planMissing: true,
+      targetVersion: record.target_version,
+      newVersionStarted: record.new_version_started === true,
+      workerPid: Number.isSafeInteger(record.worker_pid) && record.worker_pid > 0 ? record.worker_pid : undefined,
+      workerStartedAt: typeof record.worker_started_at === 'string' ? record.worker_started_at : undefined
+    }
+  }
   const planPath = await realpath(record.plan_path)
   const child = relative(updates, planPath)
   if (!child || child.startsWith('..') || isAbsolute(child)) throw new Error('升级恢复计划不在当前用户的升级目录中。')
@@ -83,6 +118,23 @@ export async function readPendingPortableTransaction(
   }
 }
 
+async function canonicalizeExistingPrefix(targetPath: string): Promise<string> {
+  let current = resolve(targetPath)
+  const suffix: string[] = []
+  while (true) {
+    try {
+      const base = await realpath(current)
+      return suffix.length ? join(base, ...suffix.reverse()) : base
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      const parent = dirname(current)
+      if (parent === current) return resolve(targetPath)
+      suffix.push(basename(current))
+      current = parent
+    }
+  }
+}
+
 export interface PortableHealthLaunchIdentity {
   workerPid: number
   workerStartedAt: string
@@ -94,12 +146,18 @@ const execFileAsync = promisify(execFile)
 async function inspectPortableHealthLaunch(workerPid: number): Promise<PortableHealthLaunchIdentity> {
   // The updater creates Desktop directly with CreateProcessW. Match both the
   // live worker's creation time and this child's actual parent, not a reused PID.
-  const script = `$ErrorActionPreference='Stop'; [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false); $worker=Get-Process -Id ${workerPid} -ErrorAction Stop; $child=Get-CimInstance Win32_Process -Filter 'ProcessId = ${process.pid}' -ErrorAction Stop; if (-not $child) { throw 'Desktop identity unavailable' }; @{workerPid=$worker.Id; workerStartedAt=$worker.StartTime.ToUniversalTime().ToString('o'); parentPid=[int]$child.ParentProcessId; executable=[string]$child.ExecutablePath} | ConvertTo-Json -Compress`
+  const script = `$ErrorActionPreference='Stop'; [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false); $worker=Get-Process -Id ${workerPid} -ErrorAction Stop; @{workerPid=$worker.Id; workerStartedAt=$worker.StartTime.ToUniversalTime().ToString('o')} | ConvertTo-Json -Compress`
   const { stdout } = await execFileAsync('powershell.exe', [
     '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')
-  ], { windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024,
+  ], { windowsHide: true, timeout: 25_000, maxBuffer: 64 * 1024,
     env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'psmodulepath')) })
-  return JSON.parse(stdout.replace(/^\uFEFF/, '').trim()) as PortableHealthLaunchIdentity
+  const worker = JSON.parse(stdout.replace(/^\uFEFF/, '').trim()) as { workerPid: number; workerStartedAt: string }
+  return {
+    workerPid: worker.workerPid,
+    workerStartedAt: worker.workerStartedAt,
+    parentPid: process.ppid,
+    executable: process.execPath
+  }
 }
 
 /** A command-line marker alone never bypasses interrupted-transaction recovery. */

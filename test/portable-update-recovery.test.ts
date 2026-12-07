@@ -80,3 +80,30 @@ it('rejects a plan health marker that escapes the active user profile', async ()
   }))
   await expect(readPendingPortableTransaction(f.install, f.userData)).rejects.toThrow('健康标记不在当前用户')
 })
+
+it('tolerates a cleaned plan_path inside the user updates directory with a synthetic recovery plan', async () => {
+  const f = await fixture()
+  await rm(join(f.userData, 'updates'), { recursive: true, force: true })
+  const pending = await readPendingPortableTransaction(f.install, f.userData)
+  expect(pending).toMatchObject({
+    state: 'original_move_pending',
+    planMissing: true,
+    healthMarker: undefined,
+    targetVersion: '2.0.14',
+    plan: {
+      schema_version: 2,
+      install_root: f.record.install_root,
+      expected_version: '2.0.14',
+      expected_size: 0,
+      expected_sha256: ''
+    }
+  })
+})
+
+it('still rejects a missing plan_path that escapes the user updates directory', async () => {
+  const f = await fixture()
+  f.record.plan_path = join(f.userData, 'escaped-missing.json')
+  await f.save()
+  await expect(readPendingPortableTransaction(f.install, f.userData)).rejects.toThrow('不在当前用户')
+})
+

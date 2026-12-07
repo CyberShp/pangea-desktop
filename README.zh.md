@@ -27,7 +27,7 @@ dist\pangea-desktop-<version>-from-<base-version>-windows-x64.patch.zip
 dist\pangea-desktop-<version>-from-<base-version>-windows-x64.patch.zip.sha256
 ```
 
-把 ZIP 解压到可写目录，直接运行 `PANGEA Desktop.exe`。应用数据始终保存在 `%APPDATA%\pangea-desktop`，替换程序目录不会删除工作区和 Run。首次 PC 验证见 [`docs/windows-validation.md`](./docs/windows-validation.md)。
+把 ZIP 解压到可写目录，直接运行 `PANGEA Desktop.exe`。便携版工作区默认位于程序目录下的 `launch-root`（经历应用内零拷贝升级后，真实数据持久化在安装目录同级的 `pangea-data-<路径哈希>` 目录，并通过目录联接点挂载回程序目录的 `launch-root` 与 `local-skills`）；`%APPDATA%\pangea-desktop` 保存应用配置、Harness profile 与升级记录。备份或迁移时请一并关注同级 `pangea-data-*`，清理旧目录时切勿使用 PowerShell 5.1 的 `Remove-Item -Recurse`（会穿透联接点误删持久数据），请使用资源管理器或 `cmd /c rd /s /q`。首次 PC 验证见 [`docs/windows-validation.md`](./docs/windows-validation.md)。
 
 ## DSH 内导包升级
 
@@ -40,6 +40,7 @@ dist\pangea-desktop-<version>-from-<base-version>-windows-x64.patch.zip.sha256
 ## 运行目录
 
 - 产品 Runtime：解压目录下的 `resources\pangea-runtime` 和 `resources\pangea-python`。
-- 可写产品工作区：`%APPDATA%\pangea-desktop\launch-root`。
-- 待分析仓库：`%APPDATA%\pangea-desktop\launch-root\pangea-data\repositories`。
-- Run、资产和报告：`%APPDATA%\pangea-desktop\launch-root\pangea-data`。
+- 可写产品工作区：程序目录下的 `launch-root`（升级后真实数据位于安装目录同级的 `pangea-data-<路径哈希>\launch-root`，并通过目录联接点挂载；本地技能目录 `local-skills` 同理）。
+- 待分析仓库：`launch-root\pangea-data\repositories`。
+- Run、资产和报告：`launch-root\pangea-data`。
+- 应用配置、Harness profile 与升级记录：`%APPDATA%\pangea-desktop`。

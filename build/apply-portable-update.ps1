@@ -304,6 +304,35 @@ function Get-PortableProtectedInventory {
     # with that tree. Never delete from the live installation during preflight.
     Write-UpdateLog ('安装目录清单外条目不迁入新版，将在新版健康检查通过后随旧版本备份删除；数量：' + $UnknownCount + '；示例（最多20项）：' + ($Unknown -join '；'))
   }
+  if ($MoveUserData) {
+    $DataContext = Get-PortableTransactionContext $InstallRoot
+    $ExistingReceipt = Read-PortableDataReceipt $DataContext
+    if ($ExistingReceipt) {
+      $Data = Get-PortableDataContext $DataContext
+      foreach ($ReceiptEntry in $ExistingReceipt.entries) {
+        $SourcePath = Join-Path $InstallRoot $ReceiptEntry.name
+        $TargetPath = Join-Path $Data.Root $ReceiptEntry.name
+        $SourceAttrs = [PangeaPortableFileIO]::Attributes($SourcePath)
+        $TargetAttrs = [PangeaPortableFileIO]::Attributes($TargetPath)
+        $SourceExists = $SourceAttrs -ne [uint32]::MaxValue
+        $TargetExists = $TargetAttrs -ne [uint32]::MaxValue
+        if ((-not $SourceExists) -and (-not $TargetExists)) {
+          throw "检测到残留的用户数据迁移回执，但原数据目录与外部数据目录均不存在：$($ReceiptEntry.name)（回执：$($Data.Receipt)；外部目录：$TargetPath；安装内目录：$SourcePath）。升级在创建新事务前已中止，请先确认用户数据位置或清理残留的隐藏事务文件后再试。"
+        }
+        if ($TargetExists -and ([PangeaPortableFileIO]::DirectoryIdentity($TargetPath, $false) -ne $ReceiptEntry.identity)) {
+          throw "外部持久用户数据目录身份与回执不匹配：$TargetPath（回执：$($Data.Receipt)）。升级在创建新事务前已中止，所有数据均已保留。"
+        }
+        if ((-not $TargetExists) -and $SourceExists) {
+          if (($SourceAttrs -band 0x400) -eq 0 -and ([PangeaPortableFileIO]::DirectoryIdentity($SourcePath, $false) -ne $ReceiptEntry.identity)) {
+            throw "安装目录内的 $($ReceiptEntry.name) 与已有迁移回执身份不匹配（回执：$($Data.Receipt)）。若您曾重装程序目录，请先备份数据并移除旧隐藏回执文件后再升级。"
+          }
+        }
+        if ($TargetExists -and $SourceExists -and (($SourceAttrs -band 0x400) -eq 0)) {
+          throw "检测到安装目录内存在真实目录 $SourcePath，同时外部持久数据目录 $TargetPath 也已存在（回执：$($Data.Receipt)）。为防止覆盖任一侧数据，升级在创建新事务前已中止，请先合并或备份其中一侧数据后再试。"
+        }
+      }
+    }
+  }
   return [pscustomobject]@{UserBytes=$UserBytes;UserCount=$UserCount}
 }
 
@@ -526,14 +555,18 @@ function Resume-PortableDataMigration {
   if (-not $Receipt) { return }
   Initialize-PortableFileIO
   $Data=Get-PortableDataContext $Context
-  [PangeaPortableFileIO]::EnsureDirectory($Data.Root)
   foreach ($Entry in $Receipt.entries) {
     $Source=Join-Path $OriginalRoot $Entry.name
     $Target=Join-Path $Data.Root $Entry.name
     Assert-PortableTransactionPath $Target
     if ([PangeaPortableFileIO]::Attributes($Target) -eq [uint32]::MaxValue) {
+      $SourceAttrs=[PangeaPortableFileIO]::Attributes($Source)
+      if ($SourceAttrs -eq [uint32]::MaxValue) {
+        throw "无法恢复用户数据目录 $($Entry.name)：安装目录（$Source）与外部数据目录（$Target）均不存在，但迁移回执仍存在（$($Data.Receipt)）。所有现有目录与事务已保留。"
+      }
       Assert-PortableTransactionPath $Source
       if ([PangeaPortableFileIO]::DirectoryIdentity($Source,$false) -ne $Entry.identity) { throw "Migration source identity changed: $Source. All data retained." }
+      [PangeaPortableFileIO]::EnsureDirectory($Data.Root)
       # Same-volume MoveFile has no copy fallback. A directory held without
       # FILE_SHARE_DELETE fails without modifying either copy or killing writers.
       [PangeaPortableFileIO]::MoveDirectory($Source,$Target)
@@ -763,7 +796,7 @@ function Restore-UpdateProfileSnapshot {
   $Snapshot = Assert-UpdateProfilePath $SnapshotRoot
   $ManifestPath = Join-Path $Snapshot 'profile.json'
   $Manifest = [Text.Encoding]::UTF8.GetString((Read-UpdateProfileBytes $ManifestPath)) | ConvertFrom-Json
-  if ($Manifest.schema_version -ne 1 -or [string]$Manifest.user_data_root -cne $UserRoot) { throw 'Profile snapshot identity does not match this user data directory.' }
+  if ($Manifest.schema_version -ne 1 -or [string]$Manifest.user_data_root -ine $UserRoot) { throw 'Profile snapshot identity does not match this user data directory.' }
   $Allowed = @(Get-UpdateProfileFiles)
   if (@($Manifest.files).Count -ne $Allowed.Count) { throw 'Profile snapshot has an incomplete file list.' }
   $Validated = @(); $Seen = @{}; $TotalBytes = [long]0
@@ -2160,7 +2193,7 @@ public static class PangeaPortableFileIO {
       try {
         System.Threading.Tasks.Parallel.For(0,paths.Length,options,delegate(int index) {
           string source=Child(baseRoot,paths[index]), target=Child(destination,paths[index]);
-          if(!IsFile(source)) throw new IOException("Base package is missing unchanged file: "+paths[index]);
+          if(!IsFile(source)) throw new IOException("Base package is missing unchanged file: "+paths[index]+"（安装目录缺少未变更的出厂文件，无法使用增量补丁升级，请下载或导入完整安装包升级）");
           if(copyOnly) { Copy(source,target); Verify(target,sizes[index],hashes[index],paths[index]); }
           else if(Reuse(source,target,sizes[index],hashes[index],paths[index])) System.Threading.Interlocked.Increment(ref linked);
         });
@@ -2188,10 +2221,10 @@ public static class PangeaPortableFileIO {
     // This handle denies concurrent writes/deletion while verification and link
     // creation bind the candidate to the exact bytes just checked.
     using(var input=Open(source,false)) {
-      if(input.Length!=size) throw new IOException("Patched file size mismatch: "+relative);
+      if(input.Length!=size) throw new IOException("Patched file size mismatch: "+relative+"（安装目录中的出厂文件已被修改，无法使用增量补丁升级，请下载或导入完整安装包升级）");
       using(var sha=SHA256.Create()) {
         string actual=BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
-        if(actual!=hash) throw new IOException("Patched file hash mismatch: "+relative);
+        if(actual!=hash) throw new IOException("Patched file hash mismatch: "+relative+"（安装目录中的出厂文件已被修改，无法使用增量补丁升级，请下载或导入完整安装包升级）");
       }
       string destination=Extended(target);
       EnsureExtendedDirectory(Parent(destination));
@@ -2224,10 +2257,10 @@ public static class PangeaPortableFileIO {
   }
   public static void Verify(string path, long size, string hash, string relative) {
     using (FileStream input = Open(path, false)) {
-      if (input.Length != size) throw new IOException("Patched file size mismatch: " + relative);
+      if (input.Length != size) throw new IOException("Patched file size mismatch: " + relative + "（安装目录中的出厂文件已被修改，无法使用增量补丁升级，请下载或导入完整安装包升级）");
       using (SHA256 sha = SHA256.Create()) {
         string actual = BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
-        if (!String.Equals(actual, hash, StringComparison.Ordinal)) throw new IOException("Patched file hash mismatch: " + relative);
+        if (!String.Equals(actual, hash, StringComparison.Ordinal)) throw new IOException("Patched file hash mismatch: " + relative + "（安装目录中的出厂文件已被修改，无法使用增量补丁升级，请下载或导入完整安装包升级）");
       }
     }
   }
@@ -2661,6 +2694,12 @@ function Read-PortableUpdateTransaction {
   $Workspace = [IO.Path]::GetFullPath([string]$Transaction.workspace)
   if ([IO.Path]::GetDirectoryName($Workspace) -ine $Context.Parent -or [IO.Path]::GetFileName($Workspace) -notmatch '^p-up-[1-9][0-9]*$') { throw 'The interrupted update workspace is outside its reserved location.' }
   foreach ($Path in @($Workspace, (Join-Path $Workspace 'old'), (Join-Path $Workspace 'new'), (Join-Path $Workspace 'failed'), (Join-Path $Workspace 'profile'))) { Assert-PortableTransactionPath $Path }
+  if ($Transaction.state -in @('preparing', 'candidate_ready') -and (-not [IO.Directory]::Exists($Workspace)) -and (-not [IO.File]::Exists($Workspace))) {
+    if (Test-PortableRootIdentity $Context.InstallRoot $Transaction.base_identity) {
+      Write-UpdateLog "pre-switch workspace already absent while base installation is intact: $Workspace"
+      return $Transaction
+    }
+  }
   $OwnerPath = Join-Path $Workspace '.pangea-update-owner.json'
   Assert-PortableTransactionPath $OwnerPath
   if (-not [IO.File]::Exists($OwnerPath)) { throw "中断升级的工作区归属记录缺失，无法自动恢复。状态：$($Transaction.state)；事务：$($Context.Journal)；归属记录：$OwnerPath。所有版本目录保持不变。" }
@@ -2688,7 +2727,38 @@ function Restore-PortableUpdateTransaction {
   }
   $DataSource=if ([IO.Directory]::Exists($Old)) { $Old } else { $Root }
   if (-not (Test-PortableRootIdentity $DataSource $Transaction.base_identity)) { throw 'Original installation identity changed before data recovery; all data retained.' }
-  Resume-PortableDataMigration $Context $DataSource
+  if (-not [IO.Directory]::Exists($Old)) {
+    try {
+      Resume-PortableDataMigration $Context $DataSource
+    } catch {
+      $MigrationError = $_
+      Initialize-PortableFileIO
+      $Data = Get-PortableDataContext $Context
+      $MovedToExternal = $false
+      $HasJunctionInRoot = $false
+      foreach ($Name in @('launch-root', 'local-skills')) {
+        if ([PangeaPortableFileIO]::Attributes((Join-Path $Data.Root $Name)) -ne [uint32]::MaxValue) { $MovedToExternal = $true }
+        $RootAttrs = [PangeaPortableFileIO]::Attributes((Join-Path $Root $Name))
+        if ($RootAttrs -ne [uint32]::MaxValue -and ($RootAttrs -band 0x400) -ne 0) { $HasJunctionInRoot = $true }
+      }
+      if (-not $MovedToExternal -and -not $HasJunctionInRoot) {
+        Write-UpdateLog "pre-switch data migration aborted during rollback; original installation and in-place directories retained: $($MigrationError.Exception.Message)"
+        if ([IO.File]::Exists($Data.Receipt)) {
+          Assert-PortableTransactionPath $Data.Receipt
+          [IO.File]::Move($Data.Receipt, "$($Data.Receipt).aborted-$([guid]::NewGuid().ToString('N')).bak")
+        }
+        if ([IO.Directory]::Exists($Data.Root)) {
+          Assert-PortableTransactionPath $Data.Root
+          try { [IO.Directory]::Delete($Data.Root, $false) }
+          catch { Write-UpdateLog "Retained non-empty or busy external data root during pre-switch rollback: $($Data.Root) ($($_.Exception.Message))" }
+        }
+      } else {
+        throw
+      }
+    }
+  } else {
+    Resume-PortableDataMigration $Context $DataSource
+  }
   if ([IO.Directory]::Exists($Old)) {
     if (-not (Test-PortableRootIdentity $Old $Transaction.base_identity)) { throw 'Original backup identity does not match; all directories have been preserved.' }
     if ([IO.Directory]::Exists($Root)) {
@@ -2956,8 +3026,9 @@ try {
   }
   $Restored = $false
   $Rollback=if ($Transaction) { 'failed' } else { 'not_needed' }
+  try { Stop-PortableOwnedWriters -InstallRoot $InstallRoot }
+  catch { Write-UpdateLog "Writer cleanup before rollback did not complete; proceeding with directory rollback: $($_.Exception.Message)" }
   try {
-    Stop-PortableOwnedWriters -InstallRoot $InstallRoot
     if ($Transaction) {
       $Transaction=Restore-PortableUpdateTransaction $TransactionContext $Transaction $UserDataRoot
       $Restored=$true; $Rollback='restored'

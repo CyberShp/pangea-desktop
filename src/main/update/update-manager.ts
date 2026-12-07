@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, type OpenDialogOptions } from 'electron'
 import type { UpdateInstallResult, UpdateStatus } from '../../shared/contracts'
 import { stagePortablePackage, type StagedPortablePackage } from './portable-package-validator'
 import { isPortablePatchArchive, PortablePatchBaseVersionMismatch, stagePortablePatch, type StagedPortablePatch } from './portable-patch-validator'
@@ -169,32 +169,62 @@ async function runOnlineUpdate(manual: boolean, download: boolean): Promise<Upda
  * can proceed while a new version is awaiting its health confirmation. */
 export async function handleInterruptedPortableUpdate(healthMarker?: string): Promise<boolean> {
   if (!app.isPackaged || process.platform !== 'win32') return false
-  const pending = await readPendingPortableTransaction(dirname(process.execPath), app.getPath('userData'))
-  if (!pending) return false
-  if (await isAuthorizedPortableHealthLaunch(pending, healthMarker, app.getVersion())) return false
-  const result = await dialog.showMessageBox({
-    type: 'warning', title: '上次升级尚未完成',
-    message: '检测到未完成的版本切换，需要先恢复工作台。',
-    detail: '若升级窗口仍在运行，请等待它完成。恢复操作会先检查升级是否仍在进行，并保留原版本和用户数据。',
-    buttons: ['恢复上次升级', '退出'], defaultId: 0, cancelId: 1, noLink: true
-  })
-  if (result.response === 0) {
-    const updateRoot = await mkdtemp(join(app.getPath('userData'), 'updates', 'run-'))
-    const helperPath = join(updateRoot, 'apply-update.ps1')
-    const planPath = join(updateRoot, 'update-plan.json')
-    await copyFile(join(process.resourcesPath, 'update', 'apply-portable-update.ps1'), helperPath)
-    await writeFile(planPath, JSON.stringify({
-      ...pending.plan, schema_version: 2, parent_pid: process.pid,
-      handoff_required: true, allow_owned_process_cleanup: true,
-      user_data_root: app.getPath('userData'),
-      health_marker: join(updateRoot, 'healthy.json'),
-      log_path: join(updateRoot, 'apply-update.log'),
-      result_path: join(app.getPath('userData'), 'updates', LAST_UPDATE_RESULT)
-    }, null, 2), 'utf8')
-    await launchPortableHelper(helperPath, planPath, { requireUiReady: true, recoverOnly: true })
+  const updatesDir = join(app.getPath('userData'), 'updates')
+  try {
+    const pending = await readPendingPortableTransaction(dirname(process.execPath), app.getPath('userData'))
+    if (!pending) return false
+    if (await isAuthorizedPortableHealthLaunch(pending, healthMarker, app.getVersion())) return false
+    const preSwitchIntact = pending.state === 'preparing' || pending.state === 'candidate_ready'
+    const result = await dialog.showMessageBox(preSwitchIntact
+      ? {
+          type: 'warning', title: '上次升级尚未完成',
+          message: '检测到未完成的升级准备操作，原版本程序目录尚未切换。',
+          detail: '若升级窗口仍在运行，请等待它完成。您可以选择恢复上次升级，或直接打开当前版本继续使用。',
+          buttons: ['恢复上次升级', '直接打开当前版本', '退出'], defaultId: 0, cancelId: 2, noLink: true
+        }
+      : {
+          type: 'warning', title: '上次升级尚未完成',
+          message: '检测到未完成的版本切换，需要先恢复工作台。',
+          detail: '若升级窗口仍在运行，请等待它完成。恢复操作会先检查升级是否仍在进行，并保留原版本和用户数据。',
+          buttons: ['恢复上次升级', '打开升级日志目录', '退出'], defaultId: 0, cancelId: 2, noLink: true
+        })
+    if (result.response === 0) {
+      await mkdir(updatesDir, { recursive: true })
+      const updateRoot = await mkdtemp(join(updatesDir, 'run-'))
+      const helperPath = join(updateRoot, 'apply-update.ps1')
+      const planPath = join(updateRoot, 'update-plan.json')
+      await copyFile(join(process.resourcesPath, 'update', 'apply-portable-update.ps1'), helperPath)
+      await writeFile(planPath, JSON.stringify({
+        ...pending.plan, schema_version: 2, parent_pid: process.pid,
+        handoff_required: true, allow_owned_process_cleanup: true,
+        user_data_root: app.getPath('userData'),
+        health_marker: join(updateRoot, 'healthy.json'),
+        log_path: join(updateRoot, 'apply-update.log'),
+        result_path: join(updatesDir, LAST_UPDATE_RESULT)
+      }, null, 2), 'utf8')
+      await launchPortableHelper(helperPath, planPath, { requireUiReady: true, recoverOnly: true })
+    } else if (result.response === 1) {
+      if (preSwitchIntact) {
+        console.warn('[portable-updater] user bypassed pre-switch interrupted transaction', pending.state, pending.journalPath)
+        return false
+      }
+      await shell.openPath(updatesDir).catch(() => {})
+    }
+    app.quit()
+    return true
+  } catch (error) {
+    const result = await dialog.showMessageBox({
+      type: 'error', title: '升级恢复遇到问题',
+      message: '无法自动完成上次升级的恢复检查。',
+      detail: `${errorMessage(error)}\n\n升级日志目录：${updatesDir}`,
+      buttons: ['打开升级日志目录', '退出'], defaultId: 0, cancelId: 1, noLink: true
+    }).catch(() => ({ response: 1 }))
+    if (result.response === 0) {
+      await shell.openPath(updatesDir).catch(() => {})
+    }
+    app.quit()
+    return true
   }
-  app.quit()
-  return true
 }
 
 export async function importPortableUpdatePackage(): Promise<UpdateStatus> {
