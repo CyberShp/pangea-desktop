@@ -51,6 +51,14 @@ public static class PangeaUpdateHandles {
   $Job=[pscustomobject]@{Worker=$Worker}
   $Job | Add-Member -MemberType ScriptMethod -Name Dispose -Value { if (-not $this.Worker.HasExited) { $this.Worker.Kill(); $null=$this.Worker.WaitForExit(5000) } }
   $script:HandleServerState=[pscustomobject]@{Process=$Worker; Job=$Job; Errors=$Worker.StandardError.ReadToEndAsync(); Sequence=0}
+  $WarmupJson=ConvertTo-Json -InputObject @{sequence=0; action='warmup'} -Compress
+  $WarmupBytes=[Text.Encoding]::ASCII.GetBytes([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($WarmupJson))+"`n")
+  $Worker.StandardInput.BaseStream.Write($WarmupBytes,0,$WarmupBytes.Length)
+  $Worker.StandardInput.BaseStream.Flush()
+  $WarmupRead=$Worker.StandardOutput.ReadLineAsync()
+  if (-not $WarmupRead.Wait(10000) -or $null -eq $WarmupRead.Result) { throw 'Fixture warmup request did not reply' }
+  $WarmupReply=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($WarmupRead.Result)) | ConvertFrom-Json
+  if ($WarmupReply.error -or [long]$WarmupReply.sequence -ne 0 -or @($WarmupReply.holders).Count -ne 0 -or $WarmupReply.stats -ne 'warmup') { throw 'Fixture warmup reply contract mismatch' }
 }
 try {
   $First=@(Get-UpdateLockHolders 'C:\测试 [1]\source')
@@ -59,21 +67,13 @@ try {
   if ($First.Count -ne 1 -or $First[0].Path -cne 'C:\测试 [1]\source' -or $Second[0].Path -cne 'D:\other') { throw 'Protocol corrupted path or returned stale result' }
   if ($script:Starts -ne 1 -or $script:HandleServerState.Process.Id -ne $WorkerId -or $script:HandleServerState.Sequence -ne 2) { throw 'Worker was not reused' }
   Write-Output 'PASS: real pipe requests reuse one compiled worker and preserve Unicode literal paths'
-  $WarmupJson=ConvertTo-Json -InputObject @{sequence=0; action='warmup'} -Compress
-  $WarmupBytes=[Text.Encoding]::ASCII.GetBytes([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($WarmupJson))+"`n")
-  $script:HandleServerState.Process.StandardInput.BaseStream.Write($WarmupBytes,0,$WarmupBytes.Length)
-  $script:HandleServerState.Process.StandardInput.BaseStream.Flush()
-  $WarmupRead=$script:HandleServerState.Process.StandardOutput.ReadLineAsync()
-  if (-not $WarmupRead.Wait(5000) -or $null -eq $WarmupRead.Result) { throw 'Warmup request did not reply' }
-  $WarmupReply=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($WarmupRead.Result)) | ConvertFrom-Json
-  if ($WarmupReply.error -or [long]$WarmupReply.sequence -ne 0 -or @($WarmupReply.holders).Count -ne 0 -or $WarmupReply.stats -ne 'warmup') { throw 'Warmup reply contract mismatch' }
   Write-Output 'PASS: warmup action compiles inspector without running a scan'
   $Failed=$false
   try { $null=Get-UpdateLockHolders 'timeout' -TimeoutMilliseconds 100 } catch { $Failed=$true }
   if (-not $Failed -or $script:HandleServerState) { throw 'Timeout must discard worker and pending response' }
   if (Get-Process -Id $WorkerId -ErrorAction SilentlyContinue) { throw 'Timed out worker remained alive' }
   Write-Output 'PASS: timeout terminates owned worker and invalidates pending response'
-  $script:StartDelayMs=250
+  $script:StartDelayMs=300
   try {
     $ColdStart=@(Get-UpdateLockHolders 'C:\cold-start' -TimeoutMilliseconds 150)
     if ($ColdStart.Count -ne 1 -or $ColdStart[0].Path -cne 'C:\cold-start') { throw 'Cold start delay stole the scan timeout budget' }
