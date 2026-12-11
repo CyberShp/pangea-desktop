@@ -21,6 +21,7 @@ $script:ConfirmationCount=0
 $HolderProcess=$null
 $SecondHolderProcess=$null
 $UnrelatedProcess=$null
+$PipeHolderProcess=$null
 function Confirm-UpdateHolderBatchStop {
   param([object[]]$Holders, [bool]$IncludesExplorer)
   $script:ConfirmationCount++
@@ -62,6 +63,28 @@ try {
   Write-Output 'PASS: resident helper does not retain a CWD handle on the control directory'
   Write-Output 'PASS: zero holders return an empty pipeline, not a nested empty JSON array'
   $InspectorPid=$script:HandleServerState.Process.Id
+  # Start an unrelated process blocked inside a synchronous NamedPipe ReadByte()
+  # call to prove per-handle timeout/cancellation prevents deadlocking Scan().
+  $PipeName='pangea-sync-pipe-' + [guid]::NewGuid().ToString('N')
+  $PipeReady=Join-Path $Root 'pipe.ready'
+  $PipeCode=@"
+Add-Type -AssemblyName System.Core
+`$server = New-Object System.IO.Pipes.NamedPipeServerStream('$PipeName', [System.IO.Pipes.PipeDirection]::InOut, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::Asynchronous)
+`$client = New-Object System.IO.Pipes.NamedPipeClientStream('.', '$PipeName', [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::None)
+`$wait = `$server.BeginWaitForConnection(`$null, `$null)
+`$client.Connect(5000)
+`$server.EndWaitForConnection(`$wait)
+[IO.File]::WriteAllText('$($PipeReady.Replace("'","''"))','ready')
+`$null = `$client.ReadByte()
+"@
+  $PipeEncoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($PipeCode))
+  $PipeHolderProcess=Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList @('-NoProfile','-EncodedCommand',$PipeEncoded) -WorkingDirectory $env:SystemRoot -WindowStyle Hidden -PassThru
+  $PipeDeadline=(Get-Date).AddSeconds(10)
+  while (-not (Test-Path -LiteralPath $PipeReady)) {
+    if ((Get-Date) -ge $PipeDeadline) { throw 'Synchronous pipe fixture did not start.' }
+    Start-Sleep -Milliseconds 50
+  }
+  Start-Sleep -Milliseconds 150
   # This PowerShell executable is outside the installation, but its native CWD
   # holds the installation directory open, reproducing a terminal lock.
   $Code="[IO.File]::WriteAllText('$($Ready.Replace("'","''"))','ready'); Start-Sleep -Seconds 120"
@@ -74,8 +97,12 @@ try {
   }
   $Holders=@(Get-UpdateLockHolders $Installation)
   Assert-ScalarHolderRecords $Holders @($HolderProcess.Id)
-  Write-Output 'PASS: one holder returns one scalar process record'
+  Write-Output 'PASS: one holder returns one scalar process record even with a blocked synchronous named pipe'
   if ($script:HandleServerState.Process.Id -ne $InspectorPid -or $script:HandleServerState.Sequence -lt 2) { throw 'Native handle inspector was not reused' }
+  $LogContent=Get-Content -LiteralPath $LogPath -Raw -Encoding UTF8
+  if ($LogContent -notmatch 'resident handle inspector ready: pid=\d+; startup_ms=\d+') { throw 'Handle inspector startup warmup log is missing.' }
+  if ($LogContent -notmatch 'resident handle scan: sequence=\d+; elapsed_ms=\d+; total=\d+; files=\d+; pids=\d+; opened=\d+; skipped_hung=\d+; abandoned=\d+') { throw 'Handle scan stats log is missing.' }
+  Write-Output 'PASS: handle inspector logs startup warmup and scan statistics separately'
 
   # A single JSON result cannot catch PowerShell 5.1 treating a JSON array as
   # one pipeline item. Two real CWD holders must be returned and classified
@@ -164,6 +191,7 @@ try {
   Write-Output 'PASS: Desktop exit timeout terminates only the original process identity'
 } finally {
   Stop-UpdateHandleServer
+  if ($PipeHolderProcess) { $PipeHolderProcess.Refresh(); if (-not $PipeHolderProcess.HasExited) { $PipeHolderProcess.Kill(); $PipeHolderProcess.WaitForExit() }; $PipeHolderProcess.Dispose() }
   if ($HolderProcess) { $HolderProcess.Refresh(); if (-not $HolderProcess.HasExited) { $HolderProcess.Kill(); $HolderProcess.WaitForExit() }; $HolderProcess.Dispose() }
   if ($SecondHolderProcess) { $SecondHolderProcess.Refresh(); if (-not $SecondHolderProcess.HasExited) { $SecondHolderProcess.Kill(); $SecondHolderProcess.WaitForExit() }; $SecondHolderProcess.Dispose() }
   if ($UnrelatedProcess) { $UnrelatedProcess.Refresh(); if (-not $UnrelatedProcess.HasExited) { $UnrelatedProcess.Kill(); $UnrelatedProcess.WaitForExit() }; $UnrelatedProcess.Dispose() }

@@ -860,11 +860,13 @@ using System.Diagnostics;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Threading;
 public class PangeaHolder {
   public int Id; public long Created; public string Name; public string Executable;
   public string Path; public bool Critical; public bool SameUser; public int Session;
 }
 public static class PangeaUpdateHandles {
+  public static string LastScanStats = "";
   [StructLayout(LayoutKind.Sequential)] struct Entry {
     public IntPtr Object; public UIntPtr ProcessId; public UIntPtr Handle;
     public uint Access; public ushort Trace; public ushort Type; public uint Attributes; public uint Reserved;
@@ -873,6 +875,8 @@ public static class PangeaUpdateHandles {
   [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int id);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
   [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentThread();
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool CancelSynchronousIo(IntPtr thread);
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CreateFile(string path, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
   [DllImport("kernel32.dll")] static extern bool DuplicateHandle(IntPtr process, IntPtr source, IntPtr targetProcess, out IntPtr target, uint access, bool inherit, uint options);
   [DllImport("kernel32.dll")] static extern uint GetFileType(IntPtr handle);
@@ -892,6 +896,133 @@ public static class PangeaUpdateHandles {
     if (path.StartsWith(@"\\?\UNC\")) return @"\\" + path.Substring(8);
     return path.StartsWith(@"\\?\") ? path.Substring(4) : path;
   }
+  sealed class HandlePathProbe : IDisposable {
+    public const int PerHandleTimeoutMs = 200;
+    public const int CancelGraceMs = 50;
+    public const int MaxAbandonedThreads = 32;
+    sealed class Slot {
+      public readonly object Gate = new object();
+      public readonly AutoResetEvent Work = new AutoResetEvent(false);
+      public readonly AutoResetEvent Done = new AutoResetEvent(false);
+      public readonly ManualResetEvent Ready = new ManualResetEvent(false);
+      public readonly StringBuilder Buffer = new StringBuilder(32768);
+      public IntPtr ThreadHandle = IntPtr.Zero;
+      public IntPtr Handle = IntPtr.Zero;
+      public uint Flags = 0;
+      public bool Busy = false;
+      public bool Stop = false;
+      public bool Abandoned = false;
+      public string ResultPath = null;
+      public Thread Worker = null;
+    }
+    Slot current;
+    int abandonedCount;
+    public int AbandonedCount { get { return abandonedCount; } }
+    static void WorkerLoop(object state) {
+      Slot slot = (Slot)state;
+      IntPtr realThread;
+      if (DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), out realThread, 0, false, 2)) {
+        slot.ThreadHandle = realThread;
+      }
+      slot.Ready.Set();
+      try {
+        while (slot.Work.WaitOne()) {
+          IntPtr h; uint flags; bool stop;
+          lock (slot.Gate) {
+            stop = slot.Stop;
+            h = slot.Handle;
+            flags = slot.Flags;
+          }
+          if (stop) break;
+          string resolved = null;
+          try {
+            if (GetFileType(h) == 1) {
+              slot.Buffer.Length = 0;
+              uint len = GetFinalPathNameByHandle(h, slot.Buffer, (uint)slot.Buffer.Capacity, flags);
+              if (len > 0 && len < slot.Buffer.Capacity) resolved = slot.Buffer.ToString();
+            }
+          } catch { resolved = null; }
+          bool wasAbandoned;
+          lock (slot.Gate) {
+            slot.ResultPath = resolved;
+            slot.Busy = false;
+            wasAbandoned = slot.Abandoned;
+          }
+          if (wasAbandoned) {
+            if (h != IntPtr.Zero) CloseHandle(h);
+            break;
+          }
+          slot.Done.Set();
+        }
+      } finally {
+        if (slot.ThreadHandle != IntPtr.Zero) { CloseHandle(slot.ThreadHandle); slot.ThreadHandle = IntPtr.Zero; }
+      }
+    }
+    Slot EnsureSlot() {
+      if (current != null) return current;
+      Slot slot = new Slot();
+      Thread t = new Thread(WorkerLoop, 131072);
+      t.IsBackground = true;
+      slot.Worker = t;
+      t.Start(slot);
+      if (!slot.Ready.WaitOne(2000)) throw new IOException("Handle probe worker did not initialize.");
+      current = slot;
+      return current;
+    }
+    public string QueryPath(IntPtr dupHandle, uint flags, out bool timedOut) {
+      timedOut = false;
+      Slot slot;
+      try { slot = EnsureSlot(); }
+      catch { CloseHandle(dupHandle); throw; }
+      lock (slot.Gate) {
+        slot.Handle = dupHandle;
+        slot.Flags = flags;
+        slot.ResultPath = null;
+        slot.Busy = true;
+      }
+      slot.Work.Set();
+      if (slot.Done.WaitOne(PerHandleTimeoutMs)) {
+        CloseHandle(dupHandle);
+        return slot.ResultPath;
+      }
+      IntPtr th = slot.ThreadHandle;
+      if (th != IntPtr.Zero) CancelSynchronousIo(th);
+      if (slot.Done.WaitOne(CancelGraceMs)) {
+        CloseHandle(dupHandle);
+        if (slot.ResultPath != null) return slot.ResultPath;
+        timedOut = true;
+        return null;
+      }
+      bool finishedInRace = false;
+      lock (slot.Gate) {
+        if (!slot.Busy) finishedInRace = true;
+        else slot.Abandoned = true;
+      }
+      if (finishedInRace) {
+        slot.Done.WaitOne(0);
+        CloseHandle(dupHandle);
+        if (slot.ResultPath != null) return slot.ResultPath;
+        timedOut = true;
+        return null;
+      }
+      abandonedCount++;
+      current = null;
+      timedOut = true;
+      return null;
+    }
+    public void Dispose() {
+      if (current == null) return;
+      Slot slot = current;
+      current = null;
+      lock (slot.Gate) { slot.Stop = true; }
+      slot.Work.Set();
+      if (slot.Worker != null && slot.Worker.Join(200)) {
+        slot.Work.Dispose();
+        slot.Done.Dispose();
+        slot.Ready.Dispose();
+      }
+    }
+  }
   public static PangeaHolder[] Scan(string root) {
     root = Path.GetFullPath(root).TrimEnd('\\');
     var found = new Dictionary<int,PangeaHolder>();
@@ -899,6 +1030,12 @@ public static class PangeaUpdateHandles {
     if (reference == new IntPtr(-1)) throw new IOException("Cannot inspect directory handles: " + Marshal.GetLastWin32Error());
     IntPtr data = IntPtr.Zero;
     try {
+      var rootBuf = new StringBuilder(32768);
+      uint rootNtLen = GetFinalPathNameByHandle(reference, rootBuf, (uint)rootBuf.Capacity, 2);
+      string rootNt = (rootNtLen > 0 && rootNtLen < rootBuf.Capacity) ? rootBuf.ToString().TrimEnd('\\') : null;
+      uint queryFlags = (rootNt != null) ? 2u : 0u;
+      string matchPrefix = (rootNt != null) ? rootNt : root;
+      string matchPrefixSlash = matchPrefix + "\\";
       int size = 1048576, required, status;
       do {
         if (data != IntPtr.Zero) Marshal.FreeHGlobal(data);
@@ -911,43 +1048,90 @@ public static class PangeaUpdateHandles {
       long count = Marshal.ReadIntPtr(data).ToInt64();
       int width = Marshal.SizeOf(typeof(Entry)), self = Process.GetCurrentProcess().Id;
       if (count < 0 || count > (size - IntPtr.Size * 2) / width) throw new IOException("Unsupported handle table layout.");
+      int offObject = Marshal.OffsetOf(typeof(Entry), "Object").ToInt32();
+      int offPid = Marshal.OffsetOf(typeof(Entry), "ProcessId").ToInt32();
+      int offHandle = Marshal.OffsetOf(typeof(Entry), "Handle").ToInt32();
+      int offType = Marshal.OffsetOf(typeof(Entry), "Type").ToInt32();
+      IntPtr tableStart = IntPtr.Add(data, IntPtr.Size * 2);
+      bool is64 = (IntPtr.Size == 8);
       ushort fileType = 0;
       for (long i=0; i<count; i++) {
-        var e = (Entry)Marshal.PtrToStructure(IntPtr.Add(data, checked(IntPtr.Size*2 + (int)i*width)), typeof(Entry));
-        if (e.ProcessId.ToUInt64() == (ulong)self && e.Handle.ToUInt64() == (ulong)reference.ToInt64()) { fileType=e.Type; break; }
+        IntPtr entryPtr = IntPtr.Add(tableStart, checked((int)i * width));
+        ulong pidVal = is64 ? unchecked((ulong)Marshal.ReadInt64(entryPtr, offPid)) : (ulong)unchecked((uint)Marshal.ReadInt32(entryPtr, offPid));
+        if (pidVal == (ulong)self && Marshal.ReadIntPtr(entryPtr, offHandle) == reference) {
+          fileType = unchecked((ushort)Marshal.ReadInt16(entryPtr, offType));
+          break;
+        }
       }
       if (fileType == 0) throw new IOException("File handle type unavailable.");
+      var byPid = new Dictionary<int, List<KeyValuePair<IntPtr, long>>>();
+      long fileHandleCount = 0;
       for (long i=0; i<count; i++) {
-        var e = (Entry)Marshal.PtrToStructure(IntPtr.Add(data, checked(IntPtr.Size*2 + (int)i*width)), typeof(Entry));
-        if (e.Type != fileType || e.ProcessId.ToUInt64() > int.MaxValue) continue;
-        int id = (int)e.ProcessId.ToUInt64();
-        if (id <= 4 || id == self || found.ContainsKey(id)) continue;
-        IntPtr process = OpenProcess(0x1040, false, id);
-        if (process == IntPtr.Zero) continue;
-        try {
-          IntPtr handle;
-          if (!DuplicateHandle(process, new IntPtr((long)e.Handle.ToUInt64()), GetCurrentProcess(), out handle, 0, false, 2)) continue;
+        IntPtr entryPtr = IntPtr.Add(tableStart, checked((int)i * width));
+        if (unchecked((ushort)Marshal.ReadInt16(entryPtr, offType)) != fileType) continue;
+        ulong pidVal = is64 ? unchecked((ulong)Marshal.ReadInt64(entryPtr, offPid)) : (ulong)unchecked((uint)Marshal.ReadInt32(entryPtr, offPid));
+        if (pidVal <= 4 || pidVal > int.MaxValue) continue;
+        int id = (int)pidVal;
+        if (id == self) continue;
+        fileHandleCount++;
+        List<KeyValuePair<IntPtr, long>> list;
+        if (!byPid.TryGetValue(id, out list)) {
+          list = new List<KeyValuePair<IntPtr, long>>();
+          byPid[id] = list;
+        }
+        long objKey = is64 ? Marshal.ReadInt64(entryPtr, offObject) : (long)unchecked((uint)Marshal.ReadInt32(entryPtr, offObject));
+        list.Add(new KeyValuePair<IntPtr, long>(Marshal.ReadIntPtr(entryPtr, offHandle), objKey));
+      }
+      IntPtr currentProcess = GetCurrentProcess();
+      var hungObjects = new HashSet<long>();
+      int skippedHung = 0, openedPids = 0;
+      using (var probe = new HandlePathProbe()) {
+        foreach (var kv in byPid) {
+          int id = kv.Key;
+          IntPtr process = OpenProcess(0x1040, false, id);
+          if (process == IntPtr.Zero) continue;
+          openedPids++;
           try {
-            if (GetFileType(handle) != 1) continue;
-            var path = new StringBuilder(32768);
-            uint length = GetFinalPathNameByHandle(handle, path, (uint)path.Capacity, 0);
-            if (length == 0 || length >= path.Capacity) continue;
-            string name = Normalize(path.ToString());
-            if (!name.Equals(root,StringComparison.OrdinalIgnoreCase) && !name.StartsWith(root+"\\",StringComparison.OrdinalIgnoreCase)) continue;
-            long created, exited, kernel, user;
-            if (!GetProcessTimes(process,out created,out exited,out kernel,out user)) continue;
-            bool critical;
-            if (!IsProcessCritical(process,out critical)) critical = true;
-            try {
-              using (var p = Process.GetProcessById(id)) {
-                if (p.StartTime.ToUniversalTime().ToFileTimeUtc() != created) continue;
-                found[id] = new PangeaHolder {Id=id, Created=created, Name=p.ProcessName,
-                  Executable=p.MainModule.FileName, Path=name, Critical=critical,
-                  SameUser=SameUser(process), Session=p.SessionId};
+            var handles = kv.Value;
+            for (int j=0; j<handles.Count; j++) {
+              long objKey = handles[j].Value;
+              if (objKey != 0 && hungObjects.Contains(objKey)) { skippedHung++; continue; }
+              IntPtr handle;
+              if (!DuplicateHandle(process, handles[j].Key, currentProcess, out handle, 0, false, 2)) continue;
+              bool timedOut;
+              string name = probe.QueryPath(handle, queryFlags, out timedOut);
+              if (timedOut) {
+                skippedHung++;
+                if (objKey != 0) hungObjects.Add(objKey);
+                if (probe.AbandonedCount >= HandlePathProbe.MaxAbandonedThreads) {
+                  throw new IOException("Handle inspection aborted after " + probe.AbandonedCount + " un-cancellable hung handles.");
+                }
+                continue;
               }
-            } catch { }
-          } finally { CloseHandle(handle); }
-        } finally { CloseHandle(process); }
+              if (name == null) continue;
+              string trimmed = name.TrimEnd('\\');
+              if (!trimmed.Equals(matchPrefix, StringComparison.OrdinalIgnoreCase) &&
+                  !trimmed.StartsWith(matchPrefixSlash, StringComparison.OrdinalIgnoreCase)) continue;
+              string displayPath = (rootNt != null)
+                ? ((trimmed.Length == rootNt.Length) ? root : (root + trimmed.Substring(rootNt.Length)))
+                : Normalize(trimmed);
+              long created, exited, kernel, user;
+              if (!GetProcessTimes(process, out created, out exited, out kernel, out user)) break;
+              bool critical;
+              if (!IsProcessCritical(process, out critical)) critical = true;
+              try {
+                using (var p = Process.GetProcessById(id)) {
+                  if (p.StartTime.ToUniversalTime().ToFileTimeUtc() != created) break;
+                  found[id] = new PangeaHolder {Id=id, Created=created, Name=p.ProcessName,
+                    Executable=p.MainModule.FileName, Path=displayPath, Critical=critical,
+                    SameUser=SameUser(process), Session=p.SessionId};
+                }
+              } catch { }
+              break;
+            }
+          } finally { CloseHandle(process); }
+        }
+        LastScanStats = "total=" + count + "; files=" + fileHandleCount + "; pids=" + byPid.Count + "; opened=" + openedPids + "; skipped_hung=" + skippedHung + "; abandoned=" + probe.AbandonedCount;
       }
       return new List<PangeaHolder>(found.Values).ToArray();
     } finally { if (data != IntPtr.Zero) Marshal.FreeHGlobal(data); CloseHandle(reference); }
@@ -1003,11 +1187,11 @@ function Wait-UpdateDesktopExit {
 }
 
 function Get-OwnedUpdateProcesses {
-  param([int]$DesktopPid, [string]$DesktopExecutable)
+  param([int]$DesktopPid, [string]$DesktopExecutable, [object[]]$ProcessRows = $null)
   if ($DesktopPid -le 0) { return @() }
   $Parent = Get-Process -Id $DesktopPid -ErrorAction Stop
   if ($Parent.Path -ine $DesktopExecutable) { return @() }
-  $Rows = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+  $Rows = if ($null -ne $ProcessRows) { @($ProcessRows) } else { @(Get-CimInstance Win32_Process -ErrorAction Stop) }
   $Known = @{}; $Known[$DesktopPid] = $Parent.StartTime.ToUniversalTime().ToFileTimeUtc()
   $Owned = @()
   do {
@@ -1057,7 +1241,9 @@ function Stop-UpdateHandleServer {
 }
 
 function Start-UpdateHandleServer {
+  param([int]$StartupTimeoutMilliseconds = 30000)
   Initialize-PortableWorkerJob
+  $StartTimer=[Diagnostics.Stopwatch]::StartNew()
   $Quote = { param($Value) "'" + $Value.Replace("'", "''") + "'" }
   $Command = '& ' + (& $Quote $script:UpdaterScriptPath) + ' -HandleServer'
   $Encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
@@ -1071,6 +1257,7 @@ function Start-UpdateHandleServer {
   $Worker=New-Object Diagnostics.Process
   $Worker.StartInfo=$Info
   $Job=New-Object PangeaPortableWorkerJob
+  $Registered=$false
   try {
     if (-not $Worker.Start()) { throw 'Cannot start local handle inspector.' }
     $null=$Worker.Handle
@@ -1078,11 +1265,30 @@ function Start-UpdateHandleServer {
     $Job.Attach($Worker)
     $Errors=$Worker.StandardError.ReadToEndAsync()
     $script:HandleServerState=[pscustomobject]@{Process=$Worker; Job=$Job; Errors=$Errors; Sequence=0}
+    $Registered=$true
     Write-UpdateLog "resident handle inspector started: pid=$($Worker.Id)"
+    # Pre-compile the C# inspector inside the attached job under a dedicated
+    # startup budget so cold PowerShell/csc startup does not steal scan time.
+    $Warmup=ConvertTo-Json -InputObject @{sequence=0; action='warmup'} -Compress
+    $WarmupBytes=[Text.Encoding]::ASCII.GetBytes([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Warmup))+"`n")
+    $Worker.StandardInput.BaseStream.Write($WarmupBytes,0,$WarmupBytes.Length)
+    $Worker.StandardInput.BaseStream.Flush()
+    $Read=$Worker.StandardOutput.ReadLineAsync()
+    $Remaining=[Math]::Max(1,$StartupTimeoutMilliseconds-$StartTimer.ElapsedMilliseconds)
+    if (-not $Read.Wait([int]$Remaining)) { throw 'Local handle inspector startup timed out; no occupying processes were stopped.' }
+    if ($null -eq $Read.Result) { throw 'Local handle inspector closed its response pipe during startup.' }
+    $Reply=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Read.Result)) | ConvertFrom-Json
+    if ($Reply.error) { throw "Local handle inspector startup failed; no occupying processes were stopped. $($Reply.error)" }
+    if ([long]$Reply.sequence -ne 0) { throw "Local handle inspector returned an unexpected warmup sequence: $($Reply.sequence)" }
+    Write-UpdateLog "resident handle inspector ready: pid=$($Worker.Id); startup_ms=$($StartTimer.ElapsedMilliseconds)"
   } catch {
-    $Job.Dispose()
-    try { if (-not $Worker.HasExited) { $Worker.Kill(); $null=$Worker.WaitForExit(5000) } } catch { }
-    $Worker.Dispose()
+    if ($Registered) {
+      Stop-UpdateHandleServer
+    } else {
+      $Job.Dispose()
+      try { if (-not $Worker.HasExited) { $Worker.Kill(); $null=$Worker.WaitForExit(5000) } } catch { }
+      $Worker.Dispose()
+    }
     throw
   }
 }
@@ -1098,10 +1304,16 @@ function Invoke-UpdateHandleServer {
     try {
       $Request=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Line)) | ConvertFrom-Json
       Initialize-HandleInspector
-      $Holders=@([PangeaUpdateHandles]::Scan([string]$Request.root))
-      $Reply=@{sequence=[long]$Request.sequence; holders=$Holders; error=$null}
+      $Action = if ($Request.PSObject.Properties['action'] -and $Request.action) { [string]$Request.action } else { 'scan' }
+      if ($Action -eq 'warmup') {
+        $Reply=@{sequence=[long]$Request.sequence; holders=@(); stats='warmup'; error=$null}
+      } else {
+        $Holders=@([PangeaUpdateHandles]::Scan([string]$Request.root))
+        $Stats = if (([PangeaUpdateHandles]).GetField('LastScanStats')) { [string][PangeaUpdateHandles]::LastScanStats } else { '' }
+        $Reply=@{sequence=[long]$Request.sequence; holders=$Holders; stats=$Stats; error=$null}
+      }
     } catch {
-      $Reply=@{sequence=0; holders=@(); error=$_.Exception.Message}
+      $Reply=@{sequence=0; holders=@(); stats=''; error=$_.Exception.Message}
     }
     [Console]::WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Reply -Depth 5 -Compress))))
     [Console]::Out.Flush()
@@ -1110,11 +1322,11 @@ function Invoke-UpdateHandleServer {
 
 function Get-UpdateLockHolders {
   param([string]$Root, [int]$TimeoutMilliseconds = 15000)
-  $Timer=[Diagnostics.Stopwatch]::StartNew()
   try {
     if (-not (Get-Variable -Name HandleServerState -Scope Script -ErrorAction SilentlyContinue) -or -not $script:HandleServerState) {
       Start-UpdateHandleServer
     }
+    $Timer=[Diagnostics.Stopwatch]::StartNew()
     $State=$script:HandleServerState
     if ($State.Process.HasExited) { throw 'Local handle inspector exited; no occupying processes were stopped.' }
     $State.Sequence++
@@ -1132,7 +1344,8 @@ function Get-UpdateLockHolders {
     if ([long]$Reply.sequence -ne $State.Sequence) { throw "Local handle inspection returned a stale response: expected=$($State.Sequence); actual=$($Reply.sequence); no occupying processes were stopped." }
     # Enumerate explicitly for Windows PowerShell 5.1 JSON array semantics.
     foreach ($Holder in $Reply.holders) { $Holder }
-    Write-UpdateLog "resident handle scan: sequence=$($State.Sequence); elapsed_ms=$($Timer.ElapsedMilliseconds)"
+    $StatsSuffix = if ($Reply.PSObject.Properties['stats'] -and $Reply.stats) { "; $($Reply.stats)" } else { '' }
+    Write-UpdateLog "resident handle scan: sequence=$($State.Sequence); elapsed_ms=$($Timer.ElapsedMilliseconds)$StatsSuffix"
   } catch {
     Stop-UpdateHandleServer
     throw
@@ -2853,10 +3066,10 @@ try {
       $Desktop = Get-Process -Id $ParentPid -ErrorAction Stop
       if ($Desktop.Path -ine $InstalledExecutable) { throw 'Desktop executable identity does not match update plan.' }
       $DesktopIdentity = [pscustomobject]@{ Id=$Desktop.Id; Created=$Desktop.StartTime.ToUniversalTime().ToFileTimeUtc() }
-      $script:OwnedUpdateProcesses = @(Get-OwnedUpdateProcesses $ParentPid $InstalledExecutable)
+      $script:OwnedUpdateProcesses = @(Get-OwnedUpdateProcesses $ParentPid $InstalledExecutable -ProcessRows $ProcessRows)
       foreach ($Instance in @(Get-Process | Where-Object { try { $_.Id -ne $ParentPid -and $_.Path -ieq $InstalledExecutable } catch { $false } })) {
         $script:OwnedUpdateProcesses += [pscustomobject]@{ Id=$Instance.Id; Created=$Instance.StartTime.ToUniversalTime().ToFileTimeUtc(); Executable=$Instance.Path }
-        $script:OwnedUpdateProcesses += @(Get-OwnedUpdateProcesses $Instance.Id $InstalledExecutable)
+        $script:OwnedUpdateProcesses += @(Get-OwnedUpdateProcesses $Instance.Id $InstalledExecutable -ProcessRows $ProcessRows)
       }
       $script:OwnedUpdateProcesses = @($script:OwnedUpdateProcesses | Where-Object { $_.Id -notin $script:ProtectedUpdateProcesses })
     }

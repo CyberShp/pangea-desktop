@@ -9,9 +9,11 @@ foreach ($Function in $Ast.FindAll({param($Node) $Node -is [Management.Automatio
 # substituted. Native Windows coverage remains in handle-resolution.ps1.
 $ServerBody=(Get-Command Invoke-UpdateHandleServer).Definition
 $script:Starts=0
+$script:StartDelayMs=0
 function Write-UpdateLog { param($Message) }
 function Start-UpdateHandleServer {
   $script:Starts++
+  if ($script:StartDelayMs -gt 0) { Start-Sleep -Milliseconds $script:StartDelayMs }
   $Stub=@'
 function Initialize-HandleInspector {
   if ('PangeaUpdateHandles' -as [type]) { return }
@@ -19,6 +21,7 @@ function Initialize-HandleInspector {
 using System;
 using System.Threading;
 public static class PangeaUpdateHandles {
+  public static string LastScanStats = "total=10; files=2; pids=1; opened=1; skipped_hung=0; abandoned=0";
   public static object[] Scan(string root) {
     if(root == "timeout") Thread.Sleep(10000);
     if(root == "error") throw new Exception("fixture scan failure");
@@ -56,13 +59,29 @@ try {
   if ($First.Count -ne 1 -or $First[0].Path -cne 'C:\测试 [1]\source' -or $Second[0].Path -cne 'D:\other') { throw 'Protocol corrupted path or returned stale result' }
   if ($script:Starts -ne 1 -or $script:HandleServerState.Process.Id -ne $WorkerId -or $script:HandleServerState.Sequence -ne 2) { throw 'Worker was not reused' }
   Write-Output 'PASS: real pipe requests reuse one compiled worker and preserve Unicode literal paths'
+  $WarmupJson=ConvertTo-Json -InputObject @{sequence=0; action='warmup'} -Compress
+  $WarmupBytes=[Text.Encoding]::ASCII.GetBytes([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($WarmupJson))+"`n")
+  $script:HandleServerState.Process.StandardInput.BaseStream.Write($WarmupBytes,0,$WarmupBytes.Length)
+  $script:HandleServerState.Process.StandardInput.BaseStream.Flush()
+  $WarmupRead=$script:HandleServerState.Process.StandardOutput.ReadLineAsync()
+  if (-not $WarmupRead.Wait(5000) -or $null -eq $WarmupRead.Result) { throw 'Warmup request did not reply' }
+  $WarmupReply=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($WarmupRead.Result)) | ConvertFrom-Json
+  if ($WarmupReply.error -or [long]$WarmupReply.sequence -ne 0 -or @($WarmupReply.holders).Count -ne 0 -or $WarmupReply.stats -ne 'warmup') { throw 'Warmup reply contract mismatch' }
+  Write-Output 'PASS: warmup action compiles inspector without running a scan'
   $Failed=$false
   try { $null=Get-UpdateLockHolders 'timeout' -TimeoutMilliseconds 100 } catch { $Failed=$true }
   if (-not $Failed -or $script:HandleServerState) { throw 'Timeout must discard worker and pending response' }
   if (Get-Process -Id $WorkerId -ErrorAction SilentlyContinue) { throw 'Timed out worker remained alive' }
   Write-Output 'PASS: timeout terminates owned worker and invalidates pending response'
+  $script:StartDelayMs=250
+  try {
+    $ColdStart=@(Get-UpdateLockHolders 'C:\cold-start' -TimeoutMilliseconds 150)
+    if ($ColdStart.Count -ne 1 -or $ColdStart[0].Path -cne 'C:\cold-start') { throw 'Cold start delay stole the scan timeout budget' }
+    Write-Output 'PASS: worker startup delay does not consume the per-scan timeout budget'
+  } finally { $script:StartDelayMs=0 }
+  Stop-UpdateHandleServer
   $Recovered=@(Get-UpdateLockHolders 'C:\recovered')
-  if ($script:Starts -ne 2 -or $Recovered[0].Path -cne 'C:\recovered') { throw 'Fresh worker did not recover after timeout' }
+  if ($script:Starts -ne 3 -or $Recovered[0].Path -cne 'C:\recovered') { throw 'Fresh worker did not recover after timeout' }
   $Failed=$false
   try { $null=Get-UpdateLockHolders 'error' } catch { $Failed=$_.Exception.Message -like '*fixture scan failure*' }
   if (-not $Failed -or $script:HandleServerState) { throw 'Scan failure must fail closed and discard worker' }
