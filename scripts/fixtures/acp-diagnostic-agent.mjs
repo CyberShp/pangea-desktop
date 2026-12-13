@@ -88,6 +88,8 @@ createInterface({ input: process.stdin }).on('line', line => {
   }
   if (mode === "invalid-start-only") update({sessionUpdate:"tool_call",toolCallId:"hidden-tool",title:{invalid:true},status:"pending"});
   if (mode === "context-headroom") update({ sessionUpdate: "usage_update", used: 195000, size: 196608 });
+  if (mode === "context-window") update({ sessionUpdate: "usage_update",
+    used: Number(process.env.PANGEA_FIXTURE_CONTEXT_USED), size: Number(process.env.PANGEA_FIXTURE_CONTEXT_SIZE) });
   if (mode === 'lifecycle-companion' && promptCount === 1) {
     reply({ stopReason: 'end_turn' })
     return

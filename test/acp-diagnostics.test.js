@@ -213,6 +213,38 @@ it('rejects continuation while tools from the prior turn still lack a terminal s
   }, {}, { onSessionEvent: event => events.push(event) })
 })
 
+for (const scenario of [
+  { name: '8K English', size: 8192, used: 7100, prompt: 'short English follow-up', accept: true },
+  { name: '8K Chinese', size: 8192, used: 7100, prompt: '继续检查这条任务', accept: true },
+  { name: '16K English', size: 16384, used: 14200, prompt: 'continue with the next small step', accept: true },
+  { name: '16K Chinese', size: 16384, used: 14200, prompt: '继续处理下一项小任务', accept: true },
+  { name: 'large window', size: 196608, used: 188000, prompt: 'continue', accept: true },
+  { name: '8K near limit', size: 8192, used: 7200, prompt: 'continue', accept: false },
+  { name: '16K over limit', size: 16384, used: 14500, prompt: '继续', accept: false },
+  { name: 'large window over limit', size: 196608, used: 195000, prompt: 'continue', accept: false },
+]) it(`admits ACP continuation with token-unit budgets: ${scenario.name}`, async () => {
+  const events = []
+  await fixtureRun('context-window', 'initial request', async (run, result) => {
+    expect(result.stopReason).toBe('completed')
+    const before = events.filter(event => event.type === 'prompt').length
+    if (scenario.accept) {
+      const continued = await run.continuePrompt([{ type: 'text', text: scenario.prompt }])
+      expect(continued.stopReason).toBe('completed')
+      expect(events.filter(event => event.type === 'prompt')).toHaveLength(before + 1)
+      expect(events.some(event => event.type === 'continuation_rejected')).toBe(false)
+    } else {
+      await expect(run.continuePrompt([{ type: 'text', text: scenario.prompt }])).rejects.toMatchObject({ code: 'ACP_CONTEXT_LIMIT' })
+      expect(events.filter(event => event.type === 'prompt')).toHaveLength(before)
+      const rejected = events.find(event => event.type === 'continuation_rejected')
+      expect(rejected).toMatchObject({ reason: 'context_headroom', used: scenario.used, size: scenario.size,
+        output_budget_tokens: Math.min(8192, Math.max(256, Math.floor(scenario.size / 8))) })
+      expect(rejected.prompt_token_upper_bound).toBeGreaterThan(0)
+      expect(rejected).not.toHaveProperty('prompt_bytes')
+    }
+  }, { env: { PANGEA_FIXTURE_MODE: 'context-window', PANGEA_FIXTURE_CONTEXT_SIZE: String(scenario.size),
+    PANGEA_FIXTURE_CONTEXT_USED: String(scenario.used) } }, { onSessionEvent: event => events.push(event) })
+})
+
 for (const terminal of ['completed', 'failed']) it(`preserves ${terminal} tools across three turns with late metadata`, async () => {
   const events = []
   await fixtureRun(terminal === 'failed' ? 'lifecycle-cross-request-failed' : 'lifecycle-cross-request', 'inspect', async run => {
