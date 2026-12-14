@@ -13,7 +13,7 @@
   "pangeaAgent": {
     "repository": "https://github.com/CyberShp/pangea-agent.git",
     "branch": "langgraph",
-    "commit": "741d1a0a1d81f56b477367a7db3798ba235d4b77"
+    "commit": "8f8b0d11c7afc808499df0f46cfa8d9b15cf95e7"
   },
   "pangeaVerify": {
     "repository": "https://github.com/CyberShp/pangea-verify.git",
