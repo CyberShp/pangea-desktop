@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', () => ({
-  app: { getPath: mocks.getPath, getVersion: () => '3.0.24', isPackaged: true, quit: mocks.quit },
+  app: { getPath: mocks.getPath, getVersion: () => '3.0.30', isPackaged: true, quit: mocks.quit },
   BrowserWindow: { getFocusedWindow: () => undefined, getAllWindows: () => [] },
   dialog: { showOpenDialog: vi.fn(), showMessageBox: mocks.showMessageBox },
   ipcMain: { handle: vi.fn() },
@@ -50,13 +50,13 @@ async function createTransaction(state: string, opts?: { removeUpdates?: boolean
     await writeFile(planPath, JSON.stringify({
       schema_version: 2,
       install_root: location.installRoot,
-      expected_version: '3.0.25'
+      expected_version: '3.0.31'
     }))
   }
   await writeFile(location.journalPath, JSON.stringify({
     schema_version: 1,
     install_root: location.installRoot,
-    target_version: '3.0.25',
+    target_version: '3.0.31',
     state,
     plan_path: planPath,
     new_version_started: state === 'activated'
