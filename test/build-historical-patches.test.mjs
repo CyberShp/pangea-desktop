@@ -311,7 +311,7 @@ if (process.env.PANGEA_TEST_FAIL_VERIFIER === '1') process.exit(7)
 `
 
 test('retired pre-3.0.30 history is excluded before asset lookup, download, trust and Windows verification', integration, async t => {
-  const fixture = await harness(t, { bases: [
+  const retired = [
     { version: '1.0.9', badSignature: true },
     { version: '1.0.3', unsigned: true },
     { version: '0.1.6', missing: true },
@@ -353,20 +353,23 @@ test('retired pre-3.0.30 history is excluded before asset lookup, download, trus
     { version: '3.0.21-test.99.abcdef0', missing: true },
     { version: '3.0.22', badSignature: true },
     { version: '3.0.22-test.99.abcdef0', missing: true },
-    { version: '3.0.29', badSignature: true },
-    { version: '3.0.29-test.99.abcdef0', missing: true },
-    { version: '3.0.30' }
-  ] })
+    ...Array.from({ length: 7 }, (_, index) => '3.0.' + (23 + index)).flatMap(version => [
+      { version, badSignature: true },
+      { version: `${version}-test.99.abcdef0`, missing: true }
+    ])
+  ]
+  const fixture = await harness(t, { bases: [...retired, { version: '3.0.30' }] })
   const result = await fixture.run()
   assert.equal(result.status, 0, result.stderr)
-  for (const version of ['1.0.9', '1.0.3', '0.1.6', '2.0.0', '2.0.6', '2.0.6-test.99.abcdef0', '2.1.22', '2.1.22-test.99.abcdef0', '2.1.23', '2.99.99', '2.99.99-test.99.abcdef0', '3.0.0', '3.0.1', '3.0.2', '3.0.2-test.99.abcdef0', '3.0.3', '3.0.3-test.99.abcdef0', '3.0.4', '3.0.4-test.99.abcdef0', '3.0.5', '3.0.5-test.999.abcdef0'.replace('999', '99'), '3.0.6', '3.0.6-test.99.abcdef0', '3.0.9', '3.0.9-test.99.abcdef0', '3.0.15', '3.0.15-test.99.abcdef0', '3.0.16', '3.0.16-test.99.abcdef0', '3.0.17', '3.0.17-test.99.abcdef0', '3.0.18', '3.0.18-test.99.abcdef0', '3.0.19', '3.0.19-test.99.abcdef0', '3.0.20', '3.0.20-test.99.abcdef0', '3.0.21', '3.0.21-test.99.abcdef0', '3.0.22', '3.0.22-test.99.abcdef0', '3.0.23', '3.0.23-test.99.abcdef0', '3.0.24', '3.0.24-test.99.abcdef0', '3.0.25', '3.0.25-test.99.abcdef0', '3.0.26', '3.0.26-test.99.abcdef0', '3.0.27', '3.0.27-test.99.abcdef0', '3.0.28', '3.0.28-test.99.abcdef0', '3.0.29', '3.0.29-test.99.abcdef0']) {
+  for (const { version } of retired) {
     const row = result.report.bases.find(base => base.version === version)
+    assert.ok(row, `Missing release classification for ${version}`)
     assert.equal(row.status, 'unsupported')
     assert.equal(row.eligible, false)
     assert.match(row.reason, /minimum supported patch baseline 3.0.30/)
     assert.ok(!result.calls.some(call => call.command === 'gh' && call.args.includes(`v${version}`)))
+    assert.ok(!result.calls.some(call => call.command === 'gh' && call.args.some(arg => arg.includes(`/releases/${row.release_id}/assets`))))
   }
-  for (const id of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43]) assert.ok(!result.calls.some(call => call.command === 'gh' && call.args.some(arg => arg.includes(`/releases/${id}/assets`))))
   assert.equal(result.calls.filter(call => call.command === 'pwsh').length, 1)
   assert.equal(result.report.bases.find(base => base.version === '3.0.30').status, 'verified')
   assert.ok(!(await readdir(fixture.output)).some(name => name.includes('-from-1.') || name.includes('-from-3.0.29')))
