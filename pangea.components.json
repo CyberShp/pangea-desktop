@@ -8,7 +8,7 @@
   "dshPangea": {
     "repository": "https://github.com/CyberShp/dsh-pangea.git",
     "branch": "codex/live-verification-skills",
-    "commit": "ed066ce748f0c6f35c409e54ee9c8c7e56e34678"
+    "commit": "dd717727bbb805a6801549564ce6cfbf986fdc7e"
   },
   "pangeaAgent": {
     "repository": "https://github.com/CyberShp/pangea-agent.git",
