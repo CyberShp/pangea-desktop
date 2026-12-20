@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline'
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
 const fixtureMode = process.env.PANGEA_FIXTURE_MODE
 const mode = fixtureMode.replace('-drift', '')
+const failure = mode === 'mcp' && JSON.parse(process.env.PANGEA_FIXTURE_FAILURE || 'null')
 // Discovery and analysis use separate processes. Simulate a changed Agent default
 // between them to verify that the host freezes the discovered model ID.
 const defaultStatePath = process.env.PANGEA_FIXTURE_DEFAULT_STATE
@@ -17,7 +18,15 @@ createInterface({ input: process.stdin }).on('line', line => {
   const request = JSON.parse(line)
   appendFileSync(process.env.PANGEA_FIXTURE_LOG, `${line}\n`)
   const reply = result => send({ id: request.id, result })
-  if (request.method === 'initialize' && mode !== 'hang') reply({ protocolVersion: 1, agentCapabilities: {} })
+  if (request.method === 'initialize' && mode !== 'hang') reply({ protocolVersion: 1, agentCapabilities: mode === 'mcp' ? { loadSession: true } : {} })
+  if (failure && request.method === failure.method && (!failure.onlyWithMcp || request.params.mcpServers.length)) {
+    if (failure.sessionStarted) send({ method: 'session/update', params: { sessionId: 'models-session', update: {
+      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'already bound' },
+    } } })
+    send({ id: request.id, error: failure.error })
+    return
+  }
+  if (request.method === 'session/load' && mode === 'mcp') reply({})
   if (request.method === 'session/new') reply({ sessionId: 'models-session',
     ...(mode === 'none' ? {} : mode === 'legacy' ? { models: { currentModelId: model, availableModels: [
       { modelId: 'fixture/default', name: 'Default' }, { modelId: 'fixture/selected', name: 'Selected' },
