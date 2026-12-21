@@ -69,9 +69,18 @@ $Report=@{status='running';checks=$Checks;extra_package_files=$FileCount;user_pa
 # native CWD before and after activation, including the rollback path.
 function Start-IndependentTerminal([string]$Directory) {
   $Code = @'
-while ($null -ne ($request = [Console]::In.ReadLine())) {
-  $response = "$PID|$([Environment]::CurrentDirectory)|$request"
-  [Console]::Out.WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($response)))
+$ErrorActionPreference = 'Stop'
+# Set the native CWD once, before the initial challenge, even if the shell
+# selected a different directory during its own startup.
+[Environment]::CurrentDirectory = $env:PANGEA_PROBE_CWD
+$base = Join-Path $env:PANGEA_PROBE_ROOT "terminal-$PID"
+while (-not [IO.File]::Exists("$base.stop")) {
+  if (-not [IO.File]::Exists("$base.request")) { Start-Sleep -Milliseconds 50; continue }
+  $request = [IO.File]::ReadAllText("$base.request")
+  [IO.File]::Delete("$base.request")
+  $response = "$PID|$([Environment]::CurrentDirectory)|$request|$([IO.File]::Exists('same.txt'))"
+  [IO.File]::WriteAllText("$base.tmp",$response)
+  [IO.File]::Move("$base.tmp","$base.$request")
 }
 '@
   $Info = New-Object Diagnostics.ProcessStartInfo
@@ -79,8 +88,10 @@ while ($null -ne ($request = [Console]::In.ReadLine())) {
   $Info.WorkingDirectory = $Directory
   $Info.UseShellExecute = $false
   $Info.CreateNoWindow = $true
-  $Info.RedirectStandardInput = $true
-  $Info.RedirectStandardOutput = $true
+  # Keep the probe outside the installation and independent of the host's
+  # redirected console encoding. Each challenge needs a fresh response.
+  $Info.EnvironmentVariables['PANGEA_PROBE_ROOT'] = $Root
+  $Info.EnvironmentVariables['PANGEA_PROBE_CWD'] = $Directory
   $Info.Arguments = '-NoLogo -NoProfile -NonInteractive -EncodedCommand ' +
     [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Code))
   return [Diagnostics.Process]::Start($Info)
@@ -88,13 +99,26 @@ while ($null -ne ($request = [Console]::In.ReadLine())) {
 function Assert-Terminal($Terminal, [string]$Directory) {
   if ($Terminal.HasExited) { throw "External terminal $($Terminal.Id) exited." }
   $Nonce = [guid]::NewGuid().ToString('N')
-  $Terminal.StandardInput.WriteLine($Nonce)
-  $Terminal.StandardInput.Flush()
-  $Answer = $Terminal.StandardOutput.ReadLineAsync()
-  if (-not $Answer.Wait(15000) -or -not $Answer.Result -or
-      [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Answer.Result)) -ine "$($Terminal.Id)|$Directory|$Nonce") {
-    throw 'The original external terminal could not continue in the original working directory.'
+  $Base = Join-Path $Root "terminal-$($Terminal.Id)"
+  [IO.File]::WriteAllText("$Base.input",$Nonce)
+  [IO.File]::Move("$Base.input","$Base.request")
+  $Deadline = [DateTime]::UtcNow.AddSeconds(15)
+  while (-not [IO.File]::Exists("$Base.$Nonce")) {
+    if ($Terminal.HasExited) { throw "Terminal $($Terminal.Id) exited with $($Terminal.ExitCode) probing $Directory" }
+    if ([DateTime]::UtcNow -ge $Deadline) { throw "No response from terminal $($Terminal.Id) in $Directory" }
+    Start-Sleep -Milliseconds 50
   }
+  $Actual = [IO.File]::ReadAllText("$Base.$Nonce")
+  $Expected = "$($Terminal.Id)|$Directory|$Nonce|True"
+  if ($Actual -ine $Expected) { throw "Terminal mismatch. Expected '$Expected', received '$Actual'." }
+}
+function Stop-IndependentTerminal($Terminal) {
+  try {
+    if (-not $Terminal.HasExited) {
+      [IO.File]::WriteAllText((Join-Path $Root "terminal-$($Terminal.Id).stop"),'stop')
+      if (-not $Terminal.WaitForExit(5000)) { $Terminal.Kill(); $null=$Terminal.WaitForExit(5000) }
+    }
+  } finally { $Terminal.Dispose() }
 }
 function Assert-ColdLaunch([string]$Install, [string]$Active) {
   $Info = New-Object Diagnostics.ProcessStartInfo
@@ -191,12 +215,7 @@ function Test-SecondActivation($Plan,$Pointer,$Active,$Terminal) {
     $Checks.Add($Message)
     Write-Output "PASS: $Message"
   } finally {
-    try {
-      if (-not $PreviousTerminal.HasExited) {
-        $PreviousTerminal.StandardInput.Close()
-        if (-not $PreviousTerminal.WaitForExit(5000)) { $PreviousTerminal.Kill(); $null=$PreviousTerminal.WaitForExit(5000) }
-      }
-    } finally { $PreviousTerminal.Dispose() }
+    Stop-IndependentTerminal $PreviousTerminal
   }
 }
 try {
@@ -316,14 +335,7 @@ try {
         Test-SecondActivation $Plan $Pointer $Active $Terminal
       }
     } finally {
-      if ($Terminal) {
-        try {
-          if (-not $Terminal.HasExited) {
-            $Terminal.StandardInput.Close()
-            if (-not $Terminal.WaitForExit(5000)) { $Terminal.Kill(); $null=$Terminal.WaitForExit(5000) }
-          }
-        } finally { $Terminal.Dispose() }
-      }
+      if ($Terminal) { Stop-IndependentTerminal $Terminal }
       if ($Process) {
         if (-not $Process.HasExited) { $Process.Kill(); $null=$Process.WaitForExit(5000) }
         $Process.Dispose()
