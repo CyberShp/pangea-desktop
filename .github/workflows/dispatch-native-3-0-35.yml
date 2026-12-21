@@ -1,0 +1,22 @@
+name: Run Desktop 3.0.35 native scale checks once
+on:
+  push:
+    branches: [langgraph]
+    paths: ['.github/workflows/dispatch-native-3-0-35.yml']
+permissions:
+  contents: read
+  actions: write
+jobs:
+  dispatch:
+    if: github.repository == 'CyberShp/pangea-desktop' && github.event.before == '10a77432ed97bb76f446ca246994dd008e589a4b' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check the pinned revision and run the native 100k-file and 1 GiB regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -eu
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/langgraph" --jq '.object.sha')" = "$GITHUB_SHA"
+          gh workflow run release-pipeline-tests.yml --repo "$GITHUB_REPOSITORY" --ref langgraph -f native_zero_copy_only=true -f benchmark_native=true -f benchmark_file_count=100000
