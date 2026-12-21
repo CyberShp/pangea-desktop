@@ -1,3 +1,4 @@
+import type { PortableLayout, PortableTrial } from '../state/portable-layout'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -176,5 +177,60 @@ export async function isAuthorizedPortableHealthLaunch(
     return identity.workerPid === pending.workerPid && identity.parentPid === pending.workerPid
       && identity.workerStartedAt === pending.workerStartedAt
       && typeof identity.executable === 'string' && equalPath(resolve(identity.executable), resolve(process.execPath))
+  } catch { return false }
+}
+
+/** Recheck the worker and signed-package launch identity after Electron's
+ * single-instance gate, before any of the candidate's workspace writes. */
+export async function isAuthorizedPortableTrial(
+  trial: PortableTrial,
+  layout: PortableLayout,
+  userData: string,
+  marker: string | undefined,
+  version: string,
+  inspect: (workerPid: number) => Promise<PortableHealthLaunchIdentity> = inspectPortableHealthLaunch
+): Promise<boolean> {
+  if (!marker || !layout.managed || trial.version !== version || layout.generation + 1 !== trial.generation ||
+    !equalPath(trial.transactionPath, join(layout.installRoot, '.pangea-switch', 'transaction.json')) ||
+    !equalPath(layout.activeRoot, join(layout.installRoot, 'versions', trial.candidateId))) return false
+  try {
+    const readRecord = async (file: string) => {
+      const info = await lstat(file)
+      if (!info.isFile() || info.size > 1024 * 1024) return undefined
+      return JSON.parse((await readFile(file, 'utf8')).replace(/^\uFEFF/, ''))
+    }
+    const sourceId = layout.generation === 0 ? 'legacy' : basename(trial.previousRoot)
+    const matchesTrial = (tx: Record<string, unknown> | undefined) =>
+      tx?.schema_version === 2 && tx.state === 'testing' && tx.id === trial.id &&
+      tx.worker_pid === trial.workerPid && tx.candidate_id === trial.candidateId &&
+      tx.generation === layout.generation && tx.source_id === sourceId && tx.target_version === version &&
+      tx.manifest_sha256 === trial.manifestSha256 &&
+      typeof tx.health_marker === 'string' && isAbsolute(tx.health_marker) && equalPath(resolve(tx.health_marker), resolve(marker)) &&
+      typeof tx.install_root === 'string' && isAbsolute(tx.install_root) && equalPath(resolve(tx.install_root), layout.installRoot) &&
+      // The worker publishes child_pid immediately after CreateProcess returns.
+      (tx.child_pid === 0 || tx.child_pid === process.pid)
+    const transaction = await readRecord(trial.transactionPath)
+    if (!matchesTrial(transaction) || !isAbsolute(transaction.plan_path) ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z$/.test(transaction.worker_started_at)) return false
+    const updates = await realpath(join(userData, 'updates'))
+    const attempt = await realpath(dirname(transaction.plan_path))
+    if (!equalPath(dirname(attempt), updates) || !equalPath(await realpath(dirname(marker)), attempt)) return false
+    const plan = await readRecord(transaction.plan_path)
+    if (plan?.schema_version !== 2 || plan.expected_version !== version ||
+      !isAbsolute(plan.install_root) || !isAbsolute(plan.health_marker) ||
+      !equalPath(await realpath(plan.install_root), await realpath(layout.installRoot)) ||
+      !equalPath(resolve(plan.health_marker), resolve(marker))) return false
+    // Only the first upgrade from a flat legacy client can omit the switch fields.
+    const legacy = layout.generation === 0 && plan.operation === undefined && plan.candidate_id === undefined &&
+      plan.active_root === undefined && plan.expected_generation === undefined
+    if (!legacy && (plan.operation !== 'activate' || plan.candidate_id !== trial.candidateId ||
+      plan.expected_generation !== layout.generation || !isAbsolute(plan.active_root) ||
+      !equalPath(await realpath(plan.active_root), await realpath(trial.previousRoot)))) return false
+    const worker = await inspect(trial.workerPid)
+    if (worker.workerPid !== trial.workerPid || worker.parentPid !== trial.workerPid ||
+      worker.workerStartedAt !== transaction.worker_started_at ||
+      !equalPath(resolve(worker.executable), join(layout.activeRoot, 'PANGEA Desktop.exe'))) return false
+    const current = await readRecord(trial.transactionPath)
+    return matchesTrial(current) && current.worker_started_at === worker.workerStartedAt && current.plan_path === transaction.plan_path
   } catch { return false }
 }

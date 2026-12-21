@@ -1,6 +1,7 @@
+import { randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, shell, type OpenDialogOptions } from 'electron'
 import type { UpdateInstallResult, UpdateStatus } from '../../shared/contracts'
 import { stagePortablePackage, type StagedPortablePackage } from './portable-package-validator'
@@ -10,10 +11,15 @@ import { IntranetUpdateClient, intranetIndexUrl } from './intranet-update'
 import { assertSupportedPortableUpgradeSource } from './portable-update'
 import type { PortableUpdateConfig } from './portable-update'
 import { initialUpdateStatus, reduceUpdateStatus, type UpdateStateEvent } from './update-state'
+import { resolvePortableLayout, type PortableTrial } from '../state/portable-layout'
+import { assertPackageStagingSpace } from './portable-package-io'
+import type { OnlineUpdate } from './online-update'
+import { findPreparedCandidate, forgetPreparedCandidate, rememberPreparedCandidate, type PreparedCandidate } from './prepared-candidate'
+import { preparePortableHelper } from './prepare-portable-helper'
 import { launchPortableHelper } from './launch-portable-helper'
 import { stageUpdateHelper } from './stage-update-helper'
 import { canImportPortableUpdate } from './update-capability'
-import { isAuthorizedPortableHealthLaunch, readPendingPortableTransaction } from './portable-update-recovery'
+import { isAuthorizedPortableHealthLaunch, isAuthorizedPortableTrial, readPendingPortableTransaction } from './portable-update-recovery'
 
 interface LoadedUpdateConfig {
   publicKeyPem: string
@@ -35,14 +41,14 @@ type ReleaseUpdateAdmission = () => Promise<void>
 let prepareToInstall: ((force?: boolean) => Promise<void | ReleaseUpdateAdmission>) | undefined
 let handlersRegistered = false
 let lastNotifiedVersion: string | undefined
-let onlineController: AbortController | undefined
+let stagingController: AbortController | undefined
 let startupTimer: ReturnType<typeof setTimeout> | undefined
 let importing = false
 let installing = false
 let loadedConfig: LoadedUpdateConfig | undefined
 type StagedImport = StagedPortablePackage | StagedPortablePatch
 
-let stagedPackage: StagedImport | undefined
+let stagedPackage: { imported: StagedImport; candidate: PreparedCandidate } | undefined
 let stagedRoot: string | undefined
 
 export function getUpdateStatus(): UpdateStatus {
@@ -112,7 +118,7 @@ async function runOnlineUpdate(manual: boolean, download: boolean): Promise<Upda
   }
   importing = true
   const controller = new AbortController()
-  onlineController = controller
+  stagingController = controller
   transition({ type: 'check', manual, source: 'intranet' })
   let transport: Awaited<ReturnType<typeof createUpdateTransport>> | undefined
   try {
@@ -131,47 +137,84 @@ async function runOnlineUpdate(manual: boolean, download: boolean): Promise<Upda
       transition({ type: 'available', version: update.version, packageSize: update.asset.size, releaseNotes: update.releaseNotes, publishedAt: update.publishedAt })
       return getUpdateStatus()
     }
-    await clearStagedPackage()
-    const updatesRoot = join(app.getPath('userData'), 'updates')
-    await mkdir(updatesRoot, { recursive: true })
-    const root = await mkdtemp(join(updatesRoot, 'online-'))
-    stagedRoot = root
-    const sourcePath = join(root, 'download.zip')
-    transition({ type: 'online-download', version: update.version, packageName: update.asset.name })
-    await client.download(update, sourcePath, percent => transition({ type: 'progress', percent }))
-    transition({ type: 'verify' })
-    const staged = await (update.packageType === 'patch' ? stagePortablePatch : stagePortablePackage)({
-      sourcePath, destinationPath: join(root, 'pangea-desktop.zip'),
-      publicKeyPem: config.publicKeyPem, currentVersion: app.getVersion(),
-      onProgress: percent => transition({ type: 'progress', percent })
-    })
-    const version = staged.kind === 'patch' ? staged.manifest.to_version : staged.manifest.version
-    if (version !== update.version || (staged.kind === 'patch' && staged.manifest.from_version !== update.baseVersion) || staged.packageSha256 !== update.sha256 || staged.packageSize !== update.asset.size) {
-      throw new Error('已验证的升级包与选定更新版本不一致。')
+    try {
+      await stageOnlineUpdate(client, update, config, controller.signal)
+    } catch (error) {
+      // Only an unreadable or modified local base can be repaired with the
+      // full package. Never mask verification failures with a second download.
+      if (!update.fullFallback || controller.signal.aborted ||
+        (error as NodeJS.ErrnoException).code !== 'PATCH_BASE_UNAVAILABLE') throw error
+      recordUpdateEvent('patch-base-unavailable', { version: update.version })
+      await stageOnlineUpdate(client, update.fullFallback, config, controller.signal)
     }
-    await rm(sourcePath, { force: true })
-    stagedPackage = staged
-    transition({ type: 'downloaded', version, packageType: staged.kind === 'patch' ? 'patch' : 'full', baseVersion: update.baseVersion })
   } catch (error) {
     try { await clearStagedPackage() }
     catch (cleanupError) { console.warn('[portable-updater] staging cleanup failed', cleanupError) }
     transition({ type: 'error', message: controller.signal.aborted ? '在线更新已取消。' : errorMessage(error) }, manual)
   } finally {
     try { await transport?.close() } catch { console.warn('[portable-updater] network session cleanup failed') }
-    onlineController = undefined
+    stagingController = undefined
     importing = false
   }
   return getUpdateStatus()
 }
 
+async function stageOnlineUpdate(
+  client: IntranetUpdateClient, update: OnlineUpdate, config: LoadedUpdateConfig, signal: AbortSignal
+): Promise<void> {
+  await clearStagedPackage()
+  const updatesRoot = join(app.getPath('userData'), 'updates')
+  await mkdir(updatesRoot, { recursive: true })
+  const layout = resolvePortableLayout()
+  const saved = await findPreparedCandidate(updatesRoot, layout, app.getVersion())
+  const reuse = saved?.packageSha256 === update.sha256
+  let sourcePath: string, destinationPath: string
+  if (reuse) {
+    sourcePath = destinationPath = saved.packagePath
+  } else {
+    const root = await mkdtemp(join(updatesRoot, 'online-'))
+    stagedRoot = root
+    sourcePath = join(root, 'download.zip')
+    destinationPath = join(root, 'pangea-desktop.zip')
+    await assertPackageStagingSpace(sourcePath, update.asset.size * 2)
+    transition({ type: 'online-download', version: update.version, packageName: update.asset.name })
+    await client.download(update, sourcePath, percent => transition({ type: 'progress', percent }))
+  }
+  signal.throwIfAborted()
+  transition({ type: 'verify' })
+  try {
+    const staged = await (update.packageType === 'patch' ? stagePortablePatch : stagePortablePackage)({
+      sourcePath, destinationPath, revalidateStaged: reuse,
+      publicKeyPem: config.publicKeyPem, currentVersion: app.getVersion(),
+      onProgress: percent => transition({ type: 'progress', percent })
+    })
+    const version = staged.kind === 'patch' ? staged.manifest.to_version : staged.manifest.version
+    if (version !== update.version || (staged.kind === 'patch' && staged.manifest.from_version !== update.baseVersion) ||
+      staged.packageSha256 !== update.sha256 || staged.packageSize !== update.asset.size) {
+      throw new Error('已验证的升级包与选定更新版本不一致。')
+    }
+    if (!reuse) await rm(sourcePath, { force: true })
+    await prepareStagedPackage(staged, signal)
+  } catch (error) {
+    // A corrupt cache must not permanently block the next explicit download.
+    if (reuse && !signal.aborted) await forgetPreparedCandidate(updatesRoot, layout.installRoot).catch(() => {})
+    throw error
+  }
+}
+
 /** Run before profile/workspace migration, so a normal launch cannot alter an
  * interrupted transaction's shared data. Only the live updater's verified child
  * can proceed while a new version is awaiting its health confirmation. */
-export async function handleInterruptedPortableUpdate(healthMarker?: string): Promise<boolean> {
+export async function handleInterruptedPortableUpdate(healthMarker?: string, trial?: PortableTrial): Promise<boolean> {
   if (!app.isPackaged || process.platform !== 'win32') return false
   const updatesDir = join(app.getPath('userData'), 'updates')
   try {
-    const pending = await readPendingPortableTransaction(dirname(process.execPath), app.getPath('userData'))
+    const layout = resolvePortableLayout()
+    if (trial) {
+      if (await isAuthorizedPortableTrial(trial, layout, app.getPath('userData'), healthMarker, app.getVersion())) return false
+      throw new Error('候选进程与本次升级助手的身份不匹配。')
+    }
+    const pending = await readPendingPortableTransaction(layout.installRoot, app.getPath('userData'))
     if (!pending) return false
     if (await isAuthorizedPortableHealthLaunch(pending, healthMarker, app.getVersion())) return false
     const preSwitchIntact = pending.state === 'preparing' || pending.state === 'candidate_ready'
@@ -213,6 +256,12 @@ export async function handleInterruptedPortableUpdate(healthMarker?: string): Pr
     app.quit()
     return true
   } catch (error) {
+    if (trial) {
+      // A failed trial must not hold a live worker's rollback behind a modal dialog.
+      console.warn('[portable-updater] trial launch refused', error)
+      app.quit()
+      return true
+    }
     const result = await dialog.showMessageBox({
       type: 'error', title: '升级恢复遇到问题',
       message: '无法自动完成上次升级的恢复检查。',
@@ -259,6 +308,8 @@ export async function importPortableUpdatePackage(): Promise<UpdateStatus> {
   const sourcePath = result.filePaths[0]
   if (result.canceled || !sourcePath) { importing = false; return getUpdateStatus() }
 
+  const controller = new AbortController()
+  stagingController = controller
   transition({ type: 'check', manual: true, packageName: basename(sourcePath) })
   try {
     await clearStagedPackage()
@@ -268,54 +319,78 @@ export async function importPortableUpdatePackage(): Promise<UpdateStatus> {
     const destination = join(root, 'pangea-desktop.zip')
     stagedRoot = root
     const patch = await isPortablePatchArchive(sourcePath)
-    if (patch) {
-      const staged = await stagePortablePatch({
-        sourcePath,
-        destinationPath: destination,
-        publicKeyPem: config.publicKeyPem,
-        currentVersion: app.getVersion(),
-        onProgress: (percent) => transition({ type: 'progress', percent })
-      })
-      stagedPackage = staged
-      transition({
-        type: 'downloaded',
-        version: staged.manifest.to_version,
-        packageType: 'patch',
-        baseVersion: staged.manifest.from_version
-      })
-    } else {
-      const staged = await stagePortablePackage({
-        sourcePath,
-        destinationPath: destination,
-        publicKeyPem: config.publicKeyPem,
-        currentVersion: app.getVersion(),
-        onProgress: (percent) => transition({ type: 'progress', percent })
-      })
-      stagedPackage = staged
-      transition({ type: 'downloaded', version: staged.manifest.version, packageType: 'full' })
-    }
+    const staged = await (patch ? stagePortablePatch : stagePortablePackage)({
+      sourcePath, destinationPath: destination, publicKeyPem: config.publicKeyPem, currentVersion: app.getVersion(),
+      onProgress: (percent) => transition({ type: 'progress', percent })
+    })
+    await prepareStagedPackage(staged, controller.signal)
   } catch (error) {
-    await clearStagedPackage()
-    transition(error instanceof PortablePatchBaseVersionMismatch
+    try { await clearStagedPackage() }
+    catch (cleanupError) { console.warn('[portable-updater] staging cleanup failed', cleanupError) }
+    transition(controller.signal.aborted ? { type: 'error', message: '升级包导入已取消。' }
+      : error instanceof PortablePatchBaseVersionMismatch
       ? { type: 'error', message: error.message, packageType: error.packageType, baseVersion: error.baseVersion, availableVersion: error.availableVersion }
       : { type: 'error', message: errorMessage(error) }, true)
   } finally {
+    stagingController = undefined
     importing = false
   }
   return getUpdateStatus()
 }
 
+async function prepareStagedPackage(imported: StagedImport, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted()
+  const manifest = imported.kind === 'patch' ? imported.targetManifest : imported.manifest
+  if (!manifest.files.some(file => file.path.toLowerCase() === 'resources/update/pangea-launcher.exe' && file.size > 0)) {
+    throw new Error('升级包缺少已签名的独立启动器，请选择支持多版本安装的升级包。')
+  }
+  transition({ type: 'prepare', version: manifest.version })
+  const layout = resolvePortableLayout()
+  const updates = join(app.getPath('userData'), 'updates')
+  const saved = await findPreparedCandidate(updates, layout, app.getVersion())
+  const reuse = saved?.packageSha256 === imported.packageSha256
+  const candidate: PreparedCandidate = {
+    installRoot: layout.installRoot, activeRoot: layout.activeRoot, generation: layout.generation,
+    candidateId: reuse ? saved.candidateId : 'v' + randomBytes(6).toString('hex')
+  }
+  // Re-publish a reused ID only after the worker has checked every file.
+  // A cancellation or damaged candidate must leave the next attempt a fresh ID.
+  if (reuse) await forgetPreparedCandidate(updates, layout.installRoot)
+  const { helperPath, planPath } = await createPortablePlan(imported, candidate, 'prepare')
+  await preparePortableHelper(helperPath, planPath, signal)
+  signal.throwIfAborted()
+  await rememberPreparedCandidate(updates, candidate, app.getVersion(), imported.packagePath, imported.packageSha256)
+    .catch(error => console.warn('[portable-updater] could not cache the prepared candidate', error))
+  signal.throwIfAborted()
+  stagedPackage = { imported, candidate }
+  transition({
+    type: 'downloaded', version: manifest.version, packageType: imported.kind,
+    baseVersion: imported.kind === 'patch' ? imported.manifest.from_version : undefined
+  })
+}
+
 export async function installImportedUpdate(force = false): Promise<UpdateInstallResult> {
-  const imported = stagedPackage
-  if (status.phase !== 'downloaded' || !imported || installing) return { helperLaunched: false }
+  const staged = stagedPackage
+  if (status.phase !== 'downloaded' || !staged || importing || installing) return { helperLaunched: false }
   installing = true
   recordUpdateEvent('install-requested', { force, version: status.availableVersion })
   let releaseAdmission: void | ReleaseUpdateAdmission = undefined
   try {
     if (!prepareToInstall) throw new Error('升级安装保护尚未就绪，请稍后重试。')
     if (force && status.canForceStop !== true) throw new Error('请先检查升级任务状态。')
+    const { imported, candidate } = staged
+    const layout = resolvePortableLayout()
+    if (layout.installRoot !== candidate.installRoot || layout.activeRoot !== candidate.activeRoot ||
+      layout.generation !== candidate.generation) {
+      stagedPackage = undefined
+      installing = false
+      transition({ type: 'error', message: '当前版本已变化，请重新准备升级包。' }, true)
+      return { helperLaunched: false }
+    }
+    const { helperPath, planPath } = await createPortablePlan(imported, candidate, 'activate')
     releaseAdmission = await prepareToInstall(force)
-    await launchPortableUpdateHelper(imported)
+    await rm(join(app.getPath('userData'), 'updates', LAST_UPDATE_RESULT), { force: true })
+    await launchPortableHelper(helperPath, planPath, { requireUiReady: true })
     recordUpdateEvent('installer-started', { version: status.availableVersion })
     // Let the IPC reply render the confirmed handoff before Desktop exits.
     setTimeout(() => app.quit(), 1000)
@@ -332,7 +407,9 @@ export async function installImportedUpdate(force = false): Promise<UpdateInstal
   }
 }
 
-async function launchPortableUpdateHelper(imported: StagedImport): Promise<void> {
+async function createPortablePlan(
+  imported: StagedImport, candidate: PreparedCandidate, operation: 'prepare' | 'activate'
+): Promise<{ helperPath: string; planPath: string }> {
   const patch = imported.kind === 'patch'
   const version = imported.kind === 'patch' ? imported.manifest.to_version : imported.manifest.version
   const baseVersion = imported.kind === 'patch' ? imported.manifest.from_version : undefined
@@ -346,17 +423,21 @@ async function launchPortableUpdateHelper(imported: StagedImport): Promise<void>
   const resultPath = join(app.getPath('userData'), 'updates', LAST_UPDATE_RESULT)
   const helperSource = join(process.resourcesPath, 'update', 'apply-portable-update.ps1')
   await stageUpdateHelper(imported, helperSource, helperPath)
-  await rm(resultPath, { force: true })
+  if (!/^# PANGEA_SIDE_BY_SIDE=1\s*$/m.test((await readFile(helperPath, 'utf8')).replace(/^\uFEFF/, ''))) {
+    throw new Error('升级包中的更新器不支持多版本安装，请选择新版升级包。')
+  }
   await writeFile(planPath, JSON.stringify({
     schema_version: 2,
-    handoff_required: true,
+    operation,
+    handoff_required: operation === 'activate',
     package_type: patch ? 'patch' : 'full',
     parent_pid: process.pid,
-    // prepareToInstall has already rejected active analysis sessions. The helper
-    // snapshots descendants while this exact Desktop process is still alive.
-    allow_owned_process_cleanup: true,
+    allow_owned_process_cleanup: operation === 'activate',
     package_path: imported.packagePath,
-    install_root: dirname(process.execPath),
+    install_root: candidate.installRoot,
+    active_root: candidate.activeRoot,
+    candidate_id: candidate.candidateId,
+    expected_generation: candidate.generation,
     executable_name: basename(process.execPath),
     expected_version: version,
     expected_base_version: baseVersion,
@@ -370,7 +451,7 @@ async function launchPortableUpdateHelper(imported: StagedImport): Promise<void>
     log_path: join(updateRoot, 'apply-update.log')
   }, null, 2), 'utf8')
 
-  await launchPortableHelper(helperPath, planPath, { requireUiReady: true })
+  return { helperPath, planPath }
 }
 
 function restoreLastUpdateFailure(): void {
@@ -400,7 +481,7 @@ function restoreLastUpdateFailure(): void {
 export function stopUpdateManager(): void {
   if (startupTimer) clearTimeout(startupTimer)
   startupTimer = undefined
-  onlineController?.abort()
+  stagingController?.abort()
 }
 
 async function clearStagedPackage(): Promise<void> {

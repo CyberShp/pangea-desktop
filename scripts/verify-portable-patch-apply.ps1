@@ -38,6 +38,10 @@ try {
   foreach ($File in $Files) {
     if ((Get-FileHash -LiteralPath (Join-Path $Candidate $File.path)).Hash.ToLowerInvariant() -ne $File.sha256) { throw 'Reconstructed file mismatch' }
   }
+  [IO.File]::WriteAllText((Join-Path $Base '[Content_Types].xml'), 'edited by a user after patching')
+  if ([IO.File]::ReadAllText((Join-Path $Candidate '[Content_Types].xml')) -cne 'unchanged bracket file') {
+    throw 'A later change to the old installation leaked into the candidate.'
+  }
   if (Test-Path -LiteralPath (Join-Path $Candidate 'obsolete.txt')) { throw 'Deleted file survived' }
   if ([IO.File]::ReadAllText((Join-Path $Base 'new [file].txt')) -ne 'old payload bytes') { throw 'Changed payload modified the rollback source' }
   Write-Output 'PASS: bracket paths, patch reconstruction and changed payload leaves rollback bytes intact'

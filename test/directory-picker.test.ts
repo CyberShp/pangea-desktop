@@ -15,8 +15,9 @@ describe('desktop Electron directory picker', () => {
     const mainWindow = { isDestroyed: () => false, webContents: { mainFrame: {} } }
     const event = { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame }
     const dialog = { showOpenDialog: vi.fn().mockResolvedValue({ canceled: false, filePaths: ['/fixture'] }) }
-    new Function('ipcMain', 'mainWindow', 'dialog', 'harnessLocale', script)(
-      { handle: (_: string, fn: any) => { handler = fn } }, mainWindow, dialog, () => 'zh')
+    const register = new Function('ipcMain', 'mainWindow', 'dialog', 'harnessLocale', 'portableTrial', script)
+    register(
+      { handle: (_: string, fn: any) => { handler = fn } }, mainWindow, dialog, () => 'zh', undefined)
     for (const purpose of [undefined, 'workspace', 'repository', 'asset', 'coverage', 'dts-file', 'unknown']) {
       await expect(handler(event, { purpose })).resolves.toBe('/fixture')
       expect(dialog.showOpenDialog).toHaveBeenLastCalledWith(mainWindow, expect.objectContaining({
@@ -34,6 +35,10 @@ describe('desktop Electron directory picker', () => {
     expect(dialog.showOpenDialog).not.toHaveBeenCalled()
     dialog.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] })
     await expect(handler(event)).resolves.toBeNull()
+    dialog.showOpenDialog.mockClear()
+    register({ handle: (_: string, fn: any) => { handler = fn } }, mainWindow, dialog, () => 'zh', {})
+    await expect(handler(event)).rejects.toThrow('请等待升级完成')
+    expect(dialog.showOpenDialog).not.toHaveBeenCalled()
   })
 
   it('exposes a narrow preload bridge and handles it in the main process', async () => {

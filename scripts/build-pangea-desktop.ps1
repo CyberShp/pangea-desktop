@@ -383,6 +383,8 @@ $UpdateArguments = @(
 )
 if ($UpdatePrivateKeyPath) { $UpdateArguments += @('--private-key', $UpdatePrivateKeyPath) }
 Invoke-Checked 'node' $UpdateArguments
+$LauncherPath = Join-Path $UpdateRoot 'pangea-launcher.exe'
+& (Join-Path $ProjectRoot 'build/launcher/build.ps1') -Output $LauncherPath
 
 if (-not $SkipTests) {
   Write-Host 'Running focused product checks...'
@@ -427,6 +429,15 @@ if (-not $SkipTests) {
 if (-not $SkipPackage) {
   Write-Host 'Packaging the Windows portable ZIP...'
   Invoke-Checked 'npm' @('run', 'package:dir')
+  $PackagedLauncher = Join-Path $ProjectRoot 'dist/win-unpacked/resources/update/pangea-launcher.exe'
+  if ((Get-FileHash -LiteralPath $PackagedLauncher).Hash -ne (Get-FileHash -LiteralPath $LauncherPath).Hash) {
+    throw 'The staged and packaged Windows launchers differ.'
+  }
+  Invoke-Checked 'powershell.exe' @(
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', (Join-Path $ProjectRoot 'scripts/verify-portable-launcher.ps1'),
+    '-LauncherPath', $PackagedLauncher
+  )
   # Mandatory before signing: use the exact Node and companion in the unpacked product.
   Invoke-Checked 'powershell.exe' @(
     '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',

@@ -375,7 +375,7 @@ jobs:
           & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/verify-portable-update-progress.ps1 -FunctionsOnly
           if ($LASTEXITCODE -ne 0) { throw 'Updater progress ownership regression failed.' }
       - name: Verify import, health, recovery and task admission
-        run: npx --no-install vitest run test/portable-update-health.test.ts test/portable-package-io.test.ts test/portable-update-recovery.test.ts test/portable-update-admission.test.ts test/portable-upgrade-policy.test.ts test/audit-batch4-desktop.test.ts
+        run: npx --no-install vitest run test/portable-layout.test.ts test/prepare-portable-helper.test.ts test/pangea-update-admission-runtime.test.js test/update-manager-workspace.test.ts test/portable-update-health.test.ts test/portable-package-io.test.ts test/portable-update-recovery.test.ts test/portable-update-admission.test.ts test/portable-upgrade-policy.test.ts test/audit-batch4-desktop.test.ts
   windows-zero-copy:
     runs-on: windows-latest
     timeout-minutes: 40

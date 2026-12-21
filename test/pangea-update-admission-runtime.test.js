@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -289,4 +292,44 @@ it('force stop kills real owned Node descendants while an unrelated runtime stay
   await child.waitForExit()
   expect(owned.live.size).toBe(0)
   expect(() => process.kill(otherChild.pid, 0)).not.toThrow()
+})
+
+it('admits workspace bootstrap but blocks actual work until this exact trial commits', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pangea-trial-'))
+  const id = '1'.repeat(32)
+  vi.stubEnv('PANGEA_TRIAL_ID', id)
+  vi.stubEnv('PANGEA_TRIAL_CANDIDATE', 'v123456789abc')
+  vi.stubEnv('PANGEA_TRIAL_GENERATION', '2')
+  vi.stubEnv('PANGEA_TRIAL_VERSION', '3.0.36')
+  vi.stubEnv('PANGEA_TRIAL_MANIFEST', 'a'.repeat(64))
+  vi.stubEnv('PANGEA_TRIAL_TRANSACTION', join(root, 'transaction.json'))
+  cleanup.push(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }) })
+  const { ctx, admission, routes, events } = fixture()
+  routes.set('/api/workspace.create', { handler: () => 'workspace' })
+  expect(ctx.webServer.match('/api/workspace.create').handler()).toBe('workspace')
+  expect((await ctx.apiProxy.sessions.create({ payload: { workspaceId: 'w' } })).result.ok).toBe(true)
+  const { agent } = await ctx.agents.create()
+  expect(() => agent.send('work')).toThrow(/升级/)
+  expect(() => ctx.jobs.start()).toThrow(/升级/)
+  expect(() => ctx.subprocess.spawn()).toThrow(/升级/)
+  expect(events.get('toolGuard')()).toMatch(/升级/)
+  expect((await ctx.apiProxy.sessions.prompt({})).result.ok).toBe(false)
+  expect(() => admission.freeze(TOKEN)).toThrow(/升级/)
+  admission.release(TOKEN)
+  expect(admission.status().frozen).toBe(true)
+  const publish = (transaction_id, change = {}) => writeFileSync(join(root, 'current.json'), '\uFEFF' + JSON.stringify({
+    schema_version: 1, transaction_id, generation: 2, version: '3.0.36',
+    active: 'v123456789abc', manifest_sha256: 'a'.repeat(64), ...change
+  }))
+  publish('2'.repeat(32))
+  expect(() => ctx.jobs.start()).toThrow(/升级/)
+  for (const change of [{ generation: 1 }, { active: 'v111111111111' }, { version: '3.0.37' }, { manifest_sha256: 'b'.repeat(64) }]) {
+    publish(id, change)
+    expect(() => ctx.jobs.start()).toThrow(/升级/)
+  }
+  publish(id)
+  expect(admission.status().frozen).toBe(false)
+  expect(() => ctx.jobs.start()).not.toThrow()
+  expect(() => agent.send('work')).not.toThrow()
+  expect(events.get('toolGuard')()).toBeUndefined()
 })

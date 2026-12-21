@@ -361,13 +361,13 @@ function render(): void {
   // The failure's own words beat ours, when it has any.
   const description = element('p', 'description')
   description.textContent = installing
-    ? (updateLocale === 'zh' ? '正在停止相关任务、清理进程并打开升级窗口，请稍候。' : 'Opening the update progress window. Desktop will exit once it is ready.')
+    ? (updateLocale === 'zh' ? '正在检查本工作台的任务并打开升级窗口，请稍候。' : 'Opening the update progress window. Desktop will exit once it is ready.')
     : status.message ?? (productShell && status.phase === 'downloaded' && status.availableVersion
     ? `${status.availableVersion} 已验证。完成当前分析后，可以重启升级。`
     : headline.description)
   if (description.textContent) body.appendChild(description)
 
-  if (status.phase === 'downloading') {
+  if (status.phase === 'downloading' && status.activity !== 'prepare') {
     const progress = element('div', 'progress')
     progress.setAttribute('role', 'progressbar')
     progress.setAttribute('aria-valuemin', '0')
@@ -405,8 +405,8 @@ function render(): void {
           ? '正在打开升级窗口…'
           : 'Opening update window…'
         : updateLocale === 'zh'
-          ? (status.canForceStop ? '强制停止并升级' : '重启并升级')
-          : (status.canForceStop ? 'Force stop and update' : 'Restart and update'),
+          ? (status.canForceStop ? '停止本工作台任务并升级' : '重启并升级')
+          : (status.canForceStop ? 'Stop workbench tasks and update' : 'Restart and update'),
       'primary'
     )
     if (productShell) install.insertAdjacentHTML('afterbegin', updateIcon)
@@ -425,7 +425,10 @@ function render(): void {
         render()
       })
     })
-    actions.append(install)
+    const later = button(updateLocale === 'zh' ? '稍后升级' : 'Later', 'secondary')
+    later.disabled = installing
+    later.addEventListener('click', dismissCurrent)
+    actions.append(later, install)
     body.appendChild(actions)
   }
 
@@ -534,7 +537,7 @@ const styles = `
     background: #2ea043;
     transition: width 180ms ease;
   }
-  .actions { display: flex; gap: 8px; margin-top: 13px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
   button {
     appearance: none;
     border: 0;

@@ -51,3 +51,13 @@ it('propagates progress consumer failures through pipeline and leaves no writer 
   await new Promise(resolve => setTimeout(resolve, 20))
   expect(await readFile(destination).catch(() => Buffer.alloc(0))).toEqual(first)
 })
+
+it('rehashes an existing private archive without creating or overwriting another file', async () => {
+  const { source, destination } = await fixture()
+  await writeFile(source, 'payload')
+  const verify = (path: string) => copyAndHashPackage(source, path, 7, () => {}, { revalidateStaged: true })
+  await expect(verify(source)).resolves.toBe(createHash('sha256').update('payload').digest('hex'))
+  expect(await readFile(source, 'utf8')).toBe('payload')
+  await expect(verify(destination)).rejects.toThrow('路径不匹配')
+  await expect(readFile(destination)).rejects.toMatchObject({ code: 'ENOENT' })
+})

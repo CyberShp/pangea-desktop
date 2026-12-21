@@ -129,6 +129,26 @@ describe('handleInterruptedPortableUpdate startup gate', () => {
     expect(mocks.quit).toHaveBeenCalledOnce()
   })
 
+  it('exits the trial without a blocking dialog when the version pointer changes before authorization', async () => {
+    const { installDir, userData } = await createTransaction('restored')
+    const control = join(installDir, '.pangea-switch')
+    const candidateId = 'v123456789abc'
+    const candidate = join(installDir, 'versions', candidateId)
+    await mkdir(control)
+    await mkdir(candidate, { recursive: true })
+    await writeFile(join(control, 'current.json'), '{invalid')
+    Object.defineProperty(process, 'execPath', { value: join(candidate, 'PANGEA Desktop.exe'), configurable: true })
+    const { handleInterruptedPortableUpdate } = await import('../src/main/update/update-manager')
+    const marker = join(userData, 'updates', 'run-1', 'healthy.json')
+    await expect(handleInterruptedPortableUpdate(marker, {
+      transactionPath: join(control, 'transaction.json'), id: '1'.repeat(32), candidateId,
+      previousRoot: installDir, version: '3.0.30', manifestSha256: 'a'.repeat(64), generation: 1, workerPid: process.ppid
+    })).resolves.toBe(true)
+    expect(mocks.quit).toHaveBeenCalledOnce()
+    expect(mocks.showMessageBox).not.toHaveBeenCalled()
+    expect(mocks.launchPortableHelper).not.toHaveBeenCalled()
+  })
+
   it('recreates missing updates directory when launching recovery helper after updates cleanup', async () => {
     await createTransaction('candidate_ready', { removeUpdates: true })
     mocks.showMessageBox.mockResolvedValue({ response: 0 })

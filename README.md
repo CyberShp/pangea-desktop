@@ -29,7 +29,7 @@ dist\pangea-desktop-<version>-from-<base-version>-windows-x64.patch.zip
 dist\pangea-desktop-<version>-from-<base-version>-windows-x64.patch.zip.sha256
 ```
 
-Extract the ZIP into a writable directory and run `PANGEA Desktop.exe`. Settings, sessions and task records remain in `%APPDATA%\pangea-desktop`, so a newly extracted package can still show historical tasks. The packaged workspace lives beside the executable in `launch-root`; preserve that directory when replacing an existing installation. See [`docs/windows-validation.md`](./docs/windows-validation.md) for the first-PC acceptance flow.
+Extract the ZIP into a writable directory and run `PANGEA Desktop.exe`. Settings, sessions and task records remain in `%APPDATA%\pangea-desktop`, so a newly extracted package can still show historical tasks. Preserve the original `launch-root` and `local-skills` directories and any existing junction targets. See [`docs/windows-validation.md`](./docs/windows-validation.md) for the first-PC acceptance flow.
 
 ## In-app ZIP updates
 
@@ -37,11 +37,11 @@ To configure the online update proxy, open **Settings → Version & updates → 
 
 The complete portable ZIP and an incremental patch ZIP are both accepted by the in-app update flow. Move the cloud-built package to the internal shared location. Users download it, choose **Import update package** beside DSH settings, and restart after verification. PANGEA Desktop detects the package type and validates the embedded Ed25519 signatures and file manifests. A patch is accepted only from its declared base version.
 
-The update helper keeps the previous program directory and restores it unless the new Harness reaches Ready. Settings and session/task records remain in the user-data directory. See [`docs/release-runbook.md`](./docs/release-runbook.md) for release-key and internal handoff instructions.
+The Windows updater stages each version in its own directory and keeps the original shortcut and workspace. It publishes the new version after the product workspace opens. An independent DSH session can keep the installation folder as its working directory. See [Windows upgrade and recovery](./docs/portable-update-recovery.md) and the [release runbook](./docs/release-runbook.md).
 
 ## Runtime layout
 
-- Product runtime: the extracted `resources\pangea-runtime` and `resources\pangea-python` directories.
+- Product runtime: the active version’s `resources\pangea-runtime` and `resources\pangea-python` directories. After the first upgrade, `.pangea-switch/current.json` identifies the running version under `versions`.
 - Settings, task records and sessions: `%APPDATA%\pangea-desktop\harness` by default (`PANGEA_USER_DATA_DIR` can override the user-data root).
 - Writable packaged workspace: `<package>\launch-root`, beside `PANGEA Desktop.exe`.
 - Repositories selected for analysis: `<package>\launch-root\pangea-data\repositories`.

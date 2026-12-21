@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
 // Product-owned, reversible upgrade admission. The installed Harness does not
 // expose a reversible global shutdown gate; its closeInitiators() is terminal.
 export const name = 'pangea-update-admission'
@@ -13,6 +16,29 @@ const safeHttp = new Set([
   '/api/events.mux', '/api/events.host',
 ])
 
+// The product opens a workspace and may need an empty session before it can
+// signal readiness. Keep those bootstrap operations separate from work itself.
+const trialBootstrap = new Set(['/api/workspace.create', '/api/session.create'])
+
+function trialGuard() {
+  const journal = process.env.PANGEA_TRIAL_TRANSACTION
+  const id = process.env.PANGEA_TRIAL_ID
+  if (!journal || !id) return undefined
+  const pointer = join(dirname(journal), 'current.json')
+  const active = process.env.PANGEA_TRIAL_CANDIDATE
+  const version = process.env.PANGEA_TRIAL_VERSION
+  const generation = Number(process.env.PANGEA_TRIAL_GENERATION)
+  const manifest = process.env.PANGEA_TRIAL_MANIFEST
+  return () => {
+    try {
+      const current = JSON.parse(readFileSync(pointer, 'utf8').replace(/^\uFEFF/, ''))
+      return current?.schema_version !== 1 || current.transaction_id !== id ||
+        !active || current.active !== active || !version || current.version !== version ||
+        !manifest || current.manifest_sha256 !== manifest || current.generation !== generation
+    } catch { return true }
+  }
+}
+
 function failure(code, message) { return Object.assign(new Error(message), { code }) }
 
 export class UpdateAdmission {
@@ -25,9 +51,16 @@ export class UpdateAdmission {
     this.failedStoppers = new Map()
     this.inFlight = 0
     this.token = null
+    this.trial = trialGuard()
+  }
+  get testing() {
+    if (!this.trial) return false
+    if (this.trial()) return true
+    this.trial = undefined
+    return false
   }
   assertOpen() {
-    if (this.token) throw failure('PANGEA_UPDATE_FROZEN', FROZEN_MESSAGE)
+    if (this.token || this.testing) throw failure('PANGEA_UPDATE_FROZEN', FROZEN_MESSAGE)
   }
   _busyReasons() {
     const busy = this.inFlight ? ['在途请求或工具操作'] : []
@@ -75,6 +108,7 @@ export class UpdateAdmission {
     return () => { if (this.participants.get(id) === checkBusy) this.participants.delete(id); this.stoppers.delete(id) }
   }
   freeze(token, allowBusy = false) {
+    if (this.testing) throw failure('PANGEA_UPDATE_FROZEN', FROZEN_MESSAGE)
     if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(token)) {
       throw failure('PANGEA_UPDATE_BAD_TOKEN', '升级锁标识无效。')
     }
@@ -153,7 +187,7 @@ export class UpdateAdmission {
   status() {
     return {
       ok: true,
-      frozen: Boolean(this.token),
+      frozen: Boolean(this.token) || this.testing,
       forcing: Boolean(this.forcing),
       busy: this._busyReasons(),
       pendingStoppers: [...this.pendingStoppers.keys()],
@@ -282,8 +316,12 @@ export function installUpdateAdmission(ctx, { requiredParticipants = ['companion
     wrap(agent, 'runMaintenance', guard, false)
   }
   try {
-    for (const key of ['create', 'resume']) wrap(agents, key, guard)
+    for (const key of ['create', 'resume']) wrap(agents, key, previous => function (...args) {
+      if (admission.testing) return previous.apply(this, args)
+      return admission.run(() => previous.apply(this, args))
+    })
     wrap(agents, 'enter', previous => function (agent, ...args) {
+      if (admission.testing) { attach(agent); return previous.call(this, agent, ...args) }
       return admission.run(() => { attach(agent); return previous.call(this, agent, ...args) })
     })
     for (const agent of agents.list()) attach(agent)
@@ -305,13 +343,16 @@ export function installUpdateAdmission(ctx, { requiredParticipants = ['companion
     for (const key of ['spawn', 'spawnTerminal']) wrap(subprocess, key, guard)
     // This also covers a pending tool approval before tools/execute begins.
     wrap(ctx.tools, 'prepareExecution', guard)
-    disposers.push(ctx.tools.guard(() => admission.token ? FROZEN_MESSAGE : undefined))
+    disposers.push(ctx.tools.guard(() => admission.token || admission.testing ? FROZEN_MESSAGE : undefined))
     disposers.push(ctx.on('tools/execute', (_exec, next) => admission.run(next)))
     for (const [domain, methods] of [
       ['sessions', ['create', 'fork', 'prompt', 'updateQueue']],
       ['subagents', ['prompt']],
       ['goals', ['create']],
     ]) for (const key of methods) wrap(ctx.apiProxy[domain], key, previous => function (request, ...args) {
+      if (domain === 'sessions' && key === 'create' && request?.payload?.workspaceId && admission.testing) {
+        return previous.call(this, request, ...args)
+      }
       try { return admission.run(() => previous.call(this, request, ...args)) } catch (error) {
         if (error.code !== 'PANGEA_UPDATE_FROZEN') throw error
         return Promise.resolve({ rpcId: request.rpcId, result: { ok: false, error: {
@@ -324,7 +365,7 @@ export function installUpdateAdmission(ctx, { requiredParticipants = ['companion
       const route = previous.call(this, pathname)
       if (!route || pathname === UPDATE_ADMISSION_PATH || !pathname.startsWith('/api/')) return route
       return { ...route, handler: (req, res) => {
-        if (safeHttp.has(pathname)) return route.handler(req, res)
+        if (safeHttp.has(pathname) || (trialBootstrap.has(pathname) && admission.testing)) return route.handler(req, res)
         try { return admission.run(() => route.handler(req, res)) } catch (error) {
           if (error.code !== 'PANGEA_UPDATE_FROZEN') throw error
           return json(res, 503, { ok: false, status: 'error', code: error.code, message: error.message, error: error.message })

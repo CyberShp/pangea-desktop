@@ -38,10 +38,19 @@ export async function stageUpdateHelper(
     }
     bytes = Buffer.concat(chunks)
   } else {
-    bytes = await readFile(installedHelper)
+    try { bytes = await readFile(installedHelper) }
+    catch { throw missingLocalHelper(installedHelper) }
   }
   if (bytes.length !== expected.size || createHash('sha256').update(bytes).digest('hex') !== expected.sha256) {
+    if (!changed) throw missingLocalHelper(installedHelper)
     throw new Error('升级包更新器校验失败，未执行更新。')
   }
   await writeFile(destination, bytes, { flag: 'wx' })
+}
+
+// Only a locally sourced, unchanged file may trigger a full package download.
+function missingLocalHelper(path: string): Error {
+  return Object.assign(new Error(`本地更新器读取或校验失败：${path}，请导入目标版本的完整包。`), {
+    code: 'PATCH_BASE_UNAVAILABLE'
+  })
 }

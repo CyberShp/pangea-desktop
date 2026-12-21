@@ -20,7 +20,7 @@ import {
   installProfileDependenciesWithDsh,
   removeProfilePluginWithDsh
 } from './runtime/profile-plugin-command'
-import { clearDamagedPackageDirectories, hasProfile } from './state/profile-repair'
+import { clearDamagedPackageDirectories, findDamagedPackageDirectories, hasProfile } from './state/profile-repair'
 import {
   clearProfileInstallMarker,
   isProfileInstallComplete,
@@ -36,6 +36,12 @@ import {
 import { isDaemonLaunch, isUserInitiatedInstance } from './launchd-guard'
 import { secureWindow } from './security'
 import { ensureLaunchRoot } from './state/launch-root'
+import {
+  inspectPortableLaunch,
+  portableTrialStatus,
+  resolvePortableLayout,
+  type PortableTrial
+} from './state/portable-layout'
 import { resolveUserDataPath } from './state/user-data-path'
 import {
   listInstalledProfilePlugins,
@@ -81,7 +87,10 @@ import { buildSafeModeViewModel, shouldStartInSafeMode } from './safe-mode'
 import { aboutDetail, bundledHarnessVersion, desktopRuntimeIdentity } from './version-info'
 import { ensurePangeaWebProfile } from './state/pangea-profile'
 import {
+  adoptOrRefreshInitializedWorkspace,
+  assertPortableTaskIndex,
   ensurePangeaWorkspace,
+  hasMeaningfulPangeaData,
   pangeaEnvironment,
   pangeaProductPaths
 } from './pangea-product'
@@ -106,6 +115,7 @@ let mobileWindow: BrowserWindow | undefined
 let runtime: HarnessRuntime
 let mobileBridge: LanMobileBridge
 let launchDirectory: string
+let portableTrial: PortableTrial | undefined
 let quitting = false
 let failureRecoveryVisible = false
 let harnessLaunchOperation: Promise<void> | undefined
@@ -245,8 +255,10 @@ async function configurePangeaProduct(): Promise<void> {
     throw new Error(`PANGEA component manifest was not found: ${paths.manifestPath}`)
   }
   const desktopVersion = app.getVersion()
+  if (portableTrial) await assertPortableTaskIndex(join(app.getPath('userData'), 'harness'))
   const dataRoot = await ensurePangeaWorkspace(launchDirectory, paths.runtimeRoot, {
     pythonExecutable: paths.pythonExecutable,
+    trial: portableTrial,
     desktopVersion
   })
   Object.assign(
@@ -472,6 +484,7 @@ function createWindow(): BrowserWindow {
     resolvePluginRecoveryAction('quit')
     resolveSafeModeAction({ type: 'quit' })
   })
+  if (portableTrial) window.setEnabled(false)
   mainWindow = window
   return window
 }
@@ -633,8 +646,14 @@ function launchHarness(): Promise<void> {
     // every package operation fail, repairs included.
     const pinned = await ensureStoreDirPinned(dshHome).catch(() => undefined)
     if (pinned) runtime.note(`[desktop] pinned the profile's pnpm store: ${pinned}`)
-    await repairProfilePackages(dshHome)
-    await pruneMissingProfileBundles(dshHome).catch(() => false)
+    if (portableTrial) {
+      if ((await findDamagedPackageDirectories(dshHome)).length) {
+        throw new Error('工作台插件需要修复，本次升级未修改插件目录。')
+      }
+    } else {
+      await repairProfilePackages(dshHome)
+      await pruneMissingProfileBundles(dshHome).catch(() => false)
+    }
     await reportProfileConsistency(dshHome)
     await auditInstalledLaunchAgents(dshHome)
     await runtime.start(launchDirectory)
@@ -692,7 +711,7 @@ function registerHarnessHandlers(onProductWorkspaceReady: () => void): void {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
       throw new Error('Harness restart is only available from the PANGEA Desktop window.')
     }
-    if (runtime.snapshot().phase !== 'ready') {
+    if (portableTrial || runtime.snapshot().phase !== 'ready') {
       throw new Error('Harness is not ready to restart.')
     }
 
@@ -703,6 +722,7 @@ function registerHarnessHandlers(onProductWorkspaceReady: () => void): void {
   ipcMain.removeHandler('desktop-menu:execute')
   ipcMain.handle('desktop-menu:execute', async (event, command: unknown) => {
     assertTrustedDesktopMenuEvent(event)
+    if (portableTrial) throw new Error('请等待升级完成再操作。')
     if (!isDesktopMenuCommand(command)) {
       throw new Error('Unknown PANGEA Desktop menu command.')
     }
@@ -882,6 +902,10 @@ async function waitForPluginRecoveryAction(options: {
 function showUnexpectedError(error: unknown): void {
   const message = error instanceof Error ? error.stack ?? error.message : String(error)
   console.error('[pangea-desktop] Unexpected error:', message)
+  if (portableTrial) {
+    if (!quitting) app.quit()
+    return
+  }
   dialog.showErrorBox('PANGEA Desktop encountered an error', message)
 }
 
@@ -891,6 +915,11 @@ async function showPluginRecovery(options?: {
   followRendererLogs?: boolean
 }): Promise<void> {
   if (failureRecoveryVisible || quitting) return
+  if (portableTrial) {
+    runtime.note(`[desktop] candidate failed: ${options?.message ?? 'plugin recovery needed'}`)
+    app.quit()
+    return
+  }
   failureRecoveryVisible = true
 
   const dshHome = join(app.getPath('userData'), 'harness')
@@ -1318,6 +1347,7 @@ function installMenu(): void {
 }
 
 async function showMobilePairing(): Promise<void> {
+  if (portableTrial) return
   if (runtime.snapshot().phase !== 'ready') {
     const options: MessageBoxOptions = {
       type: 'info',
@@ -1374,10 +1404,62 @@ async function showMobilePairing(): Promise<void> {
   mobileWindow.focus()
 }
 
+function allowPortableLaunch(): boolean {
+  if (!app.isPackaged || process.platform !== 'win32') return true
+  try {
+    const marker = portableUpdateHealthMarker(process.argv, app.getPath('userData'))
+    const launch = inspectPortableLaunch(resolvePortableLayout(), app.getVersion(), marker)
+    if (launch.kind === 'redirect') {
+      app.relaunch({
+        execPath: launch.executable,
+        args: process.argv.slice(1).filter(arg => !arg.startsWith('--pangea-update-health='))
+      })
+      return false
+    }
+    if (launch.kind === 'trial') {
+      if (startInSafeMode) return false
+      portableTrial = launch.trial
+    }
+    return true
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (process.argv.some(arg => arg.startsWith('--pangea-update-health='))) console.error(message)
+    else dialog.showErrorBox('PANGEA Desktop', message)
+    return false
+  }
+}
+
+function waitForPublication(trial: PortableTrial): Promise<boolean> {
+  return new Promise(resolve => {
+    let retries = 0
+    const timer = setInterval(() => {
+      try {
+        const status = portableTrialStatus(trial)
+        retries = 0
+        if (status === 'pending' && !quitting) return
+        if (status === 'committed' && !quitting) {
+          clearInterval(timer)
+          resolve(true)
+          return
+        }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (!quitting && code && ['EBUSY', 'EPERM', 'EACCES'].includes(code) && retries++ < 8) return
+        console.error('[desktop] cannot confirm version switch', error)
+      }
+      clearInterval(timer)
+      resolve(false)
+      if (!quitting) app.quit()
+    }, 250)
+    timer.unref()
+  })
+}
+
 async function bootstrap(): Promise<void> {
   if (process.platform === 'darwin') app.dock?.setIcon(desktopIconPath())
   const updateHealthMarker = portableUpdateHealthMarker(process.argv, app.getPath('userData'))
-  if (await handleInterruptedPortableUpdate(updateHealthMarker)) return
+  if (await handleInterruptedPortableUpdate(updateHealthMarker, portableTrial)) return
+  const publication = portableTrial && waitForPublication(portableTrial)
   launchDirectory = await ensureLaunchRoot(app.getPath('userData'))
   await configurePangeaProduct()
   process.env.PANGEA_DESKTOP_PROVENANCE = JSON.stringify(desktopRuntimeIdentity(app.getAppPath(), app.getVersion()))
@@ -1402,7 +1484,20 @@ async function bootstrap(): Promise<void> {
         ? launchDisclaimedUtilityProcess(utilityProcess, args, options, {
             disclaim: !developmentBuild
           })
-        : spawn(executablePath, args, options),
+        : spawn(executablePath, args, {
+            ...options,
+            // The shell environment is cached across Harness restarts.
+            // Never let an old trial's gate reach an unrelated process.
+            env: {
+              ...options.env,
+              PANGEA_TRIAL_TRANSACTION: portableTrial?.transactionPath,
+              PANGEA_TRIAL_ID: portableTrial?.id,
+              PANGEA_TRIAL_CANDIDATE: portableTrial?.candidateId,
+              PANGEA_TRIAL_VERSION: portableTrial?.version,
+              PANGEA_TRIAL_GENERATION: portableTrial?.generation.toString(),
+              PANGEA_TRIAL_MANIFEST: portableTrial?.manifestSha256
+            }
+          }),
     onChanged: (snapshot) => {
       if (snapshot.phase === 'ready' && snapshot.url) {
         void openHarness(snapshot.url).catch(showUnexpectedError)
@@ -1426,7 +1521,7 @@ async function bootstrap(): Promise<void> {
       void showMobilePairing().catch(showUnexpectedError)
     }
   })
-  if (!startInSafeMode) void mobileBridge.start().catch(showUnexpectedError)
+  if (!startInSafeMode && !portableTrial) void mobileBridge.start().catch(showUnexpectedError)
   ipcMain.handle('directory-picker:open', async (event, options?: unknown) => {
     if (
       !mainWindow ||
@@ -1437,6 +1532,7 @@ async function bootstrap(): Promise<void> {
       throw new Error('Directory picker requests are only allowed from the main Harness window')
     }
 
+    if (portableTrial) throw new Error('请等待升级完成再选择目录。')
     const purpose = options && typeof options === 'object' && 'purpose' in options
       ? (options as { purpose?: unknown }).purpose
       : undefined
@@ -1532,15 +1628,29 @@ async function bootstrap(): Promise<void> {
       throw new Error('The failing plugin name must be a string.')
     }
     const dshHome = join(app.getPath('userData'), 'harness')
+    if (portableTrial) throw new Error('升级试启期间不能重置插件。')
     await resetPluginProfile(dshHome, pluginName)
     await launchHarness()
     return { ok: runtime.snapshot().phase === 'ready' }
   })
-  installMenu()
+  if (!portableTrial) installMenu()
   if (startInSafeMode) {
     void showSafeMode().catch(showUnexpectedError)
   } else {
     await launchHarness()
+  }
+  if (publication) {
+    if (!await publication || quitting) return
+    portableTrial = undefined
+    const data = join(launchDirectory, 'pangea-data')
+    try {
+      await adoptOrRefreshInitializedWorkspace(data, await hasMeaningfulPangeaData(data), app.getVersion())
+    } catch (error) {
+      runtime.note(`[desktop] workspace marker refresh postponed: ${String(error)}`)
+    }
+    mainWindow?.setEnabled(true)
+    installMenu()
+    void mobileBridge.start().catch(showUnexpectedError)
   }
   if (!developmentBuild) {
     startUpdateManager({
@@ -1569,12 +1679,12 @@ if (isDaemonLaunch(process.env, process.platform)) {
 } else {
   configureAppIdentity()
   configureApplicationLocale()
-  const singleInstance = app.requestSingleInstanceLock()
+  const singleInstance = allowPortableLaunch() && app.requestSingleInstanceLock()
   if (!singleInstance) {
     app.quit()
   } else {
     app.on('second-instance', (_event, argv) => {
-      if (!isUserInitiatedInstance(argv)) return
+      if (portableTrial || !isUserInitiatedInstance(argv)) return
       if (shouldStartInSafeMode(argv)) {
         void showSafeMode().catch(showUnexpectedError)
         return
@@ -1585,7 +1695,8 @@ if (isDaemonLaunch(process.env, process.platform)) {
       }
     })
     app.whenReady().then(bootstrap).catch((error: unknown) => {
-      showUnexpectedError(error)
+      if (portableTrial) console.error('[desktop] candidate failed', error)
+      else showUnexpectedError(error)
       app.quit()
     })
     app.on('activate', () => {

@@ -4,10 +4,10 @@ import { createHash, generateKeyPairSync } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { cp, mkdir, mkdtemp, realpath, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ currentVersion: '3.0.30', fetch: vi.fn(), getPath: vi.fn(), launch: vi.fn(), quit: vi.fn(), admission: vi.fn(), messages: [] as any[] }))
+const mocks = vi.hoisted(() => ({ currentVersion: '3.0.30', fetch: vi.fn(), getPath: vi.fn(), prepare: vi.fn(), launch: vi.fn(), quit: vi.fn(), admission: vi.fn(), messages: [] as any[] }))
 vi.mock('electron', () => ({
   app: { getVersion: () => mocks.currentVersion, getPath: mocks.getPath, isPackaged: true, quit: mocks.quit },
   BrowserWindow: { fromWebContents: () => ({}), getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: (_: string, status: unknown) => mocks.messages.push(status) } }] },
@@ -15,6 +15,7 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../src/main/update/update-network', async importOriginal => ({ ...(await importOriginal<any>()), createUpdateTransport: async () => ({ fetch: mocks.fetch, close: async () => {} }) }))
 vi.mock('../src/main/update/update-capability', () => ({ canImportPortableUpdate: () => true }))
+vi.mock('../src/main/update/prepare-portable-helper', () => ({ preparePortableHelper: mocks.prepare }))
 vi.mock('../src/main/update/launch-portable-helper', () => ({ launchPortableHelper: mocks.launch }))
 
 describe.each(['stable', 'test'] as const)('Desktop %s signed update pipeline', channel => {
@@ -50,6 +51,7 @@ beforeAll(async () => {
   await writeFile(join(resources, 'update', 'pangea-update-public-key.pem'), publicKey)
   // Real signed helper from the repository; staging must extract the signed copy.
   await writeFile(join(resources, 'update', 'apply-portable-update.ps1'), await readFile(resolve('build/apply-portable-update.ps1')))
+  await writeFile(join(resources, 'update', 'pangea-launcher.exe'), 'fixture launcher')
   execFileSync(process.execPath, ['scripts/create-signed-portable-package.mjs', '--app-dir', app,
     '--private-key', join(root, 'private.pem'), '--output', join(root, 'dist', name), '--version', version, '--channel', channel], { cwd: resolve('.') })
   for (const file of [name, 'pangea-desktop-update.json', 'pangea-desktop-update.json.sig']) {
@@ -83,8 +85,11 @@ beforeEach(async () => {
   // This suite simulates the supported Windows x64 product, including on ARM hosts.
   Object.defineProperty(process, 'arch', { ...archDescriptor, value: 'x64' })
   vi.resetModules(); vi.clearAllMocks(); mocks.messages.length = 0
+  mocks.prepare.mockReset().mockResolvedValue(undefined)
+  mocks.launch.mockReset()
   mocks.getPath.mockReturnValue(join(root, 'profile'))
-  await rm(join(root, 'profile', 'update-network.json'), { force: true })
+  // Do not let a persisted candidate from a different test mask a download.
+  await rm(join(root, 'profile'), { recursive: true, force: true })
   await enableIntranet({ ...intranetIndex, patches: [] })
   manager = await import('../src/main/update/update-manager')
   mocks.admission.mockResolvedValue(undefined)
@@ -112,11 +117,14 @@ describe('online update production pipeline with simulated intranet and Windows 
     expect(await manager.checkForOnlineUpdate(manual)).toMatchObject({ phase: 'available', availableVersion: version, manual })
     expect(mocks.fetch.mock.calls.map(([url]) => url)).not.toContain(new URL(intranetIndex.full_url, intranetUrl).href)
     expect(mocks.admission).not.toHaveBeenCalled()
+    expect(mocks.prepare).not.toHaveBeenCalled()
     expect(mocks.launch).not.toHaveBeenCalled()
     expect(await manager.installImportedUpdate()).toEqual({ helperLaunched: false })
     await manager.downloadOnlineUpdate()
     expect(mocks.fetch.mock.calls.map(([url]) => url)).toContain(new URL(intranetIndex.full_url, intranetUrl).href)
     expect(manager.getUpdateStatus().phase).toBe('downloaded')
+    expect(mocks.prepare).toHaveBeenCalledOnce()
+    expect(mocks.admission).not.toHaveBeenCalled()
     expect(mocks.launch).not.toHaveBeenCalled()
   })
   it('revalidates a changed release before an explicit download', async () => {
@@ -127,13 +135,37 @@ describe('online update production pipeline with simulated intranet and Windows 
   })
 
   it('signs release metadata, downloads, verifies real ZIP, stages signed helper and hands off health plan', async () => {
+    mocks.prepare.mockImplementationOnce(async (_helper: string, _plan: string, signal: AbortSignal) => {
+      expect(signal.aborted).toBe(false)
+      expect(manager.getUpdateStatus()).toMatchObject({ phase: 'downloading', activity: 'prepare' })
+      expect(await manager.installImportedUpdate()).toEqual({ helperLaunched: false })
+    })
     expect(await manager.downloadOnlineUpdate()).toMatchObject({ phase: 'downloaded', availableVersion: version, source: 'intranet', packageType: 'full' })
     expect(mocks.messages.some(s => s.activity === 'download')).toBe(true)
     expect(mocks.messages.some(s => s.activity === 'verify')).toBe(true)
+    expect(mocks.prepare).toHaveBeenCalledOnce()
+    expect(mocks.admission).not.toHaveBeenCalled()
+    expect(mocks.launch).not.toHaveBeenCalled()
+    expect(mocks.quit).not.toHaveBeenCalled()
+    const [prepareHelper, preparePlan] = mocks.prepare.mock.calls[0]!
+    expect(await readFile(prepareHelper)).toEqual(await readFile(resolve('build/apply-portable-update.ps1')))
+    const prepared = JSON.parse(await readFile(preparePlan, 'utf8'))
+    expect(prepared).toMatchObject({
+      schema_version: 2, operation: 'prepare', handoff_required: false,
+      install_root: dirname(process.execPath), active_root: dirname(process.execPath), expected_generation: 0,
+      candidate_id: expect.stringMatching(/^v[0-9a-f]{12}$/),
+      expected_version: version, package_type: 'full', package_channel: channel
+    })
     mocks.launch.mockImplementation(async (helper: string, planPath: string) => {
       expect(await readFile(helper)).toEqual(await readFile(resolve('build/apply-portable-update.ps1')))
+      expect(dirname(planPath)).not.toBe(dirname(preparePlan))
       const plan = JSON.parse(await readFile(planPath, 'utf8'))
-      expect(plan).toMatchObject({ expected_version: version, handoff_required: true, package_type: 'full', package_channel: channel, startup_health_timeout_seconds: 300 })
+      expect(plan).toMatchObject({
+        schema_version: 2, operation: 'activate', handoff_required: true,
+        install_root: prepared.install_root, active_root: prepared.active_root, expected_generation: prepared.expected_generation,
+        candidate_id: prepared.candidate_id, package_path: prepared.package_path,
+        expected_version: version, package_type: 'full', package_channel: channel, startup_health_timeout_seconds: 300
+      })
       expect(plan.health_marker).toMatch(/healthy.json$/)
       expect(plan.result_path).toMatch(/last-update-result.json$/)
       expect(await readFile(plan.package_path)).toEqual(responses.get(prefix + name))
@@ -219,6 +251,53 @@ it('uses full package when the mirror has no patch for this baseline', async () 
   await enableIntranet({ ...intranetIndex, patches: [] })
   expect(await manager.downloadOnlineUpdate()).toMatchObject({ phase: 'downloaded', source: 'intranet', packageType: 'full', availableVersion: version })
 })
+it('prepares the signed full package for the same target when the local patch baseline is unavailable', async () => {
+  await enableIntranet()
+  mocks.prepare.mockRejectedValueOnce(Object.assign(new Error('Missing original file'), { code: 'PATCH_BASE_UNAVAILABLE' }))
+  expect(await manager.downloadOnlineUpdate()).toMatchObject({ phase: 'downloaded', source: 'intranet', packageType: 'full', availableVersion: version })
+  expect(mocks.prepare).toHaveBeenCalledTimes(2)
+  const plans = await Promise.all(mocks.prepare.mock.calls.map(async ([, planPath]) => JSON.parse(await readFile(planPath, 'utf8'))))
+  expect(plans).toMatchObject([
+    { operation: 'prepare', package_type: 'patch', package_channel: channel, expected_base_version: baseVersion, expected_version: version },
+    { operation: 'prepare', package_type: 'full', package_channel: channel, expected_version: version }
+  ])
+  expect(mocks.admission).not.toHaveBeenCalled()
+  expect(mocks.launch).not.toHaveBeenCalled()
+  mocks.launch.mockImplementationOnce(async (_helper: string, planPath: string) => {
+    expect(JSON.parse(await readFile(planPath, 'utf8'))).toMatchObject({
+      operation: 'activate', package_type: 'full', expected_version: version, candidate_id: plans[1].candidate_id, package_path: plans[1].package_path
+    })
+  })
+  vi.useFakeTimers()
+  expect(await manager.installImportedUpdate()).toEqual({ helperLaunched: true })
+  expect(mocks.launch).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(1000)
+})
+it('uses only the full package helper if the patch needs a damaged local helper', async () => {
+  await enableIntranet()
+  const installed = join(root, 'app', 'resources', 'update', 'apply-portable-update.ps1')
+  const original = await readFile(installed)
+  try {
+    await writeFile(installed, 'damaged')
+    expect(await manager.downloadOnlineUpdate()).toMatchObject({ phase: 'downloaded', packageType: 'full' })
+    expect(mocks.prepare).toHaveBeenCalledOnce()
+    expect(await readFile(mocks.prepare.mock.calls[0]![0])).toEqual(original)
+    expect(mocks.launch).not.toHaveBeenCalled()
+    expect(mocks.admission).not.toHaveBeenCalled()
+  } finally { await writeFile(installed, original) }
+})
+
+it('does not retry unrelated preparation failures with a full download or stop running work', async () => {
+  await enableIntranet()
+  mocks.prepare.mockRejectedValueOnce(new Error('Not enough disk space'))
+  expect(await manager.downloadOnlineUpdate()).toMatchObject({ phase: 'error', source: 'intranet' })
+  expect(mocks.prepare).toHaveBeenCalledOnce()
+  expect(mocks.fetch.mock.calls.map(([url]) => url)).not.toContain(new URL(intranetIndex.full_url, intranetUrl).href)
+  expect(await manager.installImportedUpdate()).toEqual({ helperLaunched: false })
+  expect(mocks.admission).not.toHaveBeenCalled()
+  expect(mocks.launch).not.toHaveBeenCalled()
+  expect(mocks.quit).not.toHaveBeenCalled()
+})
 it('rejects modified mirrored patch bytes before installation', async () => {
   await enableIntranet()
   const patchUrl = new URL(intranetIndex.patches[0].url, intranetUrl).href
@@ -226,6 +305,7 @@ it('rejects modified mirrored patch bytes before installation', async () => {
   intranetResponses.set(patchUrl, Buffer.alloc(original.length))
   try {
     expect(await manager.downloadOnlineUpdate()).toMatchObject({ phase: 'error', source: 'intranet' })
+    expect(mocks.prepare).not.toHaveBeenCalled()
     expect(await manager.installImportedUpdate()).toEqual({ helperLaunched: false })
     expect(mocks.launch).not.toHaveBeenCalled()
   } finally { intranetResponses.set(patchUrl, original) }
@@ -252,6 +332,7 @@ it('rejects a broken internal signature even when the unsigned index hash is rec
   try {
     await enableIntranet(index)
     expect(await manager.downloadOnlineUpdate()).toMatchObject({ phase: 'error', source: 'intranet', message: expect.stringMatching(/signature verification failed/) })
+    expect(mocks.prepare).not.toHaveBeenCalled()
     expect(await manager.installImportedUpdate()).toEqual({ helperLaunched: false })
     expect(mocks.launch).not.toHaveBeenCalled()
   } finally { intranetResponses.set(patchUrl, original) }
@@ -264,6 +345,32 @@ it('ignores legacy GitHub configuration and registers no settings handlers', asy
   manager.registerUpdateHandlers()
   const { ipcMain } = await import('electron')
   expect(vi.mocked(ipcMain.handle).mock.calls.map(([name]) => name)).not.toContain('updates:network-save')
+})
+
+it.each(['full', 'patch'])('revalidates and reuses the signed %s after restarting, then discards a damaged cache', async kind => {
+  if (kind === 'patch') await enableIntranet()
+  const reload = async () => {
+    manager.stopUpdateManager()
+    vi.resetModules()
+    mocks.fetch.mockClear()
+    mocks.prepare.mockClear()
+    manager = await import('../src/main/update/update-manager')
+    manager.startUpdateManager({ prepareToInstall: mocks.admission })
+  }
+  const preparePlan = async () => JSON.parse(await readFile(mocks.prepare.mock.calls[0]![1], 'utf8'))
+  expect(await manager.downloadOnlineUpdate()).toMatchObject({ phase: 'downloaded', packageType: kind })
+  const original = await preparePlan()
+  await reload()
+  expect(await manager.downloadOnlineUpdate()).toMatchObject({ phase: 'downloaded', packageType: kind })
+  expect(mocks.fetch).toHaveBeenCalledTimes(3) // index, manifest and signature only
+  expect(await preparePlan()).toMatchObject({ candidate_id: original.candidate_id, package_path: original.package_path })
+  await reload()
+  await writeFile(original.package_path, 'corrupt')
+  expect(await manager.downloadOnlineUpdate()).toMatchObject({ phase: 'error' })
+  expect(mocks.prepare).not.toHaveBeenCalled()
+  expect(mocks.admission).not.toHaveBeenCalled()
+  expect(await manager.downloadOnlineUpdate()).toMatchObject({ phase: 'downloaded', packageType: kind })
+  expect((await preparePlan()).candidate_id).not.toBe(original.candidate_id)
 })
 
 it('carries curated notes from the generated index through check and download', async () => {

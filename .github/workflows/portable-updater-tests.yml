@@ -5,22 +5,25 @@ on:
     branches: [langgraph, fix/desktop-recovery-delivery]
     paths:
       - build/apply-portable-update.ps1
-      - src/main/update/launch-portable-helper.ts
-      - src/main/update/portable-update.ts
-      - src/main/update/update-manager.ts
+      - build/launcher/**
+      - src/main/update/**
+      - src/main/index.ts
+      - src/main/pangea-product.ts
+      - src/main/state/launch-root.ts
+      - src/main/state/portable-layout.ts
       - src/preload/index.ts
       - src/preload/update-view.ts
-      - test/portable-helper-launch.test.ts
-      - test/portable-helper-handoff.test.ts
+      - src/shared/contracts.ts
+      - packages/dsh-pangea-product/update-admission.js
+      - test/portable-*.test.ts
+      - test/prepare-portable-helper.test.ts
+      - test/pangea-update-admission-runtime.test.js
+      - test/update*.test.ts
+      - test/online-update-integration.test.ts
+      - test/directory-picker.test.ts
+      - scripts/build-pangea-desktop.ps1
       - scripts/resume-portable-update.ps1
-      - scripts/verify-portable-update-progress.ps1
-      - scripts/verify-portable-update-locks.ps1
-      - scripts/verify-portable-patch-apply.ps1
-      - scripts/verify-portable-long-paths.ps1
-      - scripts/verify-portable-rollback-start.ps1
-      - scripts/verify-portable-user-data.ps1
-      - scripts/verify-portable-handle-resolution.ps1
-      - scripts/verify-portable-batch-cleanup.ps1
+      - scripts/verify-portable-*.ps1
       - scripts/verify-explorer-recovery.ps1
       - .github/workflows/portable-updater-tests.yml
 permissions:
@@ -31,6 +34,9 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.9.0
       - name: Verify Windows PowerShell 5.1 directory locks and rollback rename
         shell: powershell
         run: ./scripts/verify-portable-update-locks.ps1
@@ -49,12 +55,42 @@ jobs:
       - name: Verify long repository paths, links and copy failures
         shell: powershell
         run: ./scripts/verify-portable-user-data.ps1
-      - name: Verify automatic cleanup policies, identity guards and no blocking prompts
+      - name: Verify ownership boundaries, PID reuse guards and read-only diagnostics
         shell: powershell
         run: ./scripts/verify-portable-batch-cleanup.ps1
-      - name: Verify actual directory holders exit automatically and permit rename
+      - name: Verify external CWD holders survive and only the owned runtime exits
         shell: powershell
         run: ./scripts/verify-portable-handle-resolution.ps1
-      - name: Verify Explorer policy and independent recovery guard
+      - name: Verify Explorer and open folders stay untouched
         shell: powershell
         run: ./scripts/verify-explorer-recovery.ps1
+
+  side-by-side:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify fixed launcher and interrupted activation
+        shell: powershell
+        run: ./scripts/verify-portable-launcher.ps1
+      - name: Verify workspace deltas and rollback
+        shell: powershell
+        run: ./scripts/verify-portable-workspace-snapshot.ps1
+      - name: Verify deferred cleanup never removes active, previous or occupied versions
+        shell: powershell
+        run: ./scripts/verify-portable-slot-cleanup.ps1
+      - name: Verify deferred cleanup of registered legacy program files
+        shell: powershell
+        run: ./scripts/verify-portable-legacy-cleanup.ps1
+      - name: Verify first migration and side-by-side activation
+        shell: powershell
+        run: ./scripts/verify-portable-side-by-side.ps1
+      - name: Verify full-package preparation, candidate reuse and integrity
+        shell: powershell
+        run: ./scripts/verify-portable-prepare.ps1
+      - name: Verify manual recovery selects only the matching activation
+        shell: powershell
+        run: ./scripts/verify-portable-resume.ps1
+      - name: Exercise native patch migration with an independent terminal holding the install root
+        shell: powershell
+        run: ./scripts/verify-portable-update-lifecycle.ps1

@@ -4,7 +4,8 @@ import type { UpdateStatus } from '../src/shared/contracts'
 import {
   isUpdateDismissed,
   shouldShowUpdate,
-  updateMessage
+  updateMessage,
+  updateHeadline
 } from '../src/preload/update-view'
 
 const downloading: UpdateStatus = {
@@ -133,4 +134,19 @@ describe('online update feedback', () => {
     expect(updateMessage(latest, 'zh')).toBe('已是最新版本')
     expect(updateMessage({ ...latest, phase: 'error' }, 'zh')).toBe('在线更新失败')
   })
+})
+
+it('explains the background phase without displaying a stale verification percentage', () => {
+  const preparing: UpdateStatus = { ...downloading, activity: 'prepare' }
+  expect(updateMessage(preparing, 'zh')).toContain('可继续工作')
+  expect(updateHeadline(preparing, 'zh')).toMatchObject({
+    title: '正在后台准备新版', description: expect.stringContaining('再选择重启')
+  })
+  expect(updateHeadline(preparing, 'en').description).not.toContain('%')
+})
+
+it('distinguishes preparation failure from a package verification failure', () => {
+  const failed: UpdateStatus = { ...downloading, phase: 'error', activity: 'prepare' }
+  expect(updateHeadline(failed, 'zh').title).toBe('新版准备失败')
+  expect(updateMessage(failed, 'en')).toBe('Update preparation failed')
 })

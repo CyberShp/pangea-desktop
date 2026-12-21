@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { statfs } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { Transform } from 'node:stream'
+import { Transform, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 const RESERVE_BYTES = 64 * 1024 * 1024
@@ -26,9 +26,15 @@ export async function copyAndHashPackage(
   destination: string,
   size: number,
   onProgress: (percent: number) => void,
-  limits: { idleMs?: number; totalMs?: number } = {}
+  limits: { idleMs?: number; totalMs?: number; revalidateStaged?: boolean } = {}
 ): Promise<string> {
-  await assertPackageStagingSpace(destination, size)
+  // An explicitly reused archive has already been copied into a private
+  // staging directory. Rehash it without allocating another complete ZIP.
+  if (limits.revalidateStaged) {
+    if (source !== destination) throw new Error('缓存升级包路径不匹配。')
+  } else {
+    await assertPackageStagingSpace(destination, size)
+  }
   const abort = new AbortController()
   let failure: Error | undefined
   const stop = (message: string) => { failure = new Error(message); abort.abort(failure) }
@@ -57,7 +63,10 @@ export async function copyAndHashPackage(
   })
   try {
     // Abort destroys both streams; no detached writer is left modifying staging.
-    await pipeline(createReadStream(source), hashing, createWriteStream(destination, { flags: 'wx' }), { signal: abort.signal })
+    const output = limits.revalidateStaged
+      ? new Writable({ write(_chunk, _encoding, done) { done() } })
+      : createWriteStream(destination, { flags: 'wx' })
+    await pipeline(createReadStream(source), hashing, output, { signal: abort.signal })
     if (copied !== size) throw new Error('升级包在导入期间发生变化，请重新选择完整文件。')
     return digest.digest('hex')
   } catch (error) {

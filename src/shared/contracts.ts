@@ -36,7 +36,7 @@ export interface UpdateStatus {
   phase: UpdatePhase
   currentVersion: string
   source?: 'intranet'
-  activity?: 'download' | 'verify'
+  activity?: 'download' | 'verify' | 'prepare'
   availableVersion?: string
   packageType?: 'full' | 'patch'
   packageName?: string

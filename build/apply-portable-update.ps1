@@ -1,6 +1,7 @@
 ﻿# PANGEA_UPDATE_MONITOR_PROTOCOL=1
+# PANGEA_SIDE_BY_SIDE=1
 [CmdletBinding()]
-param([string]$PlanPath, [switch]$ScanLocks, [switch]$HandleServer, [string]$ScanRoot, [string]$ScanOutput, [string]$WatchExplorer, [switch]$WatchUpdate, [switch]$RecoverOnly, [string]$IOWorker)
+param([string]$PlanPath, [switch]$ScanLocks, [switch]$HandleServer, [string]$ScanRoot, [string]$ScanOutput, [switch]$PrepareOnly, [switch]$ResumeSwitch, [switch]$WatchUpdate, [switch]$RecoverOnly, [string]$IOWorker)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -232,6 +233,9 @@ function Invoke-PortableIOWorkerEntry {
       'CopyUserData' { Copy-PortableUserData @Arguments }
       'VerifyUserData' { Assert-PortableUserDataUnchanged @Arguments }
       'RemoveDirectory' { Remove-PortableDirectory @Arguments }
+      'SnapshotWorkspace' { New-PortableWorkspaceSnapshot @Arguments }
+      'RestoreWorkspace' { Restore-PortableWorkspaceSnapshot @Arguments }
+      'VerifySlot' { Assert-SwitchFiles @Arguments }
       'SnapshotProfile' { New-UpdateProfileSnapshot @Arguments }
       'RestoreProfile' { Restore-UpdateProfileSnapshot @Arguments }
       default { throw "Unsupported IO worker operation: $($Config.operation)" }
@@ -249,8 +253,8 @@ function Get-PortableSpaceRequirement {
   param([long]$CandidateBytes, [long]$UserBytes, [long]$EntryCount, [long]$AllocationUnit = 65536)
   if ($CandidateBytes -lt 0 -or $UserBytes -lt 0 -or $EntryCount -lt 0 -or $AllocationUnit -le 0) { throw 'Invalid update space estimate.' }
   # Free space already excludes the installed version and imported archive.
-  # Add the new full tree, a second copy of user data, allocation slack and a
-  # reserve; the old tree is renamed, not copied to another volume.
+  # Include the full candidate, storage overhead, snapshots and a reserve.
+  # Only the legacy migration path budgets a copy of user data.
   $Peak=[decimal]$CandidateBytes+[decimal]$UserBytes+([decimal]$EntryCount*$AllocationUnit)
   $Reserve=[Math]::Max([decimal](256MB),[Math]::Ceiling($Peak/[decimal]10))
   if ($Peak+$Reserve -gt [long]::MaxValue) { throw 'Update space estimate exceeds supported size.' }
@@ -337,15 +341,17 @@ function Get-PortableProtectedInventory {
 }
 
 function Assert-PortableUpdatePreflight {
-  param([string]$InstallRoot, [string]$PackagePath, [string]$PackageType, [switch]$MoveUserData)
+  param([string]$InstallRoot, [string]$PackagePath, [string]$PackageType, [switch]$MoveUserData, [switch]$SideBySide)
   if (-not (Test-PortableIOWorker)) {
-    return Invoke-PortableIOWorker -Operation Preflight -Arguments @{InstallRoot=$InstallRoot;PackagePath=$PackagePath;PackageType=$PackageType;MoveUserData=[bool]$MoveUserData} -TimeoutSeconds 600
+    return Invoke-PortableIOWorker -Operation Preflight -Arguments @{InstallRoot=$InstallRoot;PackagePath=$PackagePath;PackageType=$PackageType;MoveUserData=[bool]$MoveUserData;SideBySide=[bool]$SideBySide} -TimeoutSeconds 600
   }
   Initialize-PortableFileIO
   Add-Type -AssemblyName System.IO.Compression.FileSystem
-  $Inventory=Get-PortableProtectedInventory $InstallRoot -MoveUserData:$MoveUserData
-  [long]$UserBytes=$Inventory.UserBytes; [long]$UserCount=$Inventory.UserCount
-  if ($MoveUserData) { $UserBytes=0; $UserCount=2 }
+  [long]$UserBytes=0; [long]$UserCount=2
+  if (-not $SideBySide) {
+    $Inventory=Get-PortableProtectedInventory $InstallRoot -MoveUserData:$MoveUserData
+    if (-not $MoveUserData) { $UserBytes=$Inventory.UserBytes; $UserCount=$Inventory.UserCount }
+  }
   [long]$CandidateBytes=0; [long]$CandidateCount=0
   $Zip=[IO.Compression.ZipFile]::OpenRead($PackagePath)
   try {
@@ -369,9 +375,10 @@ function Assert-PortableUpdatePreflight {
   # Count another allocation unit for possible parent directories per file.
   # Profile rollback retains both the original settings snapshot and the
   # attempted-version settings, each bounded to 256 MiB by its own helper.
-  $Required=Get-PortableSpaceRequirement ($CandidateBytes+512MB) $UserBytes (($CandidateCount*2)+$UserCount) $Unit
+  $SnapshotBudget=if ($SideBySide) { 768MB } else { 512MB }
+  $Required=Get-PortableSpaceRequirement ($CandidateBytes+$SnapshotBudget) $UserBytes (($CandidateCount*2)+$UserCount) $Unit
   $Available=[PangeaPortableTree]::AvailableBytes($Parent)
-  Write-UpdateLog "disk preflight: install=$InstallRoot; available=$Available; required=$Required; candidate=$CandidateBytes; user-data=$UserBytes; profile-rollback-budget=536870912; allocation=$Unit"
+  Write-UpdateLog "disk preflight: install=$InstallRoot; available=$Available; required=$Required; candidate=$CandidateBytes; user-data=$UserBytes; snapshot-budget=$SnapshotBudget; allocation=$Unit"
   if ($Available -lt $Required) {
     throw ("安装盘空间不足：需要额外 {0:N2} GiB（新版本、数据保留操作及余量），可用 {1:N2} GiB。原版本未替换。" -f ($Required/1GB),($Available/1GB))
   }
@@ -383,12 +390,12 @@ function Stop-PortableOwnedWriters {
   if (-not $script:AutomaticUpdateCleanup -or -not @($script:OwnedUpdateProcesses).Count) { return }
   Initialize-HandleInspector
   $Deadline=[DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-  # The handoff snapshot predates Desktop exit. Refresh descendants while
-  # their captured parent identity is still provable, including writers whose
-  # executable lives outside the installation and has no directory handle.
+  # A descendant cannot pass ownership through an external application.
+  # Follow only the captured, still-live chain of bundled runtime processes.
   $Rows=@(Get-CimInstance Win32_Process -OperationTimeoutSec (Get-UpdateServiceBudget $Deadline) -ErrorAction Stop)
   $Known=@{}
   foreach ($Owned in $script:OwnedUpdateProcesses) {
+    if (-not (Test-PortableRuntimeExecutable $Owned.Executable)) { continue }
     $Fresh=[PangeaUpdateHandles]::Inspect([int]$Owned.Id)
     if ($Fresh -and $Fresh.Created -eq $Owned.Created -and $Fresh.Executable -ieq $Owned.Executable) { $Known[[int]$Fresh.Id]=$Fresh }
   }
@@ -398,7 +405,8 @@ function Stop-PortableOwnedWriters {
       $ChildId=[int]$Row.ProcessId; $OwnerId=[int]$Row.ParentProcessId
       if ($Known.ContainsKey($ChildId) -or -not $Known.ContainsKey($OwnerId)) { continue }
       $Child=[PangeaUpdateHandles]::Inspect($ChildId)
-      if (-not $Child -or $Child.Created -lt $Known[$OwnerId].Created) { continue }
+      if (-not $Child -or $Child.Created -lt $Known[$OwnerId].Created -or -not (Test-PortableProcessRow $Row $Child.Created) -or
+          -not (Test-PortableRuntimeExecutable $Child.Executable)) { continue }
       $Known[$ChildId]=$Child; $Added=$true
       $script:OwnedUpdateProcesses += [pscustomobject]@{Id=$Child.Id;Created=$Child.Created;Executable=$Child.Executable}
     }
@@ -406,6 +414,7 @@ function Stop-PortableOwnedWriters {
   $Stopped=@{}
   foreach ($Owned in $script:OwnedUpdateProcesses) {
     if ($Stopped.ContainsKey([int]$Owned.Id)) { continue }
+    if (-not (Test-PortableRuntimeExecutable $Owned.Executable)) { continue }
     $Fresh=[PangeaUpdateHandles]::Inspect([int]$Owned.Id)
     if (-not $Fresh) {
       if (Get-Process -Id ([int]$Owned.Id) -ErrorAction SilentlyContinue) { throw "Cannot verify whether Desktop descendant PID $($Owned.Id) is still writing data; original data is retained." }
@@ -418,9 +427,9 @@ function Stop-PortableOwnedWriters {
       Write-UpdateLog "preserved non-runtime Desktop descendant: $($Fresh.Name); pid=$($Fresh.Id); policy=$Policy"
       continue
     }
-    if (($Deadline-[DateTime]::UtcNow).TotalSeconds -lt 5 -or -not (Stop-UpdateHolder $Fresh)) { throw "Could not stop verified Desktop writer before data copy: $($Fresh.Name) (PID $($Fresh.Id)). Original data is retained." }
+    if (($Deadline-[DateTime]::UtcNow).TotalSeconds -lt 5 -or -not (Stop-UpdateHolder $Fresh)) { throw "Could not stop verified Desktop writer before switching versions: $($Fresh.Name) (PID $($Fresh.Id)). Original data is retained." }
     $Stopped[[int]$Fresh.Id]=$true
-    Write-UpdateLog "stopped verified Desktop descendant before data copy: $($Fresh.Name); pid=$($Fresh.Id); executable=$($Fresh.Executable)"
+    Write-UpdateLog "stopped verified Desktop descendant before switching versions: $($Fresh.Name); pid=$($Fresh.Id); executable=$($Fresh.Executable)"
   }
 }
 
@@ -432,8 +441,8 @@ function Assert-PortableUserDataQuiescent {
     if (-not (Test-Path -LiteralPath $Root -PathType Container)) { continue }
     # A FILE_SHARE_DELETE writer can survive a directory rename. Hash equality
     # alone is not sufficient: inspect user-data handles before copying and
-    # again on both sides of the old-directory rename. Use the same verified
-    # cleanup policy as rename, then require a fresh, empty inspection.
+    # again on both sides of the old-directory rename. Diagnose without
+    # touching the holder, then require a fresh, empty inspection.
     $Holders=@(Get-UpdateLockHolders -Root $Root -TimeoutMilliseconds (Get-UpdateScanBudget $Deadline))
     if (-not $Holders.Count) { continue }
     if ($InspectOnly) {
@@ -448,7 +457,7 @@ function Assert-PortableUserDataQuiescent {
       $Names=@($Remaining | ForEach-Object { "$($_.Name) (PID $($_.Id))" }) -join '、'
       throw "用户数据目录仍被进程占用，复制或切换已停止：$Name；$Names。原数据及备份已保留。$($Resolution.Detail)"
     }
-    Write-UpdateLog "user-data quiescence confirmed after cleanup: $Name"
+    Write-UpdateLog "user-data quiescence confirmed after inspection: $Name"
   }
 }
 
@@ -1186,11 +1195,22 @@ function Wait-UpdateDesktopExit {
   }
 }
 
+function Test-PortableProcessRow {
+  param($Row, [long]$Created)
+  # The parent PID belongs to a CIM snapshot. Do not apply that ancestry to
+  # a later process whose PID has been recycled since the snapshot.
+  if (-not ($Row.PSObject.Properties['CreationDate']) -or $Row.CreationDate -isnot [DateTime]) { return $false }
+  # CIM conversions may lose sub-millisecond ticks. The final stop uses the
+  # exact process creation time obtained from the OS, never the CIM value.
+  return [Math]::Abs($Row.CreationDate.ToUniversalTime().ToFileTimeUtc() - $Created) -lt [TimeSpan]::TicksPerMillisecond
+}
+
 function Get-OwnedUpdateProcesses {
   param([int]$DesktopPid, [string]$DesktopExecutable, [object[]]$ProcessRows = $null)
   if ($DesktopPid -le 0) { return @() }
   $Parent = Get-Process -Id $DesktopPid -ErrorAction Stop
-  if ($Parent.Path -ine $DesktopExecutable) { return @() }
+  if ($Parent.Path -ine $DesktopExecutable -or [IO.Path]::GetFileName($DesktopExecutable) -ine 'PANGEA Desktop.exe' -or
+      -not (Test-PortableRuntimeExecutable $DesktopExecutable)) { return @() }
   $Rows = if ($null -ne $ProcessRows) { @($ProcessRows) } else { @(Get-CimInstance Win32_Process -ErrorAction Stop) }
   $Known = @{}; $Known[$DesktopPid] = $Parent.StartTime.ToUniversalTime().ToFileTimeUtc()
   $Owned = @()
@@ -1202,7 +1222,8 @@ function Get-OwnedUpdateProcesses {
       try {
         $Child = Get-Process -Id $ChildId -ErrorAction Stop
         $Created = $Child.StartTime.ToUniversalTime().ToFileTimeUtc()
-        if ($Created -lt $Known[$ParentId]) { continue }
+        if ($Created -lt $Known[$ParentId] -or -not (Test-PortableProcessRow $Row $Created) -or
+            -not (Test-PortableRuntimeExecutable $Child.Path)) { continue }
         $Known[$ChildId] = $Created; $Added = $true
         $Owned += [pscustomobject]@{ Id=$ChildId; Created=$Created; Executable=$Child.Path }
       } catch { }
@@ -1352,69 +1373,33 @@ function Get-UpdateLockHolders {
   }
 }
 
-function Get-RegisteredTortoiseGitCachePaths {
-  # TortoiseGit's installer records its exact cache executable in HKLM. Read
-  # both views so a 32-bit shell cannot miss a 64-bit installation (or vice versa).
-  foreach ($View in @([Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)) {
-    $Base = $null; $Key = $null
-    try {
-      $Base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $View)
-      $Key = $Base.OpenSubKey('Software\TortoiseGit')
-      if ($Key) {
-        $Path = [string]$Key.GetValue('CachePath', '')
-        if ($Path) { [IO.Path]::GetFullPath($Path) }
-      }
-    } catch { } finally {
-      if ($Key) { $Key.Dispose() }
-      if ($Base) { $Base.Dispose() }
-    }
-  }
-}
-
-function Get-UpdateExecutableVersionInfo {
-  param([string]$Path)
-  return [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
-}
-
-function Test-TortoiseGitCacheExecutable {
+function Test-PortableRuntimeExecutable {
   param([string]$Executable)
-  try {
-    if ([string]::IsNullOrWhiteSpace($Executable)) { return $false }
-    $Path = [IO.Path]::GetFullPath($Executable)
-    if ([IO.Path]::GetFileName($Path) -ine 'TGitCache.exe') { return $false }
-    if (-not @((Get-RegisteredTortoiseGitCachePaths) | Where-Object { $_ -ieq $Path }).Count) { return $false }
-    $Version = Get-UpdateExecutableVersionInfo $Path
-    return $Version.ProductName -ieq 'TortoiseGit' -and $Version.OriginalFilename -ieq 'TGitCache.exe'
-  } catch { return $false }
+  # The active program may be a version directory. Never authorize a different
+  # installation, a user binary under launch-root, or a terminal by its name.
+  $Root = Get-Variable -Name ActiveProgramRoot -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+  if ([string]::IsNullOrWhiteSpace($Root) -or [string]::IsNullOrWhiteSpace($Executable)) { return $false }
+  return $Executable -in @(
+    (Join-Path $Root 'PANGEA Desktop.exe'),
+    (Join-Path $Root 'resources\app\node_modules\node\bin\node.exe'),
+    (Join-Path $Root 'resources\pangea-python\python.exe'),
+    (Join-Path $Root 'resources\pangea-python\pythonw.exe')
+  )
 }
 
 function Get-UpdateHolderPolicy {
   param($Holder, $Owned, [int[]]$ServiceIds, [int[]]$ProtectedIds)
   if ($Holder.Critical -or -not $Holder.SameUser -or $Holder.Session -ne [Diagnostics.Process]::GetCurrentProcess().SessionId -or
-      $Holder.Id -in $ServiceIds) { return 'protected' }
-  if ($Holder.Name -ieq 'explorer' -and $Holder.Executable -ieq (Join-Path $env:SystemRoot 'explorer.exe')) { return 'explorer' }
-  if ($Holder.Id -in $ProtectedIds) { return 'protected' }
-  # Only the installed TortoiseGit cache may release repository-watcher locks.
-  # A name match alone must never authorize stopping an unrelated program.
-  if ($Holder.Name -ieq 'TGitCache') {
-    if (Test-TortoiseGitCacheExecutable ([string]$Holder.Executable)) { return 'tortoisegit' }
-    return 'protected'
+      $Holder.Id -in $ServiceIds -or $Holder.Id -in $ProtectedIds -or
+      -not (Test-PortableRuntimeExecutable $Holder.Executable) -or
+      $Holder.Name -ine [IO.Path]::GetFileNameWithoutExtension($Holder.Executable)) { return 'protected' }
+  # A second DSH may be using the very same Node binary. Only a descendant
+  # recorded for this Desktop process may be stopped, even after PID reuse.
+  foreach ($Known in $Owned) {
+    if ($Known.Id -eq $Holder.Id -and $Known.Created -eq $Holder.Created -and
+        $Known.Executable -ieq $Holder.Executable) { return 'owned' }
   }
-  # Parentage alone is not application ownership: IME/accessibility helpers
-  # can be spawned beneath Electron and must not be terminated as runtimes.
-  $RuntimeNames = @('node','bun','python','pythonw','opencode','nga','codeagent','codeagentcli','claude','uv','uvx',
-    'powershell','pwsh','cmd','WindowsTerminal','OpenConsole')
-  $OwnedRuntime = $Holder.Name -in ($RuntimeNames + @('PANGEA Desktop','electron'))
-  if ($OwnedRuntime -and @($Owned | Where-Object { $_.Id -eq $Holder.Id -and $_.Created -eq $Holder.Created -and $_.Executable -ieq $Holder.Executable }).Count) { return 'owned' }
-  # External runtime cleanup still requires an actual installation handle.
-  if ($Holder.Name -in $RuntimeNames) { return 'automatic' }
   return 'protected'
-}
-
-function Get-UpdateHolderIdentityKey {
-  param([string]$Root, $Holder)
-  # Match this observed process at this directory, never a name or PID alone.
-  return ('{0}|{1}|{2}|{3}' -f $Root.TrimEnd('\').ToLowerInvariant(), $Holder.Id, $Holder.Created, ([string]$Holder.Executable).ToLowerInvariant())
 }
 
 function Stop-UpdateHolder {
@@ -1422,92 +1407,10 @@ function Stop-UpdateHolder {
   return [PangeaUpdateHandles]::Stop([int]$Holder.Id, [long]$Holder.Created)
 }
 
-function Close-InstallationExplorerWindows {
-  param([string]$Root)
-  $Shell = $null
-  try {
-    $Shell = New-Object -ComObject Shell.Application
-    foreach ($Window in @($Shell.Windows())) {
-      try {
-        if ([IO.Path]::GetFileName([string]$Window.FullName) -ine 'explorer.exe') { continue }
-        $Uri = [Uri]([string]$Window.LocationURL)
-        if (-not $Uri.IsFile) { continue }
-        $Folder = $Uri.LocalPath.TrimEnd('\')
-        if ($Folder -ieq $Root.TrimEnd('\') -or $Folder.StartsWith($Root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { $Window.Quit() }
-      } catch { }
-    }
-  } finally { if ($Shell) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($Shell) } }
-}
-
-function Restore-ExplorerShell {
-  # Shell detection is session-local. An automatically restarted shell wins;
-  # a remaining folder-only Explorer process is not proof that the shell exists.
-  if (-not ('PangeaExplorerShell' -as [type])) {
-    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class PangeaExplorerShell { [DllImport("user32.dll")] public static extern IntPtr GetShellWindow(); }'
-  }
-  if ([PangeaExplorerShell]::GetShellWindow() -eq [IntPtr]::Zero) {
-    Start-Process -FilePath "$env:SystemRoot\explorer.exe" -WorkingDirectory $env:SystemRoot | Out-Null
-  }
-}
-
-function Watch-ExplorerRecovery {
-  param([string]$WatchFile)
-  $Watch = Get-Content -LiteralPath $WatchFile -Raw -Encoding UTF8 | ConvertFrom-Json
-  if ([int]$Watch.session -ne [Diagnostics.Process]::GetCurrentProcess().SessionId) { throw 'Explorer recovery session mismatch.' }
-  $Supervisor = $null
-  try {
-    try {
-      $Supervisor = Get-Process -Id ([int]$Watch.supervisor_pid) -ErrorAction Stop
-      $null = $Supervisor.Handle
-      if ($Supervisor.StartTime.ToUniversalTime().ToFileTimeUtc() -ne [long]$Watch.supervisor_created) { $Supervisor.Dispose(); $Supervisor=$null }
-    } catch { $Supervisor=$null }
-    [IO.File]::WriteAllText("$WatchFile.ready", 'ready')
-    while ($Supervisor -and -not $Supervisor.HasExited -and -not (Test-Path -LiteralPath "$WatchFile.done")) {
-      Start-Sleep -Milliseconds 300
-      $Supervisor.Refresh()
-    }
-    if (Test-Path -LiteralPath "$WatchFile.armed") { Restore-ExplorerShell }
-    [IO.File]::WriteAllText("$WatchFile.restored", 'checked')
-  } finally { if ($Supervisor) { $Supervisor.Dispose() } }
-}
-
-function Start-ExplorerRecovery {
-  param([int]$TimeoutMilliseconds = 15000)
-  $WatchFile = New-UpdateControlFile 'explorer'
-  $Self = Get-Process -Id $PID
-  $Watch = @{ supervisor_pid=$PID; supervisor_created=$Self.StartTime.ToUniversalTime().ToFileTimeUtc(); session=$Self.SessionId }
-  [IO.File]::WriteAllText($WatchFile, ($Watch | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
-  $Quote = { param($Value) "'" + $Value.Replace("'", "''") + "'" }
-  $Command = '& ' + (& $Quote $script:UpdaterScriptPath) + ' -WatchExplorer ' + (& $Quote $WatchFile)
-  $Encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
-  # Start-Process supplies a separate console lifetime; the guard survives a
-  # crashed updater. Do not terminate Explorer until the guard acknowledges.
-  $Guard = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',$Encoded) -WorkingDirectory $env:TEMP -WindowStyle Hidden -PassThru
-  try {
-    $Deadline=[DateTime]::UtcNow.AddMilliseconds([Math]::Max(1, $TimeoutMilliseconds))
-    while (-not (Test-Path -LiteralPath "$WatchFile.ready")) {
-      if ($Guard.HasExited -or [DateTime]::UtcNow -ge $Deadline) { throw 'Explorer recovery guard did not start; Explorer will not be terminated.' }
-      Start-Sleep -Milliseconds 100
-      $Guard.Refresh()
-    }
-    $script:ExplorerWatchFile=$WatchFile
-    [IO.File]::WriteAllText("$WatchFile.armed", 'armed')
-  } catch {
-    [IO.File]::WriteAllText("$WatchFile.done", 'cancelled')
-    throw
-  } finally { $Guard.Dispose() }
-}
-
-function Complete-ExplorerRecovery {
-  if (Get-Variable -Name ExplorerWatchFile -Scope Script -ErrorAction SilentlyContinue) {
-    [IO.File]::WriteAllText("$script:ExplorerWatchFile.done", 'complete')
-  }
-}
-
 function Get-UpdateScanBudget {
   param([DateTime]$Deadline)
   $Remaining = [Math]::Floor(($Deadline - [DateTime]::UtcNow).TotalMilliseconds)
-  if ($Remaining -le 0) { throw 'Directory lock cleanup time limit reached.' }
+  if ($Remaining -le 0) { throw 'Directory lock inspection time limit reached.' }
   return [int][Math]::Min([double]15000, $Remaining)
 }
 
@@ -1515,91 +1418,25 @@ function Get-UpdateServiceBudget {
   param([DateTime]$Deadline)
   $Milliseconds = Get-UpdateScanBudget $Deadline
   # CIM uses whole seconds; do not start a query with less than one second left.
-  if ($Milliseconds -lt 1000) { throw 'Directory lock cleanup time limit reached.' }
+  if ($Milliseconds -lt 1000) { throw 'Directory lock inspection time limit reached.' }
   return [int][Math]::Min(5, [Math]::Floor($Milliseconds / 1000))
 }
 
 function Resolve-UpdateDirectoryLocks {
   param([string]$Root, [DateTime]$Deadline = [DateTime]::MaxValue)
-  Set-UpdateStage '正在检查并自动释放安装目录占用…' 76 'directory-locks'
+  # Legacy rename recovery only. Directory ownership is never process
+  # ownership. Report handles for diagnosis and let holders release them.
+  Set-UpdateStage '正在检查旧版恢复目录占用…' 76 'directory-locks'
   $Details = [Collections.Generic.List[string]]::new()
   try {
     $Holders = @(Get-UpdateLockHolders $Root -TimeoutMilliseconds (Get-UpdateScanBudget $Deadline))
-    $ServiceIds = @(Get-CimInstance Win32_Service -Filter "State='Running'" -OperationTimeoutSec (Get-UpdateServiceBudget $Deadline) -ErrorAction Stop | ForEach-Object { [int]$_.ProcessId })
-    Initialize-HandleInspector
-    $ManualHolders = @()
-    $Candidates = @()
-    $Seen = @{}
     foreach ($Holder in $Holders) {
-      $Policy = Get-UpdateHolderPolicy $Holder $script:OwnedUpdateProcesses $ServiceIds $script:ProtectedUpdateProcesses
-      Write-UpdateLog "directory handle: $($Holder.Name) pid=$($Holder.Id); policy=$Policy; executable=$($Holder.Executable)"
-      if ($Policy -eq 'protected') {
-        $ManualHolders += "$($Holder.Name) (PID $($Holder.Id))"
-        $Details.Add("受保护占用：$($Holder.Name) (PID $($Holder.Id))")
-        continue
-      }
-      if ($Policy -eq 'explorer' -and (Get-Variable -Name ExplorerRestartAttempted -Scope Script -ErrorAction SilentlyContinue) -and $script:ExplorerRestartAttempted) {
-        Write-UpdateLog 'Explorer was already handled once; it will not be repeatedly terminated.'
-        $Details.Add("Explorer 仍占用目录 (PID $($Holder.Id))；本次升级已处理过一次")
-        continue
-      }
-      $Key = Get-UpdateHolderIdentityKey $Root $Holder
-      if ($Seen.ContainsKey($Key)) { continue }
-      $Seen[$Key] = $true
-      $Candidates += [pscustomobject]@{ Holder=$Holder; Policy=$Policy; Key=$Key }
+      Write-UpdateLog "directory handle: $($Holder.Name) pid=$($Holder.Id); policy=preserved; executable=$($Holder.Executable)"
+      $Details.Add("$($Holder.Name) (PID $($Holder.Id))")
     }
-    $Index = 0
-    foreach ($Candidate in $Candidates) {
-      if ([DateTime]::UtcNow -ge $Deadline) { $Details.Add('目录占用清理已达到总时间上限'); break }
-      $Index++
-      Set-UpdateStage "正在自动释放目录占用：$Index / $($Candidates.Count)，$($Candidate.Holder.Name) (PID $($Candidate.Holder.Id))…" 76 'directory-locks'
-      try {
-        if ($Candidate.Policy -eq 'explorer') {
-          if ((Get-Variable -Name ExplorerRestartAttempted -Scope Script -ErrorAction SilentlyContinue) -and $script:ExplorerRestartAttempted) { continue }
-          $script:ExplorerRestartAttempted=$true
-          Start-ExplorerRecovery -TimeoutMilliseconds (Get-UpdateScanBudget $Deadline)
-          Close-InstallationExplorerWindows $Root
-          Start-Sleep -Milliseconds 500
-        }
-        # Re-scan before every termination. Automatic cleanup must still match
-        # PID, creation time, executable, directory AND fresh policy.
-        $StillHolding = @(Get-UpdateLockHolders $Root -TimeoutMilliseconds (Get-UpdateScanBudget $Deadline) | Where-Object { (Get-UpdateHolderIdentityKey $Root $_) -eq $Candidate.Key })
-        if (-not $StillHolding.Count) {
-          Write-UpdateLog "directory holder released or identity changed; skipping pid=$($Candidate.Holder.Id)"
-          continue
-        }
-        $Fresh = $StillHolding[0]
-        $FreshServices = @(Get-CimInstance Win32_Service -Filter "State='Running'" -OperationTimeoutSec (Get-UpdateServiceBudget $Deadline) -ErrorAction Stop | ForEach-Object { [int]$_.ProcessId })
-        $FreshPolicy = Get-UpdateHolderPolicy $Fresh $script:OwnedUpdateProcesses $FreshServices $script:ProtectedUpdateProcesses
-        if ($FreshPolicy -ne $Candidate.Policy) {
-          Write-UpdateLog "directory holder policy changed; skipping pid=$($Fresh.Id); policy=$FreshPolicy"
-          $Details.Add("占用身份或保护策略已变化：$($Fresh.Name) (PID $($Fresh.Id))")
-          continue
-        }
-        # Stop uses at most two seconds for a close request plus three for exit.
-        if (($Deadline - [DateTime]::UtcNow).TotalMilliseconds -lt 5000) { $Details.Add('目录占用清理已达到总时间上限'); break }
-        $Stopped = Stop-UpdateHolder $Fresh
-        Write-UpdateLog "release directory handle: $($Fresh.Name) pid=$($Fresh.Id); stopped=$Stopped"
-        if (-not $Stopped) { $Details.Add("未能释放占用：$($Fresh.Name) (PID $($Fresh.Id))") }
-      } catch {
-        # One inaccessible holder must not suppress cleanup of other proven
-        # holders. It remains protected and its failure appears in the result.
-        $Message = "处理 $($Candidate.Holder.Name) (PID $($Candidate.Holder.Id)) 失败：$($_.Exception.Message)"
-        $Details.Add($Message)
-        Write-UpdateLog "local lock resolution: $Message"
-      }
-    }
-    if ($ManualHolders.Count) {
-      # Never block the rename timeout on an unattended modal dialog.
-      Write-UpdateLog ('protected directory holders remain: ' + ($ManualHolders -join '; '))
-      Set-UpdateStage ('自动清理已完成，仍有受保护的目录占用：' + ($ManualHolders -join '、') + '；正在重试版本切换…') 76 'directory-locks'
-    }
-    if (-not $Holders.Count) {
-      Write-UpdateLog 'No inspectable directory holders found; permissions or protected/inaccessible processes may prevent rename.'
-      $Details.Add('未发现可读取的目录占用；仍可能是目录权限或不可读取的进程占用')
-    }
+    if (-not $Holders.Count) { $Details.Add('未识别到占用进程，请检查目录权限') }
   } catch {
-    Write-UpdateLog "local lock resolution: $($_.Exception.Message)"
+    Write-UpdateLog "directory handle scan failed: $($_.Exception.Message)"
     $Details.Add("目录占用检查失败：$($_.Exception.Message)")
   }
   return [pscustomobject]@{ Detail = ($Details -join '；') }
@@ -1647,11 +1484,10 @@ function Move-UpdateDirectory {
       if ($ResolveLocks -and $CleanupPasses -lt $MaxCleanupPasses -and
           [DateTime]::UtcNow -ge $NextCleanup -and [DateTime]::UtcNow -lt $OverallDeadline) {
         $CleanupPasses++
-        Write-UpdateLog "directory lock cleanup pass $CleanupPasses / $MaxCleanupPasses"
+        Write-UpdateLog "directory lock inspection pass $CleanupPasses / $MaxCleanupPasses"
         $Resolution = Resolve-UpdateDirectoryLocks $Source -Deadline $OverallDeadline
         $LockDetail = $Resolution.Detail
-        # Recreated cache processes must be independently scanned and classified
-        # on a later pass; no new PID inherits a previous termination decision.
+        # Refresh diagnostics when a holder exits or is replaced during recovery.
         $NextCleanup = [DateTime]::UtcNow.AddMilliseconds(500)
         $Deadline = [DateTime]::UtcNow.AddSeconds([Math]::Max(0, $TimeoutSeconds))
         if ($Deadline -gt $OverallDeadline) { $Deadline = $OverallDeadline }
@@ -1659,7 +1495,7 @@ function Move-UpdateDirectory {
       }
       if ([DateTime]::UtcNow -ge $Deadline) {
         $Diagnostic = if ($LockDetail) { " 最近检查：$LockDetail。" } else { '' }
-        throw "Cannot rename installation directory '$Source' to '$Destination'.$Diagnostic 已执行 $CleanupPasses 次目录占用清理。请查看本机升级日志中的进程和权限检查结果。Details: $Reason"
+        throw "Cannot rename installation directory '$Source' to '$Destination'.$Diagnostic 已执行 $CleanupPasses 次目录占用检查。请查看本机升级日志中的进程和权限检查结果。Details: $Reason"
       }
       $Attempt++
       Start-Sleep -Milliseconds 500
@@ -2290,6 +2126,9 @@ public static class PangeaPortableFileIO {
     }
   }
   public static void EnsureDirectory(string path) { EnsureExtendedDirectory(Extended(path)); }
+  public static void ReserveDirectory(string path) {
+    if (!CreateDirectoryW(Extended(path), IntPtr.Zero)) throw Error("Reserve version slot", path, Marshal.GetLastWin32Error());
+  }
   public static string CreateWorkspace(string parent) {
     // Reserve a short, readable name atomically. Never reuse an old backup or
     // another updater's directory, including one left behind after a crash.
@@ -2390,6 +2229,7 @@ public static class PangeaPortableFileIO {
         directories.Add(full,handle);
       } catch { handle.Dispose(); throw; }
     }
+    public void PinExistingParent(string path) { PinDirectory(Parent(FullPath(path)),false); }
     public bool Reuse(string source,string target,long size,string hash,string relative) {
       if(disposed) throw new ObjectDisposedException("ReuseSession");
       lock(directories) {
@@ -2402,12 +2242,24 @@ public static class PangeaPortableFileIO {
       if(disposed) throw new ObjectDisposedException("ReuseSession");
       if(paths.Length!=sizes.Length || paths.Length!=hashes.Length) throw new IOException("Invalid reuse batch lengths.");
       int linked=0;
-      var options=new System.Threading.Tasks.ParallelOptions(); options.MaxDegreeOfParallelism=copyOnly ? 1 : 4;
+      var options=new System.Threading.Tasks.ParallelOptions(); options.MaxDegreeOfParallelism=3;
       try {
         System.Threading.Tasks.Parallel.For(0,paths.Length,options,delegate(int index) {
           string source=Child(baseRoot,paths[index]), target=Child(destination,paths[index]);
-          if(!IsFile(source)) throw new IOException("Base package is missing unchanged file: "+paths[index]+"（安装目录缺少未变更的出厂文件，无法使用增量补丁升级，请下载或导入完整安装包升级）");
-          if(copyOnly) { Copy(source,target); Verify(target,sizes[index],hashes[index],paths[index]); }
+          try {
+            if(!IsFile(source)) throw new IOException("Base package is missing unchanged file: "+paths[index]+"（安装目录缺少未变更的出厂文件，无法使用增量补丁升级，请下载或导入完整安装包升级）");
+          } catch(IOException reason) {
+            throw new IOException("PATCH_BASE_UNAVAILABLE: "+paths[index]+": "+reason.Message,reason);
+          }
+          if(copyOnly) {
+            try { Copy(source,target); Verify(target,sizes[index],hashes[index],paths[index]); }
+            catch(IOException failure) {
+              // A full ZIP cannot fix an unwritable destination or exhausted disk.
+              try { Verify(source,sizes[index],hashes[index],paths[index]); }
+              catch(Exception reason) { throw new IOException("PATCH_BASE_UNAVAILABLE: "+paths[index]+": "+reason.Message,failure); }
+              throw;
+            }
+          }
           else if(Reuse(source,target,sizes[index],hashes[index],paths[index])) System.Threading.Interlocked.Increment(ref linked);
         });
       } catch(AggregateException failure) {
@@ -2510,7 +2362,7 @@ public static class PangeaPortableTree {
   public static long AllocationUnit(string directory) {
     uint sectors,bytes,free,total;
     if(!GetDiskFreeSpaceW(System.IO.Path.GetPathRoot(directory),out sectors,out bytes,out free,out total)) throw Error("Cannot inspect installation allocation unit",directory);
-    return Math.Max(65536L,checked((long)sectors*bytes));
+    return Math.Max(4096L,checked((long)sectors*bytes));
   }
   static string LinkHash(string path) {
     using(var handle=CreateFileW(Native(path),0,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero)) {
@@ -2667,8 +2519,8 @@ function Apply-VerifiedPatch {
     [PangeaPortableFileIO]::EnsureDirectory($Destination)
     $Completed = 0; $Linked=0; $Copied=0; $LastProgress=[DateTime]::UtcNow
     # Bounded batches keep progress observable and cap in-flight filesystem work.
-    # Copy-only is used by the controlled performance baseline, never the worker.
-    $CopyOnly=$false
+    # An external editor may change old files in place. Never share file objects across versions.
+    $CopyOnly=$true
     $PendingPaths=[Collections.Generic.List[string]]::new()
     $PendingSizes=[Collections.Generic.List[long]]::new()
     $PendingHashes=[Collections.Generic.List[string]]::new()
@@ -2994,9 +2846,774 @@ function Restore-PortableUpdateTransaction {
   return $Transaction
 }
 
+
+# Flat packages and already managed installations share one stable install identity.
+# Keep the v1 journal beside the install for compatibility, never reuse it as a v2 journal.
+function Get-SwitchRecord([string]$Path) {
+  Assert-PortableTransactionPath $Path
+  if ([IO.Directory]::Exists($Path)) { throw "升级记录应为文件：$Path" }
+  if (-not [IO.File]::Exists($Path)) { return $null }
+  if ((Get-Item -LiteralPath $Path -Force).Length -gt 1MB) { throw "升级记录过大：$Path" }
+  $Record = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
+  if (-not $Record -or -not $Record.PSObject.Properties['schema_version']) { throw "无法读取升级记录：$Path" }
+  return $Record
+}
+
+function Get-SwitchHash([string]$Path) {
+  Assert-PortableTransactionPath $Path
+  return (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+}
+
+function Get-VersionRoot([string]$Root, [string]$Id) {
+  if ($Id -cnotmatch '^v[0-9a-f]{12}$') { throw "版本目录标识无效：$Id" }
+  $Path = Join-Path (Join-Path $Root 'versions') $Id
+  Assert-PortableTransactionPath $Path
+  return $Path
+}
+
+function Get-SwitchLayout([string]$Root) {
+  $Control=Join-Path $Root '.pangea-switch'
+  $CurrentPath=Join-Path $Control 'current.json'
+  $Journal=Join-Path $Control 'transaction.json'
+  $Owner=Get-SwitchRecord (Join-Path $Control 'owner.json')
+  if ($Owner) {
+    if ($Owner.schema_version -ne 1 -or $Owner.install_root -ine $Root -or $Owner.owner -ne (Get-PortableTransactionOwner)) { throw '版本目录归属与原安装不匹配。' }
+  } elseif ([IO.Directory]::Exists($Control) -or [IO.File]::Exists($Control)) {
+    throw "目录已存在且没有受管标记，已保留原内容：$Control"
+  }
+  $Current=Get-SwitchRecord $CurrentPath
+  $Generation=0; $Active=$Root; $Id='legacy'
+  if ($Current) {
+    if ($Current.schema_version -ne 1 -or $Current.generation -lt 1 -or $Current.transaction_id -cnotmatch '^[0-9a-f]{32}$') { throw '当前版本记录无效。' }
+    $Generation=[long]$Current.generation; $Id=[string]$Current.active
+    $Active=Get-VersionRoot $Root $Id
+    if ((Get-SwitchHash (Join-Path $Active 'resources/update/pangea-package-manifest.json')) -cne $Current.manifest_sha256 -or
+        (Get-PortableRootIdentity $Active).version -ne $Current.version) { throw '当前程序与版本记录不一致。' }
+  }
+  return [pscustomobject]@{ Root=$Root; Control=$Control; CurrentPath=$CurrentPath; Journal=$Journal; Current=$Current
+    Generation=$Generation; Active=$Active; ActiveId=$Id; Owner=$Owner }
+}
+
+function Initialize-SwitchStore($Layout) {
+  $Versions=Join-Path $Layout.Root 'versions'
+  Assert-PortableTransactionPath $Versions
+  if (-not $Layout.Owner) {
+    if (Test-Path -LiteralPath $Versions) { throw "版本目录已被其他内容占用，已保留：$Versions" }
+    $NewOwner=@{schema_version=1;install_root=$Layout.Root;owner=(Get-PortableTransactionOwner)}
+    [IO.Directory]::CreateDirectory($Layout.Control) | Out-Null
+    Write-PortableTransactionJson (Join-Path $Layout.Control 'owner.json') $NewOwner
+    $Layout.Owner=$NewOwner
+  }
+  [IO.Directory]::CreateDirectory($Versions) | Out-Null
+}
+
+function Assert-SwitchWorkspace($Context) {
+  $Receipt=Read-PortableDataReceipt $Context
+  foreach ($Name in @('launch-root','local-skills')) {
+    $Path=Join-Path $Context.InstallRoot $Name
+    if ($Receipt) {
+      $Entry=@($Receipt.entries | Where-Object { $_.name -eq $Name })[0]
+      $Target=Join-Path (Get-PortableDataContext $Context).Root $Name
+      Assert-PortableTransactionPath $Target
+      Assert-PortableDataLink $Path $Target $Entry.identity
+    } else {
+      Assert-PortableTransactionPath $Path
+      if ([IO.File]::Exists($Path)) { throw "工作区路径不是目录：$Path" }
+    }
+  }
+}
+
+function Assert-SwitchBase($Layout,$UpdatePlan) {
+  if ($UpdatePlan.PSObject.Properties['active_root']) {
+    if ($UpdatePlan.active_root -ine $Layout.Active -or [long]$UpdatePlan.expected_generation -ne $Layout.Generation) {
+      throw '准备期间当前版本已改变，请重新检查更新。'
+    }
+  } elseif ($Layout.Generation -ne 0) { throw '旧版升级计划不能用于已切换的安装。' }
+  if ([string]$UpdatePlan.executable_name -ine 'PANGEA Desktop.exe') { throw '无法识别的程序入口。' }
+}
+
+function Get-SwitchArchiveHash([string]$Archive,[string]$Kind,[switch]$Signature) {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $Name='resources/update/pangea-package-manifest.json'
+  if ($Kind -eq 'patch') { $Name='target/'+$Name }
+  if ($Signature) { $Name+='.sig' }
+  $Zip=[IO.Compression.ZipFile]::OpenRead($Archive)
+  try {
+    $Entry=Get-ZipEntry $Zip $Name
+    if (-not $Entry) { throw '缺少目标包清单。' }
+    $Stream=$Entry.Open(); $Sha=[Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($Sha.ComputeHash($Stream)).Replace('-','').ToLowerInvariant() }
+    finally { $Stream.Dispose(); $Sha.Dispose() }
+  } finally { $Zip.Dispose() }
+}
+
+function Assert-SwitchFiles([string]$Root,[string]$ManifestHash,[string]$Version) {
+  Initialize-PortableFileIO
+  $Path=Join-Path $Root 'resources/update/pangea-package-manifest.json'
+  if ((Get-SwitchHash $Path) -cne $ManifestHash) { throw '候选清单与已验证升级包不匹配。' }
+  $Manifest=[IO.File]::ReadAllText($Path) | ConvertFrom-Json
+  if ($Manifest.version -ne $Version -or (Get-PortableRootIdentity $Root).version -ne $Version) { throw '候选版本不匹配。' }
+  $Expected=@{}
+  foreach ($Entry in $Manifest.files) {
+    $Relative=$Entry.path.Replace('\','/')
+    if ($Relative.Split('/')[0] -in @('launch-root','local-skills','versions','.pangea-switch') -or $Expected.ContainsKey($Relative)) { throw "无效的受管文件：$Relative" }
+    $Expected[$Relative]=$Entry
+  }
+  foreach ($Required in @('PANGEA Desktop.exe','resources/pangea-manifest.json','resources/update/pangea-launcher.exe','resources/update/apply-portable-update.ps1')) {
+    if (-not $Expected.ContainsKey($Required)) { throw "新版安装包缺少 $Required" }
+  }
+  # Inventory uses extended Win32 paths and never follows junctions.
+  foreach ($Actual in [PangeaPortableTree]::Inventory($Root,$true)) {
+    if ($Actual.Kind -eq 'directory') { continue }
+    if ($Actual.Kind -ne 'file') { throw "版本目录含有未受管链接：$($Actual.Path)" }
+    if ($Actual.Path -in @('resources/update/pangea-package-manifest.json','resources/update/pangea-package-manifest.json.sig')) { continue }
+    $Match=$Expected[$Actual.Path]
+    if (-not $Match -or $Actual.Length -ne $Match.size -or $Actual.Hash -ine $Match.sha256) { throw "候选文件已改变或未登记：$($Actual.Path)" }
+    $Expected.Remove($Actual.Path)
+  }
+  if ($Expected.Count -gt 0) { throw ('缺少候选文件：'+@($Expected.Keys)[0]) }
+}
+
+function New-SwitchCandidate($Layout,[string]$Id) {
+  $Base = Assert-PortableUpgradeSourceVersion -Root $Layout.Active -PackageKind $PackageType -ExpectedBase $ExpectedBaseVersion
+  $Destination=Get-VersionRoot $Layout.Root $Id
+  if ($Id -eq $Layout.ActiveId -or ($Layout.Current -and $Id -eq $Layout.Current.previous)) { throw '不能复用正在运行的版本或回退版本。' }
+  $ReceiptPath=Join-Path $Layout.Control "$Id.json"
+  $Receipt=Get-SwitchRecord $ReceiptPath
+  Set-UpdateStage '正在校验升级包…' 18 'verify-package'
+  # Bind a reused candidate to the original verified archive, even on a later launch.
+  $ArchiveHandle=[IO.File]::Open($PackagePath,'Open','Read','Read')
+  try {
+    Invoke-PortableIOWorker -Operation ValidatePackage -Arguments @{ Path=$PackagePath; Size=$ExpectedSize; Sha256=$ExpectedSha256 } | Out-Null
+    $Digest=Get-SwitchArchiveHash $PackagePath $PackageType
+    $Signature=Get-SwitchArchiveHash $PackagePath $PackageType -Signature
+    if ($Receipt) {
+      if ($Receipt.schema_version -ne 1 -or $Receipt.signature_sha256 -cne $Signature -or $Receipt.id -ne $Id -or $Receipt.package_sha256 -cne $ExpectedSha256 -or
+          $Receipt.generation -ne $Layout.Generation -or $Receipt.manifest_sha256 -cne $Digest -or $Receipt.base_sha256 -cne $Base.sha256 -or
+          $Receipt.identity -ne [PangeaPortableFileIO]::DirectoryIdentity($Destination,$false)) { throw '候选版本与本次升级不匹配，请重新准备。' }
+    } else {
+      if (Test-Path -LiteralPath $Destination) { throw "候选目录已存在，未覆盖：$Destination" }
+      Assert-PortableUpdatePreflight -InstallRoot $Layout.Active -PackagePath $PackagePath -PackageType $PackageType -SideBySide | Out-Null
+      Initialize-SwitchStore $Layout
+      [PangeaPortableFileIO]::ReserveDirectory($Destination)
+      try {
+        if ($PackageType -eq 'patch') {
+          Set-UpdateStage '正在从当前程序重建独立版本…' 42 'rebuild'
+          Invoke-PortableIOWorker -Operation Patch -Arguments @{ Archive=$PackagePath; BaseRoot=$Layout.Active; Destination=$Destination } | Out-Null
+        } elseif ($PackageType -eq 'full') {
+          Set-UpdateStage '正在解压独立版本…' 42 'extract'
+          Invoke-PortableIOWorker -Operation Extract -Arguments @{ Archive=$PackagePath; Destination=$Destination } | Out-Null
+        } else { throw "Unsupported package type: $PackageType" }
+      } catch {
+        # Only remove a directory reserved by this invocation before it was ever published.
+        $Failure=$_
+        if (-not $script:UnsafeIOWorker) {
+          try { Remove-PortableDirectory $Destination } catch { Write-UpdateLog "候选清理延后：$($_.Exception.Message)" }
+        }
+        throw $Failure
+      }
+    }
+    Set-UpdateStage '正在确认新版程序清单与内容…' 67 'verify-candidate'
+    Invoke-PortableIOWorker -Operation VerifySlot -Arguments @{Root=$Destination;ManifestHash=$Digest;Version=$ExpectedVersion} | Out-Null
+    if ((Get-SwitchHash (Join-Path $Destination 'resources/update/pangea-package-manifest.json.sig')) -cne $Signature) {
+      throw '候选版本的清单签名与已验证升级包不一致。'
+    }
+    if (-not $Receipt) {
+      $Receipt=[pscustomobject]@{schema_version=1;id=$Id;version=$ExpectedVersion;generation=$Layout.Generation;base_sha256=$Base.sha256
+        manifest_sha256=$Digest;committed=$false;signature_sha256=$Signature;package_sha256=$ExpectedSha256;identity=[PangeaPortableFileIO]::DirectoryIdentity($Destination,$false)}
+      Write-PortableTransactionJson $ReceiptPath $Receipt
+    }
+    return $Receipt
+  } finally { $ArchiveHandle.Dispose() }
+}
+
+
+
+function Get-PortableSwitch($Layout) {
+  $Tx=Get-SwitchRecord $Layout.Journal
+  if (-not $Tx) { return $null }
+  if ($Tx.schema_version -ne 2 -or $Tx.id -cnotmatch '^[0-9a-f]{32}$' -or $Tx.install_root -ine $Layout.Root -or
+      $Tx.owner -ne (Get-PortableTransactionOwner) -or $Tx.candidate_id -cnotmatch '^v[0-9a-f]{12}$' -or
+      $Tx.state -notin @('switching','testing','restored','committed')) { throw '升级记录与安装目录不匹配。' }
+  return $Tx
+}
+
+function Test-SwitchPublished($Layout,$Tx) {
+  # The pointer is authoritative even when the supervisor died before its last journal write.
+  if ($Layout.Current -and $Layout.Current.transaction_id -ceq $Tx.id) {
+    if ($Layout.ActiveId -cne $Tx.candidate_id -or $Layout.Generation -ne ([long]$Tx.generation+1) -or
+        $Layout.Current.version -ne $Tx.target_version -or $Layout.Current.manifest_sha256 -cne $Tx.manifest_sha256 -or
+        -not $Tx.healthy) { throw '切换记录与已确认的程序版本不一致，已保留现场。' }
+    return $true
+  }
+  if ($Layout.Generation -ne $Tx.generation -or $Layout.ActiveId -cne $Tx.source_id) { throw '默认版本已经改变，停止恢复旧事务。' }
+  return $false
+}
+
+function Complete-PortableSwitch($Layout,$Tx) {
+  if (-not (Test-SwitchPublished $Layout $Tx)) { throw '候选尚未提交。' }
+  $Tx.state='committed'
+  Write-PortableTransactionJson $Layout.Journal $Tx
+  $RecordPath=Join-Path $Layout.Control "$($Tx.candidate_id).json"
+  $Receipt=Get-SwitchRecord $RecordPath
+  if ($Receipt -and $Receipt.manifest_sha256 -ceq $Tx.manifest_sha256) {
+    $Receipt.committed=$true
+    Write-PortableTransactionJson $RecordPath $Receipt
+  }
+}
+
+function Set-PortableLauncher($Layout,$Tx) {
+  $Exe=Join-Path $Layout.Root 'PANGEA Desktop.exe'
+  $Candidate=Get-VersionRoot $Layout.Root $Tx.candidate_id
+  $Launcher=Join-Path $Candidate 'resources/update/pangea-launcher.exe'
+  $Temp=Join-Path $Layout.Control "$($Tx.id).exe"
+  $Backup=Join-Path $Layout.Control "$($Tx.id).original.exe"
+  Assert-PortableTransactionPath $Backup
+  if ([IO.File]::Exists($Backup)) { throw '原入口备份已存在。' }
+  # The old program must remain readable for patch reconstruction until this point.
+  [IO.File]::Copy($Launcher,$Temp,$false)
+  if ((Get-SwitchHash $Temp) -cne $Tx.launcher_sha256 -or (Get-SwitchHash $Exe) -cne $Tx.original_sha256) { throw '启动入口在切换前已改变。' }
+  try { [IO.File]::Replace($Temp,$Exe,$Backup) }
+  catch { throw "暂时无法替换启动文件 $Exe。请稍后重试，已保留候选版本。$($_.Exception.GetBaseException().Message)" }
+  if ((Get-SwitchHash $Backup) -cne $Tx.original_sha256 -or (Get-SwitchHash $Exe) -cne $Tx.launcher_sha256) { throw '首次接管启动文件后验证失败。' }
+}
+
+function Restore-PortableLauncher($Layout,$Tx) {
+  $Exe=Join-Path $Layout.Root 'PANGEA Desktop.exe'
+  $Backup=Join-Path $Layout.Control "$($Tx.id).original.exe"
+  $Present=[IO.File]::Exists($Exe)
+  if ($Present) {
+    $Hash=Get-SwitchHash $Exe
+    if ($Hash -ceq $Tx.original_sha256) { return }
+    if ($Hash -cne $Tx.launcher_sha256) { throw "原入口出现其他文件，已保留备份：$Backup" }
+  }
+  if ((Get-SwitchHash $Backup) -cne $Tx.original_sha256) { throw "原入口备份身份不符：$Backup" }
+  # Keep the backup even when replacement was interrupted by a file lock or power loss.
+  $Temp=Join-Path $Layout.Control ("restore-"+[guid]::NewGuid().ToString('N')+'.exe')
+  [IO.File]::Copy($Backup,$Temp,$false)
+  if ($Present) { [IO.File]::Replace($Temp,$Exe,[NullString]::Value) } else { [IO.File]::Move($Temp,$Exe) }
+  if ((Get-SwitchHash $Exe) -cne $Tx.original_sha256) { throw '原版本程序入口未恢复。' }
+}
+
+function Stop-PortableTrial($Layout,$Tx) {
+  $Candidate=Get-VersionRoot $Layout.Root $Tx.candidate_id
+  $Executable=Join-Path $Candidate 'PANGEA Desktop.exe'
+  $script:ActiveProgramRoot=$Candidate
+  $script:OwnedUpdateProcesses=@()
+  $Trial=$null
+  try {
+    if ($Tx.child_pid -gt 0) { $Trial=Get-Process -Id $Tx.child_pid -ErrorAction SilentlyContinue }
+    if ($Trial -and $Trial.Path -ieq $Executable -and $Trial.StartTime.ToUniversalTime().ToFileTimeUtc() -eq [long]$Tx.child_created) {
+      $script:OwnedUpdateProcesses=@(Get-OwnedUpdateProcesses $Trial.Id $Executable)
+      $script:AutomaticUpdateCleanup=$true
+      Initialize-HandleInspector
+      if (-not [PangeaUpdateHandles]::Stop($Trial.Id,[long]$Tx.child_created)) { throw '新版工作台仍在退出，稍后可继续恢复。' }
+      Stop-PortableOwnedWriters -InstallRoot $Candidate
+    }
+  } finally { if ($Trial) { $Trial.Dispose() } }
+  # The supervisor can die between CreateProcess and recording the child. In
+  # that window the trial detects its missing parent and exits by itself.
+  $Until=[DateTime]::UtcNow.AddSeconds(12)
+  do {
+    $Live=@(Get-Process | Where-Object { try { $_.Path -ieq $Executable -or $_.Path -ieq (Join-Path $Candidate 'resources/app/node_modules/node/bin/node.exe') } catch { $false } })
+    if (-not $Live.Count) { return }
+    Start-Sleep -Milliseconds 300
+  } while ([DateTime]::UtcNow -lt $Until)
+  throw '试启进程尚未退出，保留原配置和恢复记录。'
+}
+
+function Restore-PortableSwitch($Layout,$Tx) {
+  if ($Tx.state -notin @('switching','testing')) { throw '该事务已结束。' }
+  if (Test-SwitchPublished $Layout $Tx) {
+    Complete-PortableSwitch $Layout $Tx
+    return 'committed'
+  }
+  if (-not (Test-PortableRootIdentity $Layout.Active $Tx.source_identity)) { throw '原程序版本发生变化，已保留恢复记录。' }
+  if ($Tx.state -eq 'testing') {
+    Stop-PortableTrial $Layout $Tx
+    Assert-SwitchWorkspace $TransactionContext
+    if (-not $Tx.snapshot_ready) { throw '试启缺少完整快照。' }
+    $Snapshot=Join-Path $Layout.Control $Tx.id
+    Assert-PortableTransactionPath $Snapshot
+    Invoke-PortableIOWorker -Operation RestoreWorkspace -Arguments @{InstallRoot=$Layout.Root;SnapshotRoot=(Join-Path $Snapshot 'workspace')} | Out-Null
+    Restore-UpdateProfileSnapshot -UserDataRoot $UserDataRoot -SnapshotRoot (Join-Path $Snapshot 'profile') | Out-Null
+  }
+  if ($Tx.source_id -eq 'legacy') { Restore-PortableLauncher $Layout $Tx }
+  $Tx.state='restored'
+  Write-PortableTransactionJson $Layout.Journal $Tx
+  return 'restored'
+}
+
+function Invoke-PortableSwitch($Layout,$Receipt) {
+  $Id=$Receipt.id
+  $Candidate=Get-VersionRoot $Layout.Root $Id
+  $Owner=Get-PortableTransactionWorkerIdentity
+  $Tx=[pscustomobject]@{
+    schema_version=2;id=[guid]::NewGuid().ToString('N');state='switching';install_root=$Layout.Root;owner=(Get-PortableTransactionOwner)
+    source_id=$Layout.ActiveId;generation=$Layout.Generation;source_identity=(Get-PortableRootIdentity $Layout.Active)
+    candidate_id=$Id;manifest_sha256=$Receipt.manifest_sha256;target_version=$ExpectedVersion
+    worker_pid=$Owner.pid;worker_started_at=$Owner.started_at;plan_path=$PlanPath;health_marker=$HealthMarker
+    snapshot_ready=$false;healthy=$false;child_pid=0;child_created='';original_sha256='';launcher_sha256=''
+  }
+  if ($Tx.source_identity.sha256 -cne $Receipt.base_sha256) { throw '源程序在升级准备后发生了变化。' }
+  if ($Layout.ActiveId -eq 'legacy') {
+    $Tx.original_sha256=Get-SwitchHash (Join-Path $Layout.Root 'PANGEA Desktop.exe')
+    $Tx.launcher_sha256=Get-SwitchHash (Join-Path $Candidate 'resources/update/pangea-launcher.exe')
+  }
+  $Snapshot=Join-Path $Layout.Control $Tx.id
+  Assert-PortableTransactionPath $Snapshot
+  Write-PortableTransactionJson $Layout.Journal $Tx
+  if ($Layout.ActiveId -eq 'legacy') {
+    Set-UpdateStage '正在设置固定启动入口…' 71 'entry'
+    Save-PortableLegacyReceipt $Layout $Tx
+    Set-PortableLauncher $Layout $Tx
+  }
+  Set-UpdateStage '正在保存工作台配置和本次变更的工作区文件…' 75 'profile'
+  Assert-SwitchWorkspace $TransactionContext
+  New-UpdateProfileSnapshot -UserDataRoot $UserDataRoot -SnapshotRoot (Join-Path $Snapshot 'profile') | Out-Null
+  Invoke-PortableIOWorker -Operation SnapshotWorkspace -Arguments @{InstallRoot=$Layout.Root;CandidateRoot=$Candidate;SnapshotRoot=(Join-Path $Snapshot 'workspace')} | Out-Null
+  $Tx.snapshot_ready=$true; $Tx.state='testing'
+  Write-PortableTransactionJson $Layout.Journal $Tx
+  Set-UpdateStage '正在试启新版本并检查原工作区…' 82 'start-version'
+  $script:ActiveProgramRoot=$Candidate
+  $LaunchLog=Join-Path ([IO.Path]::GetDirectoryName($PlanPath)) 'desktop-start.log'
+  $Child=Start-PortableDesktop (Join-Path $Candidate 'PANGEA Desktop.exe') $HealthMarker $LaunchLog
+  try {
+    $Child.Refresh()
+    if ($Child.HasExited) { throw "新版启动后立即退出，退出码 $($Child.ExitCode)。" }
+    $Tx.child_pid=$Child.Id
+    $Tx.child_created=$Child.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
+    Write-PortableTransactionJson $Layout.Journal $Tx
+    Wait-PortableDesktopHealthy $Child $HealthMarker $ExpectedVersion -TimeoutSeconds $StartupHealthTimeoutSeconds | Out-Null
+    $Tx.healthy=$true
+    Write-PortableTransactionJson $Layout.Journal $Tx
+    $Before=Get-SwitchLayout $Layout.Root
+    if (Test-SwitchPublished $Before $Tx) { throw '该事务已提交。' }
+    $Child.Refresh()
+    if ($Child.HasExited) { throw '新版在提交前退出。' }
+    # Only the durable current pointer allows trial writes and completes activation.
+    $Pointer=@{schema_version=1;active=$Id;previous=$Tx.source_id;generation=([long]$Tx.generation+1)
+      transaction_id=$Tx.id;version=$ExpectedVersion;manifest_sha256=$Receipt.manifest_sha256}
+    Write-PortableTransactionJson $Layout.CurrentPath $Pointer
+    Complete-PortableSwitch (Get-SwitchLayout $Layout.Root) $Tx
+  } finally { $Child.Dispose() }
+}
+
+
+# The application updates only the following files during trial startup. Read
+# their names and proposed contents from the verified candidate manifest,
+# never by traversing launch-root (which can contain large source trees).
+function Test-PortableWorkspaceAsset([string]$Relative) {
+  return $Relative -cmatch '^(\.agents/.+|\.opencode/((agents|commands|plugins|skills)/.+|package(-lock)?\.json)|docs/source-first-cli-worker\.md)$'
+}
+
+function Get-PortableWorkspaceLocation([string]$InstallRoot) {
+  $Launch = Join-Path $InstallRoot 'launch-root'
+  if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+    Initialize-PortableFileIO
+    Initialize-PortableTransactionPaths
+    # The caller validated the original managed junction and its receipt.
+    # Resolve just that entry; links beneath the workspace remain forbidden.
+    $Real = [PangeaTransactionPaths]::Parent($Launch)
+    [PangeaPortableFileIO]::AssertNoReparse($Real)
+    return @{root=$Real; identity=[PangeaPortableFileIO]::DirectoryIdentity($Real,$false)}
+  }
+  return @{root=(Assert-UpdateProfilePath $Launch); identity=''}
+}
+
+function Get-PortableWorkspaceFile([string]$Root, [string]$Relative) {
+  if (-not (Test-PortableWorkspaceAsset $Relative) -or
+      $Relative -match '(^|/)\.{1,2}(/|$)|[\\:\x00]|[. ](/|$)|//') {
+    throw "Invalid workspace asset path: $Relative"
+  }
+  if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+    $Target = [PangeaPortableFileIO]::Child($Root, $Relative)
+    [PangeaPortableFileIO]::AssertNoReparse($Target)
+    return $Target
+  }
+  return Assert-UpdateProfilePath (Join-Path $Root $Relative)
+}
+
+function Read-PortableWorkspaceFile([string]$Path) {
+  if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+    if (Test-UpdateProfileFile $Path) { return ,(Read-UpdateProfileBytes $Path) }
+    return $null
+  }
+  $Attributes = [PangeaPortableFileIO]::Attributes($Path)
+  if ($Attributes -eq [uint32]::MaxValue) { return $null }
+  $Stream = [PangeaPortableFileIO]::Open($Path, $false)
+  try {
+    if ($Stream.Length -gt 64MB) { throw "Workspace asset exceeds 64 MiB: $Path" }
+    $Memory = New-Object IO.MemoryStream
+    try { $Stream.CopyTo($Memory); return ,$Memory.ToArray() }
+    finally { $Memory.Dispose() }
+  } finally { $Stream.Dispose() }
+}
+
+function Assert-PortableTrialContent([string]$Target, [string]$ExpectedHash) {
+  # Writing a temporary replacement or compiling the native helper can take
+  # time. Recheck just before publication, not only when reading the journal.
+  if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+    [PangeaPortableFileIO]::AssertNoReparse($Target)
+  }
+  $Live = Read-PortableWorkspaceFile $Target
+  if ($null -eq $Live -or (Get-UpdateProfileHash $Live) -cne $ExpectedHash) {
+    throw "恢复期间工作区文件已被修改，已保留原件和快照：$Target"
+  }
+}
+
+function Set-PortableWorkspaceOriginal([string]$Target, $Bytes, [string]$ExpectedHash) {
+  if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+    Assert-PortableTrialContent $Target $ExpectedHash
+    if ($null -eq $Bytes) { [IO.File]::Delete($Target) }
+    else { Write-UpdateProfileBytes $Target $Bytes }
+    return
+  }
+  # Windows PowerShell 5.1 File.Replace/Delete may still hit MAX_PATH.
+  if (-not ('PangeaWorkspaceRestore' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+public static class PangeaWorkspaceRestore {
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+  static extern bool MoveFileExW(string source, string target, uint flags);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+  static extern bool DeleteFileW(string path);
+  static string Native(string path) {
+    return path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path.Substring(2) : @"\\?\" + path;
+  }
+  public static void Restore(string path,string replacement) {
+    if (!(String.IsNullOrEmpty(replacement) ? DeleteFileW(Native(path)) : MoveFileExW(Native(replacement),Native(path),9)))
+      throw new Win32Exception(Marshal.GetLastWin32Error(),"Cannot restore workspace file: "+path);
+  }
+}
+'@
+  }
+  if ($null -eq $Bytes) {
+    Assert-PortableTrialContent $Target $ExpectedHash
+    [PangeaWorkspaceRestore]::Restore($Target, '')
+    return
+  }
+  $Temp = $Target.Substring(0, $Target.LastIndexOf('\') + 1) + '.restore-' + [guid]::NewGuid().ToString('N')
+  $Stream = [PangeaPortableFileIO]::Open($Temp, $true)
+  try {
+    try { $Stream.Write($Bytes,0,$Bytes.Length); $Stream.Flush($true) }
+    finally { $Stream.Dispose() }
+    Assert-PortableTrialContent $Target $ExpectedHash
+    [PangeaWorkspaceRestore]::Restore($Target, $Temp)
+  } finally {
+    if ([PangeaPortableFileIO]::IsFile($Temp)) { [PangeaWorkspaceRestore]::Restore($Temp, '') }
+  }
+}
+
+function New-PortableWorkspaceSnapshot {
+  param([string]$InstallRoot, [string]$CandidateRoot, [string]$SnapshotRoot)
+  $Location = Get-PortableWorkspaceLocation $InstallRoot
+  $Snapshot = Assert-UpdateProfilePath $SnapshotRoot
+  if ([IO.Directory]::Exists($Snapshot) -or [IO.File]::Exists($Snapshot)) { throw "Workspace snapshot already exists: $Snapshot" }
+  $ManifestPath = Join-Path $CandidateRoot 'resources/update/pangea-package-manifest.json'
+  $Manifest = [Text.Encoding]::UTF8.GetString((Read-UpdateProfileBytes $ManifestPath)) | ConvertFrom-Json
+  $Prefix = 'resources/pangea-runtime/'
+  $Changes = [Collections.Generic.List[object]]::new()
+  $Seen = @{}
+  [long]$Total = 0
+  foreach ($File in $Manifest.files) {
+    if (-not $File.path.StartsWith($Prefix, [StringComparison]::Ordinal)) { continue }
+    $Relative = $File.path.Substring($Prefix.Length)
+    if (-not (Test-PortableWorkspaceAsset $Relative)) { continue }
+    if ($Seen.ContainsKey($Relative) -or $File.sha256 -cnotmatch '^[0-9a-f]{64}$') { throw "Invalid candidate workspace asset: $Relative" }
+    $Seen[$Relative] = $true
+    $Target = Get-PortableWorkspaceFile $Location.root $Relative
+    $Bytes = Read-PortableWorkspaceFile $Target
+    $Before = $null
+    if ($null -ne $Bytes) {
+      $Before = Get-UpdateProfileHash $Bytes
+      if ($Before -ceq $File.sha256) { continue }
+      $Total += $Bytes.LongLength
+      if ($Total -gt 256MB) { throw 'Workspace changes exceed 256 MiB snapshot limit.' }
+      Write-UpdateProfileBytes (Join-Path $Snapshot ($Changes.Count.ToString()+'.bin')) $Bytes -CreateOnly
+    }
+    $Changes.Add(@{path=$Relative; before=$Before; trial=$File.sha256})
+  }
+  $Record = @{schema_version=1; root=$Location.root; identity=$Location.identity; files=$Changes.ToArray()}
+  $Json = ConvertTo-Json -InputObject $Record -Depth 5 -Compress
+  Write-UpdateProfileBytes (Join-Path $Snapshot 'workspace.json') ([Text.Encoding]::UTF8.GetBytes($Json)) -CreateOnly
+  Write-UpdateLog "Workspace snapshot ready: $($Changes.Count) affected files, $Total original bytes."
+}
+
+function Restore-PortableWorkspaceSnapshot {
+  param([string]$InstallRoot, [string]$SnapshotRoot)
+  $Location = Get-PortableWorkspaceLocation $InstallRoot
+  $Snapshot = Assert-UpdateProfilePath $SnapshotRoot
+  $Path = Join-Path $Snapshot 'workspace.json'
+  $Record = [Text.Encoding]::UTF8.GetString((Read-UpdateProfileBytes $Path)) | ConvertFrom-Json
+  if ($Record.schema_version -ne 1 -or $Record.root -ine $Location.root -or $Record.identity -cne $Location.identity -or $Record.files -isnot [array]) {
+    throw 'Workspace snapshot does not match the original launch-root.'
+  }
+  $Seen = @{}
+  $Verified = [Collections.Generic.List[object]]::new()
+  [long]$Total = 0
+  foreach ($File in $Record.files) {
+    $Relative = [string]$File.path
+    if ($Seen.ContainsKey($Relative) -or $File.trial -cnotmatch '^[0-9a-f]{64}$') { throw "Invalid workspace snapshot entry: $Relative" }
+    $Seen[$Relative] = $true
+    $null = Get-PortableWorkspaceFile $Location.root $Relative
+    $Bytes = $null
+    if ($null -ne $File.before) {
+      $Bytes = Read-UpdateProfileBytes (Join-Path $Snapshot ($Verified.Count.ToString()+'.bin'))
+      $Total += $Bytes.LongLength
+      if ($Total -gt 256MB -or (Get-UpdateProfileHash $Bytes) -cne $File.before) { throw "Workspace snapshot integrity check failed: $Relative" }
+    }
+    $Verified.Add(@{entry=$File; bytes=$Bytes})
+  }
+  # Never replay a snapshot over edits made after the trial. An untouched or
+  # already restored file is a no-op, including a file that was never created.
+  $Conflicts = [Collections.Generic.List[string]]::new()
+  foreach ($Item in $Verified) {
+    $File = $Item.entry
+    $Target = Get-PortableWorkspaceFile $Location.root $File.path
+    $Live = Read-PortableWorkspaceFile $Target
+    $Current = if ($null -ne $Live) { Get-UpdateProfileHash $Live } else { $null }
+    if ($Current -ceq $File.before) { continue }
+    if ($Current -cne $File.trial) { $Conflicts.Add($File.path); continue }
+    Set-PortableWorkspaceOriginal $Target $Item.bytes $File.trial
+  }
+  if ($Conflicts.Count) {
+    throw "试启后工作区文件已被外部修改，已保留当前内容和备份 $Snapshot。冲突文件：$($Conflicts -join '、')"
+  }
+  Write-UpdateLog "Workspace changes restored from $Snapshot"
+}
+
+# Retire only a previously committed version, while holding the same install
+# lock as activation. Never recurse a delete over a directory supplied by a user.
+# Optional first-takeover evidence. A flat installation can contain arbitrary
+# user data, so the old manifest is the only list of files we ever consider.
+function Save-PortableLegacyReceipt($Layout,$Tx) {
+  try {
+    if ($Layout.Generation -ne 0 -or $Tx.source_id -cne 'legacy' -or $Tx.id -cnotmatch '^[0-9a-f]{32}$') { return }
+    Initialize-PortableFileIO
+    $Path=Join-Path $Layout.Control 'legacy.json'
+    Assert-PortableTransactionPath $Path
+    $Manifest=Join-Path $Layout.Root 'resources/update/pangea-package-manifest.json'
+    $Record=@{
+      schema_version=1;kind='legacy';transaction_id=$Tx.id;first_id=$Tx.candidate_id
+      install_root=$Layout.Root;identity=[PangeaPortableFileIO]::DirectoryIdentity($Layout.Root,$false)
+      source_identity=$Tx.source_identity;original_sha256=$Tx.original_sha256;launcher_sha256=$Tx.launcher_sha256
+      manifest_sha256=(Get-SwitchHash $Manifest);signature_sha256=(Get-SwitchHash "$Manifest.sig")
+      cursor=0;retry=$false;complete=$false
+    }
+    # A failed, rolled-back takeover may be retried. Never adopt a different
+    # manifest in place of an earlier receipt or replace an unrelated file.
+    $Old=Get-SwitchRecord $Path
+    if ($Old -and ($Old.schema_version -ne 1 -or $Old.kind -cne 'legacy' -or $Old.identity -cne $Record.identity -or
+        $Old.install_root -ine $Layout.Root -or $Old.manifest_sha256 -cne $Record.manifest_sha256 -or
+        $Old.signature_sha256 -cne $Record.signature_sha256 -or $Old.original_sha256 -cne $Tx.original_sha256)) { return }
+    Write-PortableTransactionJson $Path $Record
+  } catch { Write-UpdateLog "未记录平铺版本，保留旧程序：$($_.Exception.Message)" }
+}
+
+function Invoke-PortableLegacyCleanup($Layout) {
+  try {
+    $Current=$Layout.Current
+    if (-not $Current -or $Current.generation -lt 2 -or $Current.active -cnotmatch '^v[0-9a-f]{12}$' -or
+        $Current.previous -cnotmatch '^v[0-9a-f]{12}$' -or $Current.active -eq $Current.previous) { return }
+    $Path=Join-Path $Layout.Control 'legacy.json'
+    $Record=Get-SwitchRecord $Path
+    if (-not $Record -or $Record.schema_version -ne 1 -or $Record.kind -cne 'legacy' -or $Record.complete -or
+        $Record.transaction_id -cnotmatch '^[0-9a-f]{32}$' -or $Record.first_id -cnotmatch '^v[0-9a-f]{12}$' -or
+        ($Current.generation -eq 2 -and $Current.previous -cne $Record.first_id) -or $Record.install_root -ine $Layout.Root) { return }
+    Initialize-PortableFileIO
+    $Backup=Join-Path $Layout.Control "$($Record.transaction_id).original.exe"
+    $ManifestPath=Join-Path $Layout.Root 'resources/update/pangea-package-manifest.json'
+    Assert-PortableTransactionPath $ManifestPath
+    if ($Record.identity -cne [PangeaPortableFileIO]::DirectoryIdentity($Layout.Root,$false) -or
+        -not (Test-PortableRootIdentity $Layout.Root $Record.source_identity) -or
+        $Record.launcher_sha256 -cne (Get-SwitchHash (Join-Path $Layout.Root 'PANGEA Desktop.exe')) -or
+        $Record.original_sha256 -cne (Get-SwitchHash $Backup) -or
+        $Record.signature_sha256 -cne (Get-SwitchHash "$ManifestPath.sig")) { return }
+    # Parse the very bytes whose fingerprint was captured before replacing the EXE.
+    $Bytes=[IO.File]::ReadAllBytes($ManifestPath)
+    if ((Get-UpdateProfileHash $Bytes) -cne $Record.manifest_sha256) { return }
+    $Manifest=[Text.Encoding]::UTF8.GetString($Bytes) | ConvertFrom-Json
+    if ($Manifest.schema_version -ne 1 -or $Manifest.product -cne 'PANGEA Desktop' -or
+        $Manifest.version -cne $Record.source_identity.version -or $Manifest.files -isnot [array]) { return }
+    $Desktop=$null; $Identity=$null
+    foreach ($Entry in $Manifest.files) {
+      if ($Entry.path -eq 'PANGEA Desktop.exe') { $Desktop=$Entry.sha256 }
+      if ($Entry.path -eq 'resources/pangea-manifest.json') { $Identity=$Entry.sha256 }
+    }
+    if ($Desktop -cne $Record.original_sha256 -or $Identity -cne $Record.source_identity.sha256) { return }
+    Initialize-SlotRetirement
+    $Index=[int]$Record.cursor
+    if ($Index -lt 0 -or $Index -ge $Manifest.files.Count) { return }
+    $Removed=0
+    $Session=[PangeaPortableFileIO]::BeginReuse()
+    $Timer=[Diagnostics.Stopwatch]::StartNew()
+    try {
+      # Never enumerate the install, query processes or move directories.
+      # Leave the entry point, backup, manifests and all data paths intact.
+      for (; $Index -lt $Manifest.files.Count -and $Timer.ElapsedMilliseconds -lt 5000; $Index++) {
+        $Entry=$Manifest.files[$Index]
+        $Name=$Entry.path
+        if ($Name -isnot [string] -or $Entry.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+            ($Name -cnotmatch '^resources/(app|app\.asar\.unpacked|pangea-python|pangea-runtime)/' -and
+             $Name -cnotmatch '^locales/[a-zA-Z0-9_-]+\.pak$' -and
+             $Name -cnotin @('chrome_100_percent.pak','chrome_200_percent.pak','d3dcompiler_47.dll','ffmpeg.dll','icudtl.dat',
+               'libEGL.dll','libGLESv2.dll','resources.pak','snapshot_blob.bin','v8_context_snapshot.bin','vk_swiftshader.dll',
+               'vk_swiftshader_icd.json','vulkan-1.dll','resources/app.asar','resources/harness-node-entry.mjs',
+               'resources/update/apply-portable-update.ps1'))) { continue }
+        try {
+          $File=[PangeaPortableFileIO]::Child($Layout.Root,$Name)
+          $Session.PinExistingParent($File)
+          if (-not [PangeaPortableFileIO]::IsFile($File)) { continue }
+          # One exclusive handle checks for links, hashes and deletes only the
+          # verified file. A busy or changed file is left for a later upgrade.
+          [PangeaSlotRetirement]::RemoveFile($File,$Entry.sha256,$true)
+          $Removed++
+        } catch { $Record.retry=$true }
+      }
+    } finally { $Session.Dispose() }
+    $Record.cursor=$Index
+    if ($Index -ge $Manifest.files.Count) {
+      $Record.complete=-not $Record.retry
+      $Record.cursor=0; $Record.retry=$false
+    }
+    Write-PortableTransactionJson $Path $Record
+    Write-UpdateLog "旧平铺程序已回收 $Removed 个文件，清单进度 $Index/$($Manifest.files.Count)。"
+  } catch { Write-UpdateLog "平铺版本清理延后：$($_.Exception.Message)" }
+}
+
+function Initialize-SlotRetirement {
+  if ('PangeaSlotRetirement' -as [type]) { return }
+  Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
+public static class PangeaSlotRetirement {
+  [StructLayout(LayoutKind.Sequential)] struct FileInfo {
+    public uint Attributes; public System.Runtime.InteropServices.ComTypes.FILETIME Created,Accessed,Written;
+    public uint Volume,SizeHigh,SizeLow,Links,IndexHigh,IndexLow;
+  }
+  [DllImport("kernel32.dll",SetLastError=true)]
+  static extern bool GetFileInformationByHandle(SafeFileHandle file,out FileInfo info);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+  static extern SafeFileHandle CreateFileW(string path,uint access,uint share,IntPtr security,uint mode,uint flags,IntPtr template);
+  [DllImport("kernel32.dll", SetLastError=true)]
+  static extern bool SetFileInformationByHandle(SafeFileHandle handle,int kind,ref int info,uint size);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+  static extern bool RemoveDirectoryW(string path);
+  static string Native(string path) {
+    return path.StartsWith(@"\\",StringComparison.Ordinal) ? @"\\?\UNC\" + path.Substring(2) : @"\\?\" + path;
+  }
+  public static void RemoveEmpty(string path) {
+    if (!RemoveDirectoryW(Native(path))) throw new Win32Exception(Marshal.GetLastWin32Error(),path);
+  }
+  public static void RemoveFile(string path,string hash) { RemoveFile(path,hash,false); }
+  public static void RemoveFile(string path,string hash,bool requireSingleLink) {
+    // Check the exact file being deleted, under exclusive access. Opening the
+    // reparse point itself avoids deleting a switched link target.
+    using (var file=CreateFileW(Native(path),0x80010000u,0,IntPtr.Zero,3,0x00200000u,IntPtr.Zero)) {
+      if (file.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(),path);
+      FileInfo info;
+      if(!GetFileInformationByHandle(file,out info)) throw new Win32Exception(Marshal.GetLastWin32Error(),path);
+      if((info.Attributes&0x410)!=0 || (requireSingleLink && info.Links!=1)) throw new IOException("Linked or non-file entry: "+path);
+      using (var stream=new FileStream(file,FileAccess.Read,65536,false))
+      using (var sha=SHA256.Create()) {
+        string actual=BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","");
+        if (!String.Equals(hash,actual,StringComparison.OrdinalIgnoreCase)) throw new IOException("Changed file: "+path);
+        int delete=1;
+        if (!SetFileInformationByHandle(file,4,ref delete,sizeof(int))) throw new Win32Exception(Marshal.GetLastWin32Error(),path);
+      }
+    }
+  }
+}
+'@
+}
+
+function Remove-RetiredSlotFiles($Path, $Receipt, $Retiring) {
+  $ManifestName='resources/update/pangea-package-manifest.json'
+  $SignatureName=$ManifestName+'.sig'
+  $ManifestPath=Join-Path $Path $ManifestName
+  if ((Get-SwitchHash $ManifestPath) -cne $Receipt.manifest_sha256) { throw "旧版清单已更改：$ManifestPath" }
+  $Manifest=[IO.File]::ReadAllText($ManifestPath) | ConvertFrom-Json
+  if ($Manifest.version -ne $Receipt.version) { throw '旧版清单版本不匹配。' }
+  $Hashes=@{}
+  $Hashes[$ManifestName]=$Receipt.manifest_sha256
+  $Hashes[$SignatureName]=$Receipt.signature_sha256
+  $Parents=@{'resources/update'=$true;resources=$true}
+  foreach ($Entry in $Manifest.files) {
+    $Relative=$Entry.path.Replace('\','/')
+    if ($Hashes.ContainsKey($Relative) -or $Entry.sha256 -cnotmatch '^[0-9a-f]{64}$') { throw "旧版清单条目异常：$Relative" }
+    $Hashes[$Relative]=$Entry.sha256
+    while ($Relative.Contains('/')) {
+      $Relative=$Relative.Substring(0,$Relative.LastIndexOf('/'))
+      if ($Parents.ContainsKey($Relative)) { break }
+      $Parents[$Relative]=$true
+    }
+  }
+  $Files=[Collections.Generic.List[string]]::new()
+  $Dirs=[Collections.Generic.List[string]]::new()
+  # Complete the comparison before moving or removing anything. Inventory
+  # returns sorted paths and never follows junctions, including nested ones.
+  foreach ($Entry in [PangeaPortableTree]::Inventory($Path,$true)) {
+    if ($Entry.Kind -eq 'directory' -and $Parents.ContainsKey($Entry.Path)) {
+      $Dirs.Add($Entry.Path)
+    } elseif ($Entry.Kind -eq 'file' -and $Hashes.ContainsKey($Entry.Path) -and $Hashes[$Entry.Path] -ceq $Entry.Hash) {
+      if ($Entry.Path -ne $ManifestName) { $Files.Add($Entry.Path) }
+    } else { throw "存在修改、外部文件或链接：$($Entry.Path)" }
+  }
+  # A retired directory can lack previously deleted files after interruption.
+  # Its manifest is always the final file removed.
+  if ($Path -ne $Retiring -and $Files.Count + 1 -ne $Hashes.Count) { throw '旧版清单对应的文件不完整。' }
+  $Files.Add($ManifestName)
+  if (@(Get-UpdateLockHolders -Root $Path -TimeoutMilliseconds 5000).Count) { throw '旧版本仍在使用。' }
+  if ($Path -ne $Retiring) { [IO.Directory]::Move($Path,$Retiring) }
+  if ([PangeaPortableFileIO]::DirectoryIdentity($Retiring,$false) -cne $Receipt.identity) { throw '旧版本目录已变化。' }
+  foreach ($Relative in $Files) {
+    $Target=[PangeaPortableFileIO]::Child($Retiring,$Relative)
+    [PangeaPortableFileIO]::AssertNoReparse($Target)
+    [PangeaSlotRetirement]::RemoveFile($Target,$Hashes[$Relative])
+  }
+  $Dirs.Reverse()
+  foreach ($Relative in $Dirs) {
+    $Target=[PangeaPortableFileIO]::Child($Retiring,$Relative)
+    [PangeaPortableFileIO]::AssertNoReparse($Target)
+    [PangeaSlotRetirement]::RemoveEmpty($Target)
+  }
+  [PangeaSlotRetirement]::RemoveEmpty($Retiring)
+}
+
+function Invoke-PortableSlotCleanup($Layout) {
+  if (-not $Layout.Current -or $Layout.Current.generation -lt 3) { return }
+  Initialize-PortableFileIO
+  Initialize-SlotRetirement
+  foreach ($Record in [IO.Directory]::EnumerateFiles($Layout.Control,'v*.json')) {
+    $Id=[IO.Path]::GetFileNameWithoutExtension($Record)
+    if ($Id -cnotmatch '^v[0-9a-f]{12}$' -or $Id -in @($Layout.Current.active,$Layout.Current.previous)) { continue }
+    try {
+      $Receipt=Get-SwitchRecord $Record
+      if (-not $Receipt -or $Receipt.schema_version -ne 1 -or $Receipt.id -cne $Id -or
+          -not $Receipt.PSObject.Properties['committed'] -or $Receipt.committed -isnot [bool] -or -not $Receipt.committed -or
+          $Receipt.generation -lt 0 -or $Receipt.generation -ge ($Layout.Current.generation-2) -or
+          $Receipt.signature_sha256 -cnotmatch '^[0-9a-f]{64}$' -or $Receipt.manifest_sha256 -cnotmatch '^[0-9a-f]{64}$') { continue }
+      $Path=Get-VersionRoot $Layout.Root $Id
+      $Retired=Join-Path $Layout.Control ("retired-"+$Id)
+      Assert-PortableTransactionPath $Retired
+      if (-not [IO.Directory]::Exists($Path)) { $Path=$Retired }
+      if ([PangeaPortableFileIO]::DirectoryIdentity($Path,$false) -cne $Receipt.identity) { throw '旧版目录归属已变化。' }
+      Remove-RetiredSlotFiles $Path $Receipt $Retired
+      [IO.File]::Delete($Record)
+      Write-UpdateLog "已清理旧版本：$Id"
+    } catch { Write-UpdateLog "旧版本清理延后 $Id，$($_.Exception.Message)" }
+  }
+}
+
 $script:UpdaterScriptPath = $PSCommandPath
 if ($IOWorker) { Invoke-PortableIOWorkerEntry $IOWorker; exit 0 }
-if ($WatchExplorer) { Watch-ExplorerRecovery $WatchExplorer; exit 0 }
 if ($HandleServer) { Invoke-UpdateHandleServer; exit 0 }
 if ($ScanLocks) {
   Initialize-HandleInspector
@@ -3030,7 +3647,7 @@ try {
   $InstallRoot=$TransactionContext.InstallRoot; $InstallParent=$TransactionContext.Parent
   $InstalledExecutable = Join-Path $InstallRoot $ExecutableName
 } catch {
-  $ErrorFile=if ($WatchUpdate) { "$PlanPath.ui-error" } else { "$PlanPath.startup-error" }
+  $ErrorFile=if ($PrepareOnly) { "$PlanPath.prepare-error" } elseif ($WatchUpdate) { "$PlanPath.ui-error" } else { "$PlanPath.startup-error" }
   try { [IO.File]::WriteAllText($ErrorFile,$_.Exception.Message,(New-Object Text.UTF8Encoding($false))) } catch { }
   throw
 }
@@ -3045,10 +3662,61 @@ $script:AutomaticUpdateCleanup = $Plan.PSObject.Properties['allow_owned_process_
 $DesktopIdentity = $null
 $script:ProtectedUpdateProcesses = @($PID, $ParentPid)
 
+
+$AttemptStarted=$false
+$CandidateId=if ($Plan.PSObject.Properties['candidate_id']) { [string]$Plan.candidate_id } else { 'v'+[guid]::NewGuid().ToString('N').Substring(0,12) }
+if ($PrepareOnly) {
+  try {
+    $InstallLock=Enter-PortableUpdateLock $TransactionContext
+    $Layout=Get-SwitchLayout $InstallRoot
+    $PendingSwitch=Get-PortableSwitch $Layout
+    $Legacy=Read-PortableUpdateTransaction $TransactionContext $UserDataRoot -ForNewUpgrade
+    if (($PendingSwitch -and $PendingSwitch.state -notin @('committed','restored')) -or
+        ($Legacy -and $Legacy.state -notin @('committed','restored'))) { throw '上次升级需要先完成恢复。' }
+    if ($Plan.operation -ne 'prepare' -or $Plan.handoff_required) { throw '准备计划格式无效。' }
+    Assert-SwitchBase $Layout $Plan
+    Initialize-PortableFileIO
+    Assert-SwitchWorkspace $TransactionContext
+    New-SwitchCandidate $Layout $CandidateId | Out-Null
+    Set-UpdateStage '独立版本准备完成。' 100 'ready'
+    exit 0
+  } catch {
+    $ErrorText=$_.Exception.Message
+    $Prefix=$ErrorText.IndexOf('PATCH_BASE_UNAVAILABLE: ')
+    if ($Prefix -ge 0 -and $PackageType -eq 'patch') { $ErrorText=$ErrorText.Substring($Prefix) }
+    Write-UpdateLog "prepare failed: $ErrorText"
+    [IO.File]::WriteAllText("$PlanPath.prepare-error",$ErrorText,(New-Object Text.UTF8Encoding($false)))
+    exit 1
+  } finally { if ($InstallLock) { $InstallLock.Dispose() } }
+}
+
 # The installed Desktop remains open until the independent window is visible
 # and process ownership has been captured. Never acknowledge a hidden updater.
 try {
   $InstallLock = Enter-PortableUpdateLock $TransactionContext
+  $Layout=Get-SwitchLayout $InstallRoot
+  $PendingSwitch=Get-PortableSwitch $Layout
+  $script:ActiveProgramRoot=$Layout.Active
+  $InstalledExecutable=Join-Path $Layout.Active $ExecutableName
+  if ($ResumeSwitch) {
+    if (-not $PendingSwitch -or $PendingSwitch.state -notin @('switching','testing') -or
+        $PendingSwitch.plan_path -ine $PlanPath -or (Test-UpdateWorkerIdentity $PendingSwitch)) { throw '恢复计划已失效或其他升级仍在运行。' }
+    if ($PendingSwitch.target_version -ne $ExpectedVersion -or $PendingSwitch.health_marker -ine $HealthMarker -or
+        [IO.Path]::GetDirectoryName($HealthMarker) -ine [IO.Path]::GetDirectoryName($PlanPath)) {
+      throw '恢复计划与原事务不一致。'
+    }
+    $ParentPid=0; $script:AutomaticUpdateCleanup=$false
+    foreach ($Suffix in @('.ui-ready','.ui-error','.startup-error','.progress.json')) {
+      if ([IO.File]::Exists("$PlanPath$Suffix")) { [IO.File]::Delete("$PlanPath$Suffix") }
+    }
+  } elseif ($PendingSwitch -and $PendingSwitch.state -notin @('committed','restored')) {
+    throw '请先从安装目录的原启动器恢复上次升级。'
+  } elseif ($RecoverOnly -and $Layout.Current) {
+    throw '多版本安装没有等待恢复的切换。'
+  } elseif (-not $RecoverOnly) {
+    Assert-SwitchBase $Layout $Plan
+    if ($Plan.PSObject.Properties['operation'] -and $Plan.operation -ne 'activate') { throw '此计划只允许后台准备。' }
+  }
   Open-UpdateWindow
   $script:ProtectedUpdateProcesses += $script:UpdateMonitor.Id
   Set-UpdateStage '升级窗口已就绪，正在记录进程信息；当前主窗口暂时保持打开…' 5 'prepare'
@@ -3067,10 +3735,6 @@ try {
       if ($Desktop.Path -ine $InstalledExecutable) { throw 'Desktop executable identity does not match update plan.' }
       $DesktopIdentity = [pscustomobject]@{ Id=$Desktop.Id; Created=$Desktop.StartTime.ToUniversalTime().ToFileTimeUtc() }
       $script:OwnedUpdateProcesses = @(Get-OwnedUpdateProcesses $ParentPid $InstalledExecutable -ProcessRows $ProcessRows)
-      foreach ($Instance in @(Get-Process | Where-Object { try { $_.Id -ne $ParentPid -and $_.Path -ieq $InstalledExecutable } catch { $false } })) {
-        $script:OwnedUpdateProcesses += [pscustomobject]@{ Id=$Instance.Id; Created=$Instance.StartTime.ToUniversalTime().ToFileTimeUtc(); Executable=$Instance.Path }
-        $script:OwnedUpdateProcesses += @(Get-OwnedUpdateProcesses $Instance.Id $InstalledExecutable -ProcessRows $ProcessRows)
-      }
       $script:OwnedUpdateProcesses = @($script:OwnedUpdateProcesses | Where-Object { $_.Id -notin $script:ProtectedUpdateProcesses })
     }
   } catch {
@@ -3081,7 +3745,7 @@ try {
   $script:UpdateMonitor.Refresh()
   if ($script:UpdateMonitor.HasExited -or (Test-Path -LiteralPath "$PlanPath.ui-error")) { throw '升级窗口已关闭或启动失败，已取消升级。' }
   Write-AtomicUpdateJson "$PlanPath.ready" @{ schema_version=1; ui_ready=$true; worker_pid=$PID; monitor_pid=$script:UpdateMonitor.Id }
-  Wait-UpdateHandoff
+  if (-not $ResumeSwitch) { Wait-UpdateHandoff }
 } catch {
   $StartupMessage=$_.Exception.Message
   Write-UpdateLog "updater startup cancelled: $StartupMessage"
@@ -3101,6 +3765,9 @@ try {
   # A new package is never applied in the same invocation as crash recovery.
   $RecoveryBlocked=$true
   $PriorTransaction = Read-PortableUpdateTransaction $TransactionContext $UserDataRoot -ForNewUpgrade:(-not $RecoverOnly)
+  if ($PriorTransaction -and $PriorTransaction.state -notin @('restored','committed') -and ($Layout.Current -or $PendingSwitch)) {
+    throw '发现两种升级记录，不能用旧目录切换方式覆盖当前安装。请保留现场。'
+  }
   if ($RecoverOnly -or ($PriorTransaction -and $PriorTransaction.state -notin @('restored','committed'))) {
     if (-not $PriorTransaction) { throw '没有找到可恢复的升级事务；安装文件未改动。' }
     $Transaction=$PriorTransaction
@@ -3117,81 +3784,42 @@ try {
     Write-UpdateProgress -State success -Stage 'complete' -Message $RecoveryMessage -Percent 100 -Rollback $Transaction.state
     exit 0
   }
+
   $RecoveryBlocked=$false
-  if ([string]::IsNullOrWhiteSpace($InstallParent) -or $InstallRoot -eq [IO.Path]::GetPathRoot($InstallRoot)) { throw 'The portable application directory is unsafe to replace.' }
-  $BaseIdentity = Assert-PortableUpgradeSourceVersion -Root $InstallRoot -PackageKind $PackageType -ExpectedBase $ExpectedBaseVersion
-  Set-UpdateStage '正在校验升级包的大小与 SHA256…' 18 'verify-package'
-  Invoke-PortableIOWorker -Operation ValidatePackage -Arguments @{ Path=$PackagePath; Size=$ExpectedSize; Sha256=$ExpectedSha256 } | Out-Null
-
-  Initialize-PortableFileIO
-  Assert-PortableUpdatePreflight -InstallRoot $InstallRoot -PackagePath $PackagePath -PackageType $PackageType -MoveUserData | Out-Null
-  $UpdateWorkspace = [PangeaPortableFileIO]::CreateWorkspace($InstallParent)
-  $CandidateRoot = Join-Path $UpdateWorkspace 'new'
-  $BackupRoot = Join-Path $UpdateWorkspace 'old'
-  $FailedRoot = Join-Path $UpdateWorkspace 'failed'
-  $Transaction = New-PortableUpdateTransaction $TransactionContext $UpdateWorkspace $BaseIdentity $ExpectedVersion $PlanPath $UserDataRoot
-  Write-UpdateLog "update directories: new=$CandidateRoot; backup=$BackupRoot"
-
-  if ($PackageType -eq 'patch') {
-    Set-UpdateStage '正在根据补丁重建新版本，并逐文件校验…' 42 'rebuild'
-    if ([string]::IsNullOrWhiteSpace($ExpectedBaseVersion)) { throw 'Patch base version is missing.' }
-    $BaseManifestPath = Join-Path $InstallRoot 'resources\update\pangea-package-manifest.json'
-    if (-not (Test-Path -LiteralPath $BaseManifestPath -PathType Leaf)) { throw 'Installed package manifest is missing.' }
-    $BaseManifest = Get-Content -LiteralPath $BaseManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ([string]$BaseManifest.version -ne $ExpectedBaseVersion) { throw "Installed version $($BaseManifest.version) does not match patch base $ExpectedBaseVersion." }
-    Invoke-PortableIOWorker -Operation Patch -Arguments @{ Archive=$PackagePath; BaseRoot=$InstallRoot; Destination=$CandidateRoot } | Out-Null
-  } elseif ($PackageType -eq 'full') {
-    Set-UpdateStage '正在解压新版本文件…' 42 'extract'
-    Invoke-PortableIOWorker -Operation Extract -Arguments @{ Archive=$PackagePath; Destination=$CandidateRoot } | Out-Null
-  } else { throw "Unsupported package type: $PackageType" }
-  $CandidateExecutable = Join-Path $CandidateRoot $ExecutableName
-  $CandidateManifest = Join-Path $CandidateRoot 'resources\pangea-manifest.json'
-  if (-not (Test-Path -LiteralPath $CandidateExecutable -PathType Leaf)) { throw "Updated executable is missing: $ExecutableName" }
-  if (-not (Test-Path -LiteralPath $CandidateManifest -PathType Leaf)) { throw 'Updated component manifest is missing.' }
-  $Manifest = Get-Content -LiteralPath $CandidateManifest -Raw -Encoding UTF8 | ConvertFrom-Json
-  if ([string]$Manifest.product.version -ne $ExpectedVersion) { throw "Updated product version does not match $ExpectedVersion." }
-  $Transaction.target_identity=Get-PortableRootIdentity $CandidateRoot
-  Set-PortableTransactionState $TransactionContext $Transaction 'candidate_ready'
-
-  Set-UpdateStage '正在保留用户工作区、任务和本地技能…' 70 'user-data'
-  Stop-PortableOwnedWriters -InstallRoot $InstallRoot
-  Initialize-PortableDataMigration $TransactionContext | Out-Null
-  Resume-PortableDataMigration $TransactionContext $InstallRoot
-  Mount-PortableData $TransactionContext $CandidateRoot
-  New-UpdateProfileSnapshot -UserDataRoot $UserDataRoot -SnapshotRoot (Join-Path $UpdateWorkspace 'profile') | Out-Null
-  $Transaction.profile_snapshot_ready=$true
-  Set-PortableTransactionState $TransactionContext $Transaction 'candidate_ready'
-  Mount-PortableData $TransactionContext $InstallRoot
-  Mount-PortableData $TransactionContext $CandidateRoot
-  Set-UpdateStage '正在切换版本，保留原版本备份…' 76 'switch-version'
-  Set-PortableTransactionState $TransactionContext $Transaction 'original_move_pending'
-  Move-UpdateDirectory $InstallRoot $BackupRoot -ResolveLocks
-  Set-PortableTransactionState $TransactionContext $Transaction 'original_moved'
-  Mount-PortableData $TransactionContext $BackupRoot
-  Mount-PortableData $TransactionContext $CandidateRoot
-  Set-UpdateStage '原版本已备份，正在启用新版本…' 78 'switch-version'
-  Set-PortableTransactionState $TransactionContext $Transaction 'activate_pending'
-  Move-UpdateDirectory $CandidateRoot $InstallRoot -ResolveLocks
-  Set-PortableTransactionState $TransactionContext $Transaction 'activated'
-
-  $UpdatedExecutable = Join-Path $InstallRoot $ExecutableName
-  $LaunchLog = Join-Path ([IO.Path]::GetDirectoryName($PlanPath)) 'desktop-start.log'
-  Set-UpdateStage '正在启动新版本…' 82 'start-version'
-  $Transaction.new_version_started=$true
-  Set-PortableTransactionState $TransactionContext $Transaction 'activated'
-  $NewProcess = Start-PortableDesktop $UpdatedExecutable $HealthMarker $LaunchLog
-  Wait-PortableDesktopHealthy $NewProcess $HealthMarker $ExpectedVersion -TimeoutSeconds $StartupHealthTimeoutSeconds | Out-Null
-  Set-PortableTransactionState $TransactionContext $Transaction 'committed'
-  Set-UpdateStage '新版健康检查通过，正在恢复资源管理器并清理备份…' 97 'cleanup'
-  $SuccessMessage='升级完成，新版本已通过健康检查并重新启动。'
-  try { Complete-ExplorerRecovery } catch { $SuccessMessage+=" 资源管理器恢复提示：$($_.Exception.Message)"; Write-UpdateLog $SuccessMessage }
-  if (Test-Path -LiteralPath $BackupRoot) {
-    try { Remove-PortableDirectory $BackupRoot } catch { $SuccessMessage+=" 旧版本备份暂未清理：$BackupRoot"; Write-UpdateLog $_.Exception.Message }
+  if ($PendingSwitch -and $PendingSwitch.state -in @('testing','switching')) {
+    $RecoveryBlocked=$true
+    if ($PendingSwitch.plan_path -ine $PlanPath -or (Test-UpdateWorkerIdentity $PendingSwitch)) { throw '已有待恢复的升级，请从原启动器恢复。' }
+    $RecoveryCompletionState=Restore-PortableSwitch $Layout $PendingSwitch
+    $Layout=Get-SwitchLayout $InstallRoot
+    $script:ActiveProgramRoot=$Layout.Active
+    $InstalledExecutable=Join-Path $Layout.Active $ExecutableName
+    $RestoredVersion=(Get-PortableRootIdentity $Layout.Active).version
+    $RecoveryLog=Join-Path ([IO.Path]::GetDirectoryName($PlanPath)) 'recovered-start.log'
+    $RecoveryProcess=Start-PortableDesktop $InstalledExecutable "$PlanPath.recovered-healthy.json" $RecoveryLog
+    try { Wait-PortableDesktopHealthy $RecoveryProcess "$PlanPath.recovered-healthy.json" $RestoredVersion -TimeoutSeconds $StartupHealthTimeoutSeconds -Stage 'rollback-health' -Percent 36 | Out-Null }
+    finally { $RecoveryProcess.Dispose() }
+    $RecoveryMessage="中断的升级已恢复，版本 $RestoredVersion 已就绪。"
+    Write-UpdateResult 'success' $RecoveryMessage $RecoveryCompletionState
+    Write-UpdateProgress -State success -Stage 'complete' -Message $RecoveryMessage -Percent 100 -Rollback $RecoveryCompletionState
+    exit 0
   }
-  # Retain the ownership receipt and profile snapshot. A committed transaction
-  # never rolls back because later cleanup or result persistence failed.
+  if ($ResumeSwitch) { throw '未发现未完成的升级。' }
+  Assert-SwitchBase $Layout $Plan
+  Initialize-PortableFileIO
+  Assert-SwitchWorkspace $TransactionContext
+  $Slot=New-SwitchCandidate $Layout $CandidateId
+  $AttemptStarted=$true
+  Invoke-PortableSwitch $Layout $Slot
+  $SuccessMessage='升级完成，新版本已通过健康检查并重新启动。'
   Write-UpdateResult 'success' $SuccessMessage
   Write-UpdateProgress -State success -Stage 'complete' -Message $SuccessMessage -Percent 100
+  # Cleanup is strictly post-commit. A busy directory never affects activation.
+  try {
+    $PublishedLayout=Get-SwitchLayout $InstallRoot
+    Invoke-PortableLegacyCleanup $PublishedLayout
+    Invoke-PortableSlotCleanup $PublishedLayout
+  }
+  catch { Write-UpdateLog "旧版本清理延后：$($_.Exception.Message)" }
   exit 0
 } catch {
   $FailureMessage = $_.Exception.Message
@@ -3199,57 +3827,32 @@ try {
   Write-UpdateLog "failed operation: $($_.InvocationInfo.PositionMessage)"
   if ($script:UnsafeIOWorker -or $RecoveryBlocked) {
     $ReportedRollback=if ($RecoveryCompletionState) { $RecoveryCompletionState } else { 'unknown' }
-    $FailureMessage=if ($RecoveryCompletionState) { "版本目录已确认（$RecoveryCompletionState），但工作台启动未确认；仍在启动的进程会保留。$FailureMessage" } else { "升级或恢复未完成，目录及事务已保留；请查看日志后恢复，当前不会继续切换或启动其他版本。$FailureMessage" }
+    $FailureMessage="升级恢复需要继续处理。已保留程序和恢复记录。$FailureMessage"
     Write-UpdateResult 'failed' $FailureMessage $ReportedRollback
     Write-UpdateProgress -State failed -Stage 'interrupted' -Message $FailureMessage -Percent 35 -Rollback $ReportedRollback
     exit 1
   }
-  if ($Transaction) {
-    try { $DurableTransaction=Read-PortableUpdateTransaction $TransactionContext $UserDataRoot }
-    catch {
-      $FailureMessage+=" 无法安全读取事务，所有版本目录已保留：$($_.Exception.Message)"
-      Write-UpdateResult 'failed' $FailureMessage 'unknown'
-      Write-UpdateProgress -State failed -Stage 'interrupted' -Message $FailureMessage -Percent 35 -Rollback 'unknown'
-      exit 1
-    }
-    if ($DurableTransaction -and $DurableTransaction.state -eq 'committed') {
-      $CommittedMessage="新版本已通过健康检查并提交；后续清理未完成，保留当前版本。$FailureMessage"
-      Write-UpdateResult 'success' $CommittedMessage
-      Write-UpdateProgress -State success -Stage 'complete' -Message $CommittedMessage -Percent 100
-      exit 0
-    }
-  }
-  Set-UpdateStage '升级失败，正在检查并恢复原版本，请勿关闭计算机…' 35 'rollback'
-  if ($NewProcess) {
-    try {
-      $NewProcess.Refresh()
-      if (-not $NewProcess.HasExited) {
-        # Capture this attempted version's descendants before stopping its main
-        # process. Any remaining runtime holders can then be identity-checked
-        # by the same lock resolver during rollback, not guessed from a PID.
-        try { $script:OwnedUpdateProcesses += @(Get-OwnedUpdateProcesses $NewProcess.Id $UpdatedExecutable) }
-        catch { Write-UpdateLog "Could not snapshot new-version children: $($_.Exception.Message)" }
-        $NewIdentity = [pscustomobject]@{ Id=$NewProcess.Id; Created=$NewProcess.StartTime.ToUniversalTime().ToFileTimeUtc(); Executable=$UpdatedExecutable }
-        $script:OwnedUpdateProcesses += $NewIdentity
-        Initialize-HandleInspector
-        $Stopped = [PangeaUpdateHandles]::Stop($NewIdentity.Id, $NewIdentity.Created)
-        Write-UpdateLog "new-version process stopped before rollback: pid=$($NewIdentity.Id); stopped=$Stopped"
-      }
-    } catch { Write-UpdateLog "Could not stop new-version process: $($_.Exception.Message)" }
-  }
-  $Restored = $false
-  $Rollback=if ($Transaction) { 'failed' } else { 'not_needed' }
-  try { Stop-PortableOwnedWriters -InstallRoot $InstallRoot }
-  catch { Write-UpdateLog "Writer cleanup before rollback did not complete; proceeding with directory rollback: $($_.Exception.Message)" }
+  $Rollback='not_needed'
   try {
-    if ($Transaction) {
-      $Transaction=Restore-PortableUpdateTransaction $TransactionContext $Transaction $UserDataRoot
-      $Restored=$true; $Rollback='restored'
-      Write-UpdateLog 'previous PANGEA Desktop directory and profile restored'
-    } else { $Restored=Test-Path -LiteralPath $InstallRoot -PathType Container }
-    if (-not $Restored) { throw "Original installation retained at '$BackupRoot'; automatic restoration could not be confirmed." }
+    $Layout=Get-SwitchLayout $InstallRoot
+    $Switch=Get-PortableSwitch $Layout
+    if ($AttemptStarted -and $Switch -and $Switch.plan_path -ieq $PlanPath) {
+      if (Test-SwitchPublished $Layout $Switch) {
+        try { Complete-PortableSwitch $Layout $Switch } catch { Write-UpdateLog "提交记录待补写：$($_.Exception.Message)" }
+        $CommittedMessage="新版已生效。后续记录或清理待完成：$FailureMessage"
+        Write-UpdateResult 'success' $CommittedMessage
+        Write-UpdateProgress -State success -Stage 'complete' -Message $CommittedMessage -Percent 100
+        exit 0
+      }
+      Set-UpdateStage '升级未完成，正在恢复原工作台…' 35 'rollback'
+      $Rollback=Restore-PortableSwitch $Layout $Switch
+    }
+    $script:ActiveProgramRoot=$Layout.Active
+    $InstalledExecutable=Join-Path $Layout.Active $ExecutableName
+    $Restored=$true
   } catch {
-    $FailureMessage+=" 回滚未完成：$($_.Exception.Message)。原版本备份：'$BackupRoot'。"
+    $Restored=$false; $Rollback='failed'
+    $FailureMessage+=" 恢复未完成：$($_.Exception.Message)。请保留安装目录并从原入口重试恢复。"
     Write-UpdateLog $FailureMessage
   }
   if ($Restored) {
@@ -3261,7 +3864,7 @@ try {
       $RecoveryMarker = "$PlanPath.rollback-healthy.json"
       try {
         $PreviousVersion = $ExpectedBaseVersion
-        $PreviousManifestPath = Join-Path $InstallRoot 'resources\pangea-manifest.json'
+        $PreviousManifestPath = Join-Path $Layout.Active 'resources\pangea-manifest.json'
         if (Test-Path -LiteralPath $PreviousManifestPath -PathType Leaf) {
           try {
             $RecordedVersion = [string]((Get-Content -LiteralPath $PreviousManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json).product.version)
@@ -3284,7 +3887,6 @@ try {
       }
     } else { $FailureMessage+=' 未找到可启动的原版本程序，请查看日志。' }
   }
-  try { Complete-ExplorerRecovery } catch { $FailureMessage+=" 资源管理器恢复失败：$($_.Exception.Message)"; Write-UpdateLog $FailureMessage }
   $FailureMessage="升级失败。$FailureMessage"
   Write-UpdateResult 'failed' $FailureMessage $Rollback
   Write-UpdateProgress -State failed -Stage 'failed' -Message $FailureMessage -Percent 35 -Rollback $Rollback
@@ -3292,6 +3894,5 @@ try {
 } finally {
   try { Stop-UpdateHandleServer } catch { Write-UpdateLog "Handle inspector final cleanup: $($_.Exception.Message)" }
   # Best effort only: failures here must not erase the true terminal outcome.
-  try { Complete-ExplorerRecovery } catch { Write-UpdateLog "Explorer recovery final check: $($_.Exception.Message)" }
   if ($InstallLock) { $InstallLock.Dispose() }
 }

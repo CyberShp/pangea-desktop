@@ -1,5 +1,6 @@
-import { mkdir } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { portableInstallRoot } from './portable-layout'
 
 export interface LaunchRootRuntime {
   defaultApp?: boolean
@@ -19,7 +20,7 @@ export function launchRootBasePath(
   runtime: LaunchRootRuntime = currentRuntime()
 ): string {
   if (runtime.defaultApp === true || !runtime.resourcesPath) return userDataPath
-  return dirname(runtime.resourcesPath)
+  return portableInstallRoot(dirname(runtime.resourcesPath))
 }
 
 export function launchRootPath(
@@ -34,6 +35,11 @@ export async function ensureLaunchRoot(
   runtime: LaunchRootRuntime = currentRuntime()
 ): Promise<string> {
   const launchRoot = launchRootPath(userDataPath, runtime)
-  await mkdir(launchRoot, { recursive: true })
+  if (runtime.resourcesPath && !runtime.defaultApp && dirname(runtime.resourcesPath) !== dirname(launchRoot)) {
+    // Never mask a missing workspace/junction after migration by creating an empty one.
+    if (!(await stat(launchRoot)).isDirectory()) throw new Error(`原工作区无效：${launchRoot}`)
+  } else {
+    await mkdir(launchRoot, { recursive: true })
+  }
   return launchRoot
 }

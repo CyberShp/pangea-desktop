@@ -19,7 +19,7 @@ export class IntranetUpdateClient extends OnlineUpdateDownloader {
     this.indexUrl = url.href
   }
 
-  async check(currentVersion: string, publicKeyPem: string): Promise<OnlineUpdate | undefined> {
+  async check(currentVersion: string, publicKeyPem: string): Promise<(OnlineUpdate & { fullFallback?: OnlineUpdate }) | undefined> {
     const index = JSON.parse((await this.bytes(this.indexUrl, '查询内网版本')).toString())
     const channel = portableUpdateChannelForVersion(currentVersion)
     if (!index || index.schema_version !== 1 || index.product !== 'PANGEA Desktop' || index.channel !== channel || index.platform !== 'win32' || index.arch !== 'x64') {
@@ -59,6 +59,10 @@ export class IntranetUpdateClient extends OnlineUpdateDownloader {
       releaseId: 0, version, sha256: item.sha256,
       releaseNotes: readReleaseNotes(index.release_notes),
       publishedAt: typeof index.published_at === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(index.published_at) && Number.isFinite(Date.parse(index.published_at)) ? index.published_at : undefined,
+      ...(selected ? { fullFallback: {
+        releaseId: 0, version, packageType: 'full' as const, sha256: manifest.package.sha256,
+        asset: { name: manifest.package.name, size: manifest.package.size, state: 'uploaded', browser_download_url: fullUrl }
+      } } : {}),
       packageType: selected ? 'patch' : 'full', baseVersion: selected?.from_version,
       asset: { name: item.name, size: item.size, state: 'uploaded', browser_download_url: selected ? url(selected.url) : fullUrl }
     }

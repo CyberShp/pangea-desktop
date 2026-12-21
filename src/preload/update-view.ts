@@ -42,6 +42,10 @@ export function updateHeadline(status: UpdateStatus, locale: UpdateLocale): Upda
         description: zh ? `当前版本 v${status.currentVersion}` : `Current version v${status.currentVersion}`
       }
     case 'downloading':
+      if (status.activity === 'prepare') return {
+        title: zh ? '正在后台准备新版' : 'Preparing update in the background',
+        description: zh ? `${version} · 当前工作可继续，准备完成后再选择重启。` : `${version} · Keep working until you choose to restart.`
+      }
       return {
         title: status.activity === 'download' ? (zh ? '正在下载升级包' : 'Downloading update') : (zh ? '正在校验升级包' : 'Verifying update package'),
         description: zh ? `${version} · ${Math.round(status.percent ?? 0)}%` : `${version} · ${Math.round(status.percent ?? 0)}%`
@@ -77,6 +81,10 @@ export function updateHeadline(status: UpdateStatus, locale: UpdateLocale): Upda
         description: status.message ?? ''
       }
     case 'error':
+      if (status.activity === 'prepare') return {
+        title: zh ? '新版准备失败' : 'Update preparation failed',
+        description: zh ? '当前版本可继续使用，请查看原因后重试。' : 'You can keep working. Check the error and try again.'
+      }
       return {
         title: (status.source === 'intranet') ? (zh ? '在线更新失败' : 'Online update failed') : (zh ? '升级包校验失败' : 'Update package verification failed'),
         description: (status.source === 'intranet') ? (zh ? '可通过菜单重新检查更新，或导入离线升级包。' : 'Retry from the menu or import an offline package.') : zh ? '请选择由 PANGEA Desktop 构建生成的完整包或补丁包。' : 'Choose a full or patch package produced by the PANGEA Desktop build.'
@@ -97,6 +105,7 @@ export function updateMessage(status: UpdateStatus, locale: UpdateLocale): strin
       if ((status.source === 'intranet')) return zh ? '正在检查在线更新…' : 'Checking for updates…'
       return zh ? '正在读取升级包…' : 'Reading update package…'
     case 'downloading': {
+      if (status.activity === 'prepare') return zh ? '正在后台准备新版，可继续工作。' : 'Preparing update in the background.'
       const percent = Math.round(status.percent ?? 0)
       if (status.activity === 'download') return zh ? `正在下载升级包 ${percent}%` : `Downloading update ${percent}%`
       return zh ? `正在校验升级包 ${percent}%` : `Verifying update package ${percent}%`
@@ -114,6 +123,7 @@ export function updateMessage(status: UpdateStatus, locale: UpdateLocale): strin
     case 'unsupported':
       return zh ? '当前版本无法导入升级包' : 'Package import is unavailable in this build'
     case 'error':
+      if (status.activity === 'prepare') return zh ? '新版准备失败' : 'Update preparation failed'
       if ((status.source === 'intranet')) return zh ? '在线更新失败' : 'Online update failed'
       return zh ? '升级包校验失败' : 'Update package verification failed'
     case 'idle':

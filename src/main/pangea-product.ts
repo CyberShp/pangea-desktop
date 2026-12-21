@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { delimiter, join, dirname } from 'node:path'
+import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { delimiter, dirname, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { portableInstallRoot, type PortableTrial } from './state/portable-layout'
 
 const execFileAsync = promisify(execFile)
 const DATA_DIRECTORIES = ['repositories', 'inbox', 'coverage', 'assets', 'runs', '.pangea'] as const
@@ -12,6 +13,7 @@ const OPENCODE_RUNTIME_FILES = ['package.json', 'package-lock.json'] as const
 export const PANGEA_DESKTOP_MARKER = 'desktop-initialized.json'
 
 export interface PangeaWorkspaceOptions {
+  trial?: PortableTrial
   pythonExecutable?: string
   desktopVersion?: string
   runInitData?: (input: {
@@ -34,6 +36,82 @@ export function pangeaProductPaths(resourcesPath: string): PangeaProductPaths {
   }
 }
 
+// Match the companion's tasks-v1 reader. An absent index is normal on a new
+// workspace. Invalid data must prevent trial confirmation without any writes.
+export async function assertPortableTaskIndex(dshHome: string): Promise<void> {
+  const path = join(dshHome, 'dsh-pangea-companion', 'tasks-v1.json')
+  try {
+    const index = JSON.parse(await readFile(path, 'utf8'))
+    if (index?.version !== 1 || !index.tasks || typeof index.tasks !== 'object' || Array.isArray(index.tasks)) {
+      throw new Error('任务索引格式错误。')
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`无法读取原任务索引：${path}`, { cause: error })
+  }
+}
+
+async function existingFile(path: string): Promise<Buffer | undefined> {
+  try {
+    if (!(await lstat(path)).isFile()) throw new Error(`工作区文件类型不匹配：${path}`)
+    return await readFile(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+/** Synchronize only packaged paths. Never walk or remove unlisted user files.
+ * On trial, only the previous runtime's exact bytes can be replaced. */
+async function syncRuntimeContracts(
+  runtimeRoot: string, launchRoot: string, trial?: PortableTrial
+): Promise<void> {
+  const sourceFile = (path: string) => join(runtimeRoot, path)
+  const targetFile = (path: string) => join(launchRoot, path)
+  const ensureFolder = async (path: string) => {
+    const target = targetFile(path)
+    await mkdir(target, { recursive: true })
+    if (!(await lstat(target)).isDirectory()) throw new Error(`工作区包含未知目录链接：${target}`)
+  }
+  const syncFile = async (path: string) => {
+    const target = targetFile(path)
+    const next = await readFile(sourceFile(path))
+    const existing = await existingFile(target)
+    if (existing?.equals(next)) return
+    if (existing) {
+      if (!trial) {
+        console.warn(`[desktop] 保留本地修改的工作区文件：${target}`)
+        return
+      }
+      const prior = await existingFile(join(trial.previousRoot, 'resources', 'pangea-runtime', path))
+      if (!prior?.equals(existing)) throw new Error(`工作区文件有本地修改，原文件已保留：${target}`)
+    }
+    const temporary = join(dirname(target), `.${randomUUID()}.tmp`)
+    try {
+      await writeFile(temporary, next, { flag: 'wx' })
+      const latest = await existingFile(target)
+      if (latest ? !existing?.equals(latest) : existing !== undefined) throw new Error(`工作区文件在升级期间发生变化：${target}`)
+      await rename(temporary, target)
+    } finally {
+      await rm(temporary, { force: true })
+    }
+  }
+  const syncDirectory = async (path: string): Promise<void> => {
+    await ensureFolder(path)
+    for (const entry of await readdir(sourceFile(path), { withFileTypes: true })) {
+      const child = join(path, entry.name)
+      if (entry.isDirectory()) await syncDirectory(child)
+      else if (entry.isFile()) await syncFile(child)
+      else throw new Error(`工作区模板包含无效文件：${child}`)
+    }
+  }
+  await syncDirectory('.agents')
+  await ensureFolder('docs')
+  await syncFile(join('docs', 'source-first-cli-worker.md'))
+  await ensureFolder('.opencode')
+  for (const name of OPENCODE_RUNTIME_DIRECTORIES) await syncDirectory(join('.opencode', name))
+  for (const name of OPENCODE_RUNTIME_FILES) await syncFile(join('.opencode', name))
+}
+
 export async function ensurePangeaWorkspace(
   launchRoot: string,
   runtimeRoot: string,
@@ -43,21 +121,16 @@ export async function ensurePangeaWorkspace(
   const openCodeSource = join(runtimeRoot, '.opencode')
   await readFile(join(agentsSource, 'pangea', 'dsh.md'), 'utf8')
   await readFile(join(openCodeSource, 'plugins', 'pangea.ts'), 'utf8')
-  await cp(agentsSource, join(launchRoot, '.agents'), { recursive: true, force: true })
-  await mkdir(join(launchRoot, 'docs'), { recursive: true })
-  await cp(join(runtimeRoot, 'docs', 'source-first-cli-worker.md'), join(launchRoot, 'docs', 'source-first-cli-worker.md'), { force: true })
-  const openCodeTarget = join(launchRoot, '.opencode')
-  await mkdir(openCodeTarget, { recursive: true })
-  for (const directory of OPENCODE_RUNTIME_DIRECTORIES) {
-    const target = join(openCodeTarget, directory)
-    await rm(target, { recursive: true, force: true })
-    await cp(join(openCodeSource, directory), target, { recursive: true, force: true })
-  }
-  for (const file of OPENCODE_RUNTIME_FILES) {
-    await cp(join(openCodeSource, file), join(openCodeTarget, file), { force: true })
-  }
-
   const dataRoot = join(launchRoot, 'pangea-data')
+  const versionRoot = dirname(dirname(runtimeRoot))
+  if (options.trial || portableInstallRoot(versionRoot) !== versionRoot) {
+    // A candidate must open the existing workspace. Initializing a missing
+    // one here would make a failed migration appear healthy.
+    if (!(await lstat(dataRoot)).isDirectory()) throw new Error(`原工作区数据目录无效：${dataRoot}`)
+    await readdir(dataRoot)
+  }
+  await syncRuntimeContracts(runtimeRoot, launchRoot, options.trial)
+  if (options.trial) return dataRoot
   const hadExistingData = await hasMeaningfulPangeaData(dataRoot)
   if (options.pythonExecutable) {
     await (options.runInitData ?? runPackagedInitData)({
@@ -65,8 +138,6 @@ export async function ensurePangeaWorkspace(
       launchRoot,
       runtimeRoot
     })
-  } else {
-    await Promise.all(DATA_DIRECTORIES.map((name) => mkdir(join(dataRoot, name), { recursive: true })))
   }
 
   await Promise.all(DATA_DIRECTORIES.map((name) => mkdir(join(dataRoot, name), { recursive: true })))
@@ -81,7 +152,7 @@ async function runPackagedInitData(input: {
 }): Promise<void> {
   await execFileAsync(
     input.pythonExecutable,
-    ['-m', 'pangea_agent.cli.main', 'init-data'],
+    ['-B', '-m', 'pangea_agent.cli.main', 'init-data'],
     {
       cwd: input.launchRoot,
       windowsHide: true,
@@ -90,9 +161,7 @@ async function runPackagedInitData(input: {
         PANGEA_RUNTIME_ROOT: input.runtimeRoot,
         PANGEA_WORKSPACE_ROOT: input.launchRoot,
         PANGEA_DATA_ROOT: join(input.launchRoot, 'pangea-data'),
-        PYTHONPATH: [join(input.runtimeRoot, 'src'), process.env.PYTHONPATH]
-          .filter(Boolean)
-          .join(delimiter)
+        ...productEnvironmentPaths(input.runtimeRoot, process.env)
       }
     }
   )
@@ -136,13 +205,12 @@ async function writeDesktopMarker(
   try {
     await rename(temporaryPath, markerPath)
   } catch (error) {
-    if (!['EEXIST', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
-    await rm(markerPath, { force: true })
-    await rename(temporaryPath, markerPath)
+    await rm(temporaryPath, { force: true }).catch(() => {})
+    throw error
   }
 }
 
-async function adoptOrRefreshInitializedWorkspace(
+export async function adoptOrRefreshInitializedWorkspace(
   dataRoot: string,
   hadExistingData: boolean,
   desktopVersion?: string
@@ -162,6 +230,30 @@ async function adoptOrRefreshInitializedWorkspace(
   })
 }
 
+// The updater inherits the old Desktop's environment. Strip only exact
+// bundled entries for this installation, retaining external tools and paths.
+function productEnvironmentPaths(runtimeRoot: string, inherited: NodeJS.ProcessEnv) {
+  const install = portableInstallRoot(dirname(dirname(runtimeRoot)))
+  const nodePath = 'app/node_modules/node/bin/node.exe'
+  const matches = (path: string, relative: string) => {
+    const full = resolve(path)
+    const suffix = join('resources', relative)
+    const root = suffix.split(sep).reduce(parent => dirname(parent), full)
+    const key = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value
+    return key(full) === key(join(root, suffix)) &&
+      key(portableInstallRoot(root)) === key(resolve(install))
+  }
+  const pythonPaths = (inherited.PYTHONPATH || undefined)?.split(delimiter)
+    .filter(path => !path || !matches(path, join('pangea-runtime', 'src'))) ?? []
+  return {
+    PYTHONDONTWRITEBYTECODE: '1',
+    PANGEA_LOCAL_SKILLS_ROOT: inherited.PANGEA_LOCAL_SKILLS_ROOT || join(install, 'local-skills'),
+    PANGEA_NODE: inherited.PANGEA_NODE && !matches(inherited.PANGEA_NODE, nodePath)
+      ? inherited.PANGEA_NODE : join(dirname(runtimeRoot), nodePath),
+    PYTHONPATH: [join(runtimeRoot, 'src'), ...pythonPaths].join(delimiter)
+  }
+}
+
 export function pangeaEnvironment(
   paths: PangeaProductPaths,
   launchRoot: string,
@@ -171,14 +263,10 @@ export function pangeaEnvironment(
 ): NodeJS.ProcessEnv {
   return {
     PANGEA_RUNTIME_ROOT: paths.runtimeRoot,
-    PANGEA_LOCAL_SKILLS_ROOT: inherited.PANGEA_LOCAL_SKILLS_ROOT || join(dirname(dirname(paths.runtimeRoot)), 'local-skills'),
-    PANGEA_NODE: inherited.PANGEA_NODE || join(dirname(paths.runtimeRoot), 'app/node_modules/node/bin/node.exe'),
+    ...productEnvironmentPaths(paths.runtimeRoot, inherited),
     PANGEA_PYTHON: paths.pythonExecutable,
     PANGEA_WORKSPACE_ROOT: launchRoot,
     PANGEA_DATA_ROOT: dataRoot,
-    PANGEA_DESKTOP_VERSION: desktopVersion ?? inherited.PANGEA_DESKTOP_VERSION,
-    PYTHONPATH: [join(paths.runtimeRoot, 'src'), inherited.PYTHONPATH]
-      .filter(Boolean)
-      .join(delimiter)
+    PANGEA_DESKTOP_VERSION: desktopVersion ?? inherited.PANGEA_DESKTOP_VERSION
   }
 }

@@ -8,6 +8,7 @@ export type UpdateStateEvent =
   | { type: 'network'; summary: string }
   | { type: 'online-download'; version: string; packageName: string }
   | { type: 'verify' }
+  | { type: 'prepare'; version: string }
   | { type: 'progress'; percent: number }
   | { type: 'downloaded'; version: string; packageType?: 'full' | 'patch'; baseVersion?: string }
   | { type: 'install-error'; message: string; canForceStop?: boolean }
@@ -41,6 +42,8 @@ export function reduceUpdateStatus(
       return { ...current, phase: 'downloading', activity: 'download', percent: 0, availableVersion: event.version, packageName: event.packageName }
     case 'verify':
       return { ...current, phase: 'downloading', activity: 'verify', percent: 0 }
+    case 'prepare':
+      return { ...current, phase: 'downloading', activity: 'prepare', availableVersion: event.version, percent: undefined }
     case 'progress':
       return { ...current, phase: 'downloading', percent: clampPercent(event.percent) }
     case 'downloaded':
@@ -67,6 +70,7 @@ export function reduceUpdateStatus(
       return {
         ...base,
         phase: 'error',
+        ...(current.activity === 'prepare' ? { activity: 'prepare' as const } : {}),
         ...(current.packageName ? { packageName: current.packageName } : {}),
         message: event.message,
         ...(event.packageType ? { packageType: event.packageType } : {}),

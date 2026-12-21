@@ -8,12 +8,12 @@ $t=$null;$e=$null;$a=[Management.Automation.Language.Parser]::ParseFile($Updater
 if($e.Count){throw ($e|Out-String)}
 foreach($f in $a.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$true)){Invoke-Expression $f.Extent.Text}
 # A controlled baseline: the identical production patch function, with only the
-# unchanged-file strategy replaced by the previous copy-then-verify algorithm.
+# unchanged-file strategy replaced by the legacy hard-link algorithm.
 $Current=(Get-Command Apply-VerifiedPatch).Definition
-$LinkLine='$CopyOnly=$false'
+$LinkLine='$CopyOnly=$true'
 if(-not $Current.Contains($LinkLine)){throw 'Benchmark baseline transformation no longer matches production.'}
-$Legacy=$Current.Replace($LinkLine,'$CopyOnly=$true')
-Set-Item Function:Apply-CopyBaseline ([scriptblock]::Create($Legacy))
+$Legacy=$Current.Replace($LinkLine,'$CopyOnly=$false')
+Set-Item Function:Apply-LegacyHardlinkPatch ([scriptblock]::Create($Legacy))
 Initialize-PortableFileIO
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $script:PortableIOWorker=$true;$script:UpdateForm=$null;$script:UpdaterScriptPath=[IO.Path]::GetFullPath($Updater)
@@ -22,7 +22,7 @@ $Root=Join-Path ([IO.Path]::GetTempPath()) ('pangea-benchmark-'+[guid]::NewGuid(
 $Base=Join-Path $Root 'installed';$Workspace=Join-Path $Root 'p-up-1';$Candidate=Join-Path $Workspace 'new';$Copy=Join-Path $Root 'copy-baseline'
 $LogPath=Join-Path $Root 'benchmark.log'
 $ExpectedBaseVersion='2.1.25';$ExpectedVersion='2.1.26';$Plan=@{package_channel='stable'}
-$Report=[ordered]@{status='running';file_count=$FileCount;user_bytes=$UserBytes;os=[Environment]::OSVersion.ToString();powershell=$PSVersionTable.PSVersion.ToString();scope='Native NTFS fixture: production patch reconstruction, legacy data copy+five fingerprints, data migration, switch, recovery. Signature admission and Electron startup are separate tests.';timings_ms=[ordered]@{};handle_scans=0}
+$Report=[ordered]@{status='running';file_count=$FileCount;user_bytes=$UserBytes;os=[Environment]::OSVersion.ToString();powershell=$PSVersionTable.PSVersion.ToString();scope='Native NTFS fixture: production independent patch compared with the old hard-link baseline. Both user-data copy and rename/migration measurements are historical controls. Signature admission and Electron startup are separate tests.';timings_ms=[ordered]@{};handle_scans=0}
 Set-Item Function:Get-BenchmarkOriginalHolders ([scriptblock]::Create((Get-Command Get-UpdateLockHolders).Definition))
 Set-Item Function:Start-BenchmarkOriginalServer ([scriptblock]::Create((Get-Command Start-UpdateHandleServer).Definition))
 $Report.handle_worker_starts=0
@@ -62,7 +62,7 @@ try {
   [IO.File]::WriteAllText((Join-Path $ArchiveRoot 'target/resources/update/pangea-package-manifest.json'),(@{version=$ExpectedVersion;channel='stable';files=$Files.ToArray()}|ConvertTo-Json -Depth 6 -Compress),$Utf8)
   [IO.File]::WriteAllText((Join-Path $ArchiveRoot 'target/resources/update/pangea-package-manifest.json.sig'),'fixture-signature',$Utf8)
   $Archive=Join-Path $Root 'patch.zip';[IO.Compression.ZipFile]::CreateFromDirectory($ArchiveRoot,$Archive)
-  Timed 'copy_patch' {Apply-CopyBaseline $Archive $Base $Copy}
+  Timed 'copy_patch' {Apply-VerifiedPatch $Archive $Base $Copy}
   Timed 'copy_user_data_and_five_fingerprints' {
     $Snapshot=Copy-PortableUserData $Base $Copy
     # The prior implementation's three fingerprints in Copy plus two pre-switch scans.
@@ -72,7 +72,7 @@ try {
     }
   }
   Timed 'copy_candidate_cleanup' {Remove-PortableDirectory $Copy}
-  Timed 'hardlink_patch' {Apply-VerifiedPatch $Archive $Base $Candidate}
+  Timed 'hardlink_patch' {Apply-LegacyHardlinkPatch $Archive $Base $Candidate}
   $Profile=Join-Path $Root 'profile';[IO.Directory]::CreateDirectory((Join-Path $Profile 'updates/one'))|Out-Null
   $Context=Get-PortableTransactionContext $Base;$Lock=Enter-PortableUpdateLock $Context
   try {
@@ -110,6 +110,7 @@ try {
     }
   })
   if(-not @($Report.patch_counts|Where-Object {$_.linked -eq $FileCount -and $_.copied -eq 0 -and $_.payload -eq 1}).Count){throw 'Native fixture did not hardlink every unchanged file'}
+  if(-not @($Report.patch_counts|Where-Object {$_.copied -eq $FileCount -and $_.linked -eq 0 -and $_.payload -eq 1}).Count){throw 'Production patch did not isolate every unchanged file'}
   $Report.status='passed'
 } catch {$Report.status='failed';$Report.error=$_.Exception.Message;throw}
 finally {

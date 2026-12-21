@@ -60,6 +60,7 @@ export async function stagePortablePatch(options: {
   destinationPath: string
   publicKeyPem: string
   currentVersion: string
+  revalidateStaged?: boolean
   onProgress?: (percent: number) => void
 }): Promise<StagedPortablePatch> {
   assertSupportedPortableUpgradeSource(options.currentVersion)
@@ -75,7 +76,8 @@ export async function stagePortablePatch(options: {
     options.sourcePath,
     options.destinationPath,
     source.size,
-    (percent) => options.onProgress?.(percent * 0.1)
+    (percent) => options.onProgress?.(percent * 0.1),
+    { revalidateStaged: options.revalidateStaged }
   )
   const directory = await unzipper.Open.file(options.destinationPath)
   if (directory.files.length === 0 || directory.files.length > 200_002) {

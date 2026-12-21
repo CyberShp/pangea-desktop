@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { portableTransactionLocation, readPendingPortableTransaction, isAuthorizedPortableHealthLaunch } from '../src/main/update/portable-update-recovery'
+import { portableTransactionLocation, readPendingPortableTransaction, isAuthorizedPortableHealthLaunch, isAuthorizedPortableTrial } from '../src/main/update/portable-update-recovery'
 
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
@@ -107,3 +107,88 @@ it('still rejects a missing plan_path that escapes the user updates directory', 
   await expect(readPendingPortableTransaction(f.install, f.userData)).rejects.toThrow('不在当前用户')
 })
 
+
+it('binds a managed trial to the live worker, current profile, actual executable and generation', async () => {
+  const f = await fixture()
+  const candidateId = 'vabcdeffedcba'
+  const transactionPath = join(f.install, '.pangea-switch', 'transaction.json')
+  const healthMarker = join(f.userData, 'updates', 'run-1', 'healthy.json')
+  const trial = {
+    id: 'a'.repeat(32), candidateId, transactionPath, workerPid: f.record.worker_pid, version: f.record.target_version,
+    previousRoot: f.install, generation: 1, manifestSha256: 'a'.repeat(64)
+  }
+  const layout = { installRoot: f.install, activeRoot: join(f.install, 'versions', candidateId), managed: true, generation: 0 }
+  const worker = {
+    workerPid: trial.workerPid, parentPid: trial.workerPid, workerStartedAt: f.record.worker_started_at,
+    executable: join(layout.activeRoot, 'PANGEA Desktop.exe')
+  }
+  const record = { ...f.record, install_root: layout.installRoot, schema_version: 2, state: 'testing', id: trial.id,
+    candidate_id: candidateId, health_marker: healthMarker, child_pid: process.pid,
+    manifest_sha256: trial.manifestSha256, source_id: 'legacy', generation: 0 }
+  await mkdir(join(f.install, '.pangea-switch'), { recursive: true })
+  await writeFile(transactionPath, JSON.stringify(record))
+  const savePlan = (properties = {}) => writeFile(f.planPath, JSON.stringify({
+    schema_version: 2, install_root: f.install, expected_version: trial.version, health_marker: healthMarker,
+    ...properties
+  }))
+  const authorize = (changes = {}) => isAuthorizedPortableTrial(trial, layout, f.userData,
+    healthMarker, trial.version, async () => ({ ...worker, ...changes }))
+  await savePlan() // First hop from a legacy client with no candidate fields.
+  await expect(authorize()).resolves.toBe(true)
+  const activation = { operation: 'activate', candidate_id: candidateId, active_root: f.install, expected_generation: 0 }
+  await savePlan(activation)
+  await expect(authorize()).resolves.toBe(true)
+  await savePlan({ ...activation, operation: 'prepare' })
+  await expect(authorize()).resolves.toBe(false)
+  await savePlan(activation)
+  await writeFile(transactionPath, JSON.stringify({ ...record, child_pid: process.pid + 1 }))
+  await expect(authorize()).resolves.toBe(false)
+  await writeFile(transactionPath, JSON.stringify({ ...record, manifest_sha256: 'b'.repeat(64) }))
+  await expect(authorize()).resolves.toBe(false)
+  await writeFile(transactionPath, JSON.stringify({ ...record, child_pid: 0 }))
+  await expect(authorize()).resolves.toBe(true)
+  await expect(authorize({ workerStartedAt: '2026-10-20T00:00:00.1234568Z' })).resolves.toBe(false)
+  await expect(authorize({ parentPid: trial.workerPid + 1 })).resolves.toBe(false)
+  await expect(authorize({ executable: join(f.install, 'PANGEA Desktop.exe') })).resolves.toBe(false)
+  await savePlan({ ...activation, candidate_id: 'v123456789abc' })
+  await expect(authorize()).resolves.toBe(false)
+  await savePlan({ ...activation, expected_generation: 1 })
+  await expect(authorize()).resolves.toBe(false)
+  await savePlan()
+  await expect(isAuthorizedPortableTrial(trial, layout, f.userData, healthMarker, trial.version, async () => {
+    await writeFile(transactionPath, JSON.stringify({ ...record, state: 'restored' }))
+    return worker
+  })).resolves.toBe(false)
+})
+
+it('requires a matching activation plan on the next managed upgrade', async () => {
+  const f = await fixture()
+  const candidateId = 'v333333333333'
+  const sourceId = 'v111111111111'
+  const transactionPath = join(f.install, '.pangea-switch', 'transaction.json')
+  const healthMarker = join(f.userData, 'updates', 'run-1', 'healthy.json')
+  const trial = {
+    id: 'b'.repeat(32), candidateId, transactionPath, workerPid: f.record.worker_pid, version: f.record.target_version,
+    previousRoot: join(f.install, 'versions', sourceId), generation: 2, manifestSha256: 'a'.repeat(64)
+  }
+  const layout = { installRoot: f.install, activeRoot: join(f.install, 'versions', candidateId), managed: true, generation: 1 }
+  await mkdir(join(f.install, '.pangea-switch'), { recursive: true })
+  await mkdir(trial.previousRoot, { recursive: true })
+  await writeFile(transactionPath, JSON.stringify({
+    ...f.record, schema_version: 2, install_root: f.install, state: 'testing', id: trial.id, child_pid: process.pid,
+    source_id: sourceId, generation: 1, manifest_sha256: trial.manifestSha256, candidate_id: candidateId, health_marker: healthMarker
+  }))
+  const authorize = () => isAuthorizedPortableTrial(trial, layout, f.userData, healthMarker, trial.version, async () => ({
+    workerPid: trial.workerPid, parentPid: trial.workerPid, workerStartedAt: f.record.worker_started_at,
+    executable: join(layout.activeRoot, 'PANGEA Desktop.exe')
+  }))
+  await expect(authorize()).resolves.toBe(false)
+  const plan = {
+    schema_version: 2, install_root: f.install, expected_version: trial.version, health_marker: healthMarker,
+    operation: 'activate', candidate_id: candidateId, active_root: trial.previousRoot, expected_generation: 1
+  }
+  await writeFile(f.planPath, JSON.stringify(plan))
+  await expect(authorize()).resolves.toBe(true)
+  await writeFile(f.planPath, JSON.stringify({ ...plan, active_root: f.install }))
+  await expect(authorize()).resolves.toBe(false)
+})

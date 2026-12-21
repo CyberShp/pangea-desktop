@@ -27,7 +27,7 @@ dist\pangea-desktop-<version>-from-<base-version>-windows-x64.patch.zip
 dist\pangea-desktop-<version>-from-<base-version>-windows-x64.patch.zip.sha256
 ```
 
-把 ZIP 解压到可写目录，直接运行 `PANGEA Desktop.exe`。便携版工作区默认位于程序目录下的 `launch-root`（经历应用内零拷贝升级后，真实数据持久化在安装目录同级的 `pangea-data-<路径哈希>` 目录，并通过目录联接点挂载回程序目录的 `launch-root` 与 `local-skills`）；`%APPDATA%\pangea-desktop` 保存应用配置、Harness profile 与升级记录。备份或迁移时请一并关注同级 `pangea-data-*`，清理旧目录时切勿使用 PowerShell 5.1 的 `Remove-Item -Recurse`（会穿透联接点误删持久数据），请使用资源管理器或 `cmd /c rd /s /q`。首次 PC 验证见 [`docs/windows-validation.md`](./docs/windows-validation.md)。
+把 ZIP 解压到可写目录，直接运行 `PANGEA Desktop.exe`。工作区固定在安装根的 `launch-root`，个人技能固定在 `local-skills`。旧版已经建立的目录联接点继续指向原来的 `pangea-data-<路径哈希>`，备份时要同时保留真实数据。首次 PC 验证见 [Windows 验证说明](./docs/windows-validation.md)。
 
 ## DSH 内导包升级
 
@@ -35,12 +35,12 @@ dist\pangea-desktop-<version>-from-<base-version>-windows-x64.patch.zip.sha256
 
 完整 Portable ZIP 和增量 Patch ZIP 都可以作为升级包。把云端构建得到的包搬到内部共享位置；用户下载后，在 DSH 设置区域选择“导入升级包”，应用会自动识别包类型。补丁只接受指定基线版本，校验通过即可重启升级；不满足基线时请改用完整包。PANGEA Desktop 会校验包内置的 Ed25519 签名和逐文件清单。
 
-升级助手会保留上一版程序目录，只有新版本 Harness 成功进入 Ready 才确认升级，否则自动恢复。应用数据始终位于程序目录之外。发布密钥和内部交付步骤见 [`docs/release-runbook.md`](./docs/release-runbook.md)。
+升级时可以保留以安装目录为工作目录的外部 DSH 和终端。新版程序单独存放，打开原工作区并通过健康检查后才设为默认版本。升级中断时优先双击原入口。详见 [Windows 便携版升级与恢复](./docs/portable-update-recovery.md) 和 [发布说明](./docs/release-runbook.md)。
 
 ## 运行目录
 
-- 产品 Runtime：解压目录下的 `resources\pangea-runtime` 和 `resources\pangea-python`。
-- 可写产品工作区：程序目录下的 `launch-root`（升级后真实数据位于安装目录同级的 `pangea-data-<路径哈希>\launch-root`，并通过目录联接点挂载；本地技能目录 `local-skills` 同理）。
+- 当前版本的 `resources/pangea-runtime` 存放产品运行时，`resources/pangea-python` 存放内置 Python。首次升级后，当前版本由安装根下的 `.pangea-switch/current.json` 指向 `versions` 中的独立目录。
+- 工作区和个人技能始终从安装根下的 `launch-root` 和 `local-skills` 进入。
 - 待分析仓库：`launch-root\pangea-data\repositories`。
 - Run、资产和报告：`launch-root\pangea-data`。
 - 应用配置、Harness profile 与升级记录：`%APPDATA%\pangea-desktop`。
