@@ -35,6 +35,18 @@ createInterface({ input: process.stdin }).on('line', line => {
     pendingPrompt = null
     setTimeout(() => update({ sessionUpdate: 'tool_call_update', toolCallId: 'tool-1', status: 'completed', rawOutput: { stdout: 'late tool result', exitCode: 0 } }), 40)
   }
+  if (request.method === 'session/cancel' && mode === 'injection-late-bash' && pendingPrompt) {
+    send({ id: pendingPrompt.id, result: { stopReason: 'cancelled' } })
+    pendingPrompt = null
+    // Keep the tool stream continuously busy across the old five-second cutoff.
+    setTimeout(() => {
+      update({ sessionUpdate: 'tool_call', toolCallId: 'late-bash', title: 'Bash', kind: 'execute', status: 'in_progress' })
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'initial-read', status: 'completed' })
+    }, 5000)
+    setTimeout(() => update({ sessionUpdate: 'tool_call_update', toolCallId: 'late-bash', status: 'failed',
+      rawOutput: { stderr: 'Interrupted by user' } }), 12000)
+    return
+  }
   if (request.id === 'permission-1' && request.result && pendingPrompt) {
     update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Permission: ${request.result.outcome.outcome}` } })
     send({ id: pendingPrompt.id, result: { stopReason: 'end_turn' } })
@@ -63,8 +75,28 @@ createInterface({ input: process.stdin }).on('line', line => {
     send({ id: request.id, error: { code: -32000, message: 'Unable to connect: ConnectionRefused' } })
     return
   }
+  if (['injection-late-bash', 'injection-max-tokens', 'injection-length-meta'].includes(mode)) {
+    if (++promptCount === 1) {
+      if (mode === 'injection-late-bash') {
+        pendingPrompt = request
+        update({ sessionUpdate: 'tool_call', toolCallId: 'initial-read', title: 'read', kind: 'read', status: 'in_progress' })
+      } else {
+        reply(mode === 'injection-max-tokens' ? { stopReason: 'max_tokens' } : { stopReason: 'end_turn', _meta: { finish: 'length' } })
+      }
+      return
+    }
+    writeFileSync(process.env.PANGEA_FIXTURE_OUTPUT, JSON.stringify({ summary: 'continued delivery', edits: [{ repo_id: 'r', path: 'a.c', before: '0', after: '1' }] }))
+    reply({ stopReason: 'end_turn' })
+    return
+  }
   if (mode === 'injection-result' || mode === 'injection-invalid-json') {
     writeFileSync(process.env.PANGEA_FIXTURE_OUTPUT, mode === 'injection-result' ? JSON.stringify({ summary: 'fixture delivery', edits: [] }) : '{invalid')
+    reply({ stopReason: 'end_turn' })
+    return
+  }
+  if (mode === 'injection-session-error') {
+    send({ method: 'session/error', params: { sessionId: 'unrelated', error: { message: 'unrelated error' } } })
+    send({ method: 'session/error', params: { sessionId, error: { code: 503, data: { message: 'ConnectionRefused upstream' } } } })
     reply({ stopReason: 'end_turn' })
     return
   }

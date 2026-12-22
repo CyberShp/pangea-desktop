@@ -513,3 +513,21 @@ for (const [mode, expected] of [['max_tokens', 'max-tokens'], ['cancelled', 'abo
     })
   })
 }
+
+it('reports only the current session error without changing end_turn semantics', async () => {
+  const errors = []
+  await fixtureRun('injection-session-error', 'ping', (_run, result) => {
+    expect(result).toMatchObject({ stopReason: 'completed', protocolStopReason: 'end_turn' })
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject({ remote_session_id: 'remote-fixture',
+      error: { code: '503', message: 'ConnectionRefused upstream' } })
+  }, {}, { onSessionEvent: event => { if (event.type === 'session.error') errors.push(event) } })
+})
+
+it('preserves length metadata while leaving the original ACP stop reason intact', async () => {
+  const events = []
+  await fixtureRun('injection-length-meta', 'ping', (_run, result) => {
+    expect(result).toMatchObject({ stopReason: 'completed', protocolStopReason: 'end_turn' })
+    expect(events.find(event => event.type === 'turn_end')).toMatchObject({ finish_reason: 'length', protocol_stop_reason: 'end_turn' })
+  }, {}, { onSessionEvent: event => events.push(event) })
+})
