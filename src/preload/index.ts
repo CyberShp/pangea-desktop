@@ -158,14 +158,14 @@ async function mountSafeModeBanner(): Promise<void> {
     const shadow = host.attachShadow({ mode: 'closed' })
     const style = document.createElement('style')
     style.textContent = `
-      .bar { display:flex; align-items:center; gap:10px; min-height:42px; padding:5px 6px 5px 12px; border:1px solid rgba(120,120,125,.35); border-radius:14px; color:#27272a; background:rgba(255,255,255,.94); box-shadow:0 5px 18px rgba(0,0,0,.12); backdrop-filter:blur(12px); white-space:nowrap; }
+      .bar { display:flex; align-items:center; gap:10px; min-height:42px; padding:7px 8px 7px 14px; border:1px solid rgba(24,36,59,.12); border-radius:16px; color:#27272a; background:rgba(255,255,255,.94); box-shadow:0 5px 18px rgba(0,0,0,.12); backdrop-filter:blur(12px); white-space:nowrap; }
       .dot { width:7px; height:7px; border-radius:50%; background:#d97706; }
       .copy { display:grid; gap:1px; min-width:0; }
       .title { font-size:12px; font-weight:700; }
       .description { max-width:390px; overflow:hidden; color:#71717a; font-size:10px; font-weight:500; text-overflow:ellipsis; }
       .actions { display:flex; align-items:center; gap:4px; }
-      button { min-height:22px; padding:2px 8px; border:0; border-radius:999px; color:#3f3f46; background:#f1f1f3; cursor:pointer; font:inherit; font-size:11px; }
-      button:hover { background:#e4e4e7; }
+      button { min-height:27px; padding:3px 10px; border:0; border-radius:9px; color:#0067d1; background:#eaf4ff; cursor:pointer; font:inherit; font-size:11px; }
+      button:hover { background:#d9ebff; }
       button:disabled { opacity:.55; cursor:default; }
       @media (prefers-color-scheme:dark) { .bar { color:#f4f4f5; background:rgba(32,32,35,.94); border-color:rgba(180,180,190,.28); } .description { color:#a5a7ad; } button { color:#e4e4e7; background:#343438; } button:hover { background:#44444a; } }
       @media (max-width:760px) { .description { display:none; } }
@@ -544,7 +544,7 @@ const styles = `
     font: inherit;
     cursor: pointer;
   }
-  button:focus-visible { outline: 2px solid #4d6bfe; outline-offset: 2px; }
+  button:focus-visible { outline: 2px solid #0079f8; outline-offset: 2px; }
   button:disabled { cursor: default; opacity: 0.55; }
   .primary, .secondary {
     min-height: 32px;
@@ -553,8 +553,8 @@ const styles = `
     font-size: 12.5px;
     font-weight: 600;
   }
-  .primary { color: #fff; background: #4d6bfe; }
-  .primary:hover:not(:disabled) { background: #3e5de7; }
+  .primary { color: #fff; background: #0079f8; }
+  .primary:hover:not(:disabled) { background: #0067dc; }
   /* Ghosted, so the accepted action is the only filled thing on the card. */
   .secondary {
     color: var(--dsw-alias-label-secondary, #666b73);
@@ -578,15 +578,15 @@ const styles = `
   }
   .close:hover { color: var(--dsw-alias-label-primary, #202124); background: rgba(127, 127, 127, 0.1); }
   :host(.product) { width:min(380px,calc(100vw - 56px))!important; font-family:"Huawei Sans","HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI",sans-serif!important; }
-  :host(.product) .card { position:relative; min-height:174px; padding:21px 22px 20px; border-radius:12px; background:#fff; color:#202226; box-shadow:0 20px 44px rgba(24,28,36,.13); backdrop-filter:none; }
+  :host(.product) .card { position:relative; min-height:174px; padding:21px 22px 20px; border-radius:18px; background:#fff; color:#202226; box-shadow:0 20px 44px rgba(24,28,36,.13); backdrop-filter:none; }
   :host(.product) .row { display:block; }
   :host(.product) .kicker { margin:0; color:#858b94; font-size:10px; line-height:15px; letter-spacing:1.2px; }
   :host(.product) .title { margin-top:13px; font-size:14px; line-height:20px; letter-spacing:0; }
   :host(.product) .description { margin-top:8px; color:#6f7580; font-size:12px; line-height:18px; }
   :host(.product) .actions { margin-top:18px; }
-  :host(.product) .primary { min-height:36px; padding:7px 15px; border-radius:5px; background:#24272b; font-size:12px; }
+  :host(.product) .primary { min-height:36px; padding:7px 15px; border-radius:10px; background:#0079f8; font-size:12px; }
   :host(.product) .primary svg { width:14px; height:14px; margin-right:7px; vertical-align:-3px; }
-  :host(.product) .primary:hover:not(:disabled) { background:#3b3e43; }
+  :host(.product) .primary:hover:not(:disabled) { background:#0067dc; }
   :host(.product) .close { position:absolute; top:10px; right:10px; width:30px; height:30px; margin:0; border-radius:5px; background:#f4f4f4; color:#24272b; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-color-scheme: dark) {
@@ -623,7 +623,7 @@ const mobileButtonStyles = `
   [data-dsh-sidebar-root][data-dsh-sidebar-wide="false"] [data-dsh-sidebar-settings] { flex-direction:column; align-items:center; }
   [data-dsh-sidebar-root][data-dsh-sidebar-wide="false"] #${MOBILE_BUTTON_ID} { flex:none; margin-top:5px; }
   #${MOBILE_BUTTON_ID}:hover { color:var(--dsw-alias-label-primary,#202124); background:var(--dsw-alias-interactive-bg-hover,rgba(32,33,36,.08)); }
-  #${MOBILE_BUTTON_ID}:focus-visible { outline:2px solid #4d6bfe; outline-offset:1px; }
+  #${MOBILE_BUTTON_ID}:focus-visible { outline:2px solid #0079f8; outline-offset:1px; }
   #${MOBILE_BUTTON_ID}[hidden] { display:none; }
   #${MOBILE_BUTTON_ID} > span { position:absolute; top:4px; right:4px; width:7px; height:7px; border:1.5px solid var(--dsw-specific-sidebar-fill,#fff); border-radius:50%; background:#4da66d; opacity:0; }
   #${MOBILE_BUTTON_ID}.is-connected > span { opacity:1; }

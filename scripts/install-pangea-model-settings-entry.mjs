@@ -443,6 +443,16 @@ function removeOfficialModelSetup(source) {
 
 let source = await readFile(clientPath, 'utf8')
 const before = source
+// The welcome screen is portaled outside the product shell. Keep a stable
+// styling hook without depending on the generated CSS module class name.
+if (!source.includes('data-pangea-welcome-copy') && source.includes('className: WelcomeNotice_module_css_default.copy,')) {
+  source = replaceExactlyOnce(
+    source,
+    'className: WelcomeNotice_module_css_default.copy,',
+    'className: WelcomeNotice_module_css_default.copy, "data-pangea-welcome-copy": "",',
+    'welcome notice copy',
+  )
+}
 // Upgrade already installed views before the idempotent fast path.
 source = source.replace('children: allCandidatesPicked ? "取消全选" : "全选"',
   'children: t(allCandidatesPicked ? "fetchDeselectAll" : "fetchSelectAll")')

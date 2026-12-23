@@ -272,7 +272,7 @@ describe('LAN mobile bridge pairing surface', () => {
       headers: { cookie }
     })
     expect(mobile.status).toBe(200)
-    expect(await mobile.text()).toContain('DSH Mobile')
+    expect(await mobile.text()).toContain('<title>PANGEA Mobile</title>')
   })
 
   it('requires approval, then forwards only allowlisted RPC methods', async () => {

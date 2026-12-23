@@ -7,6 +7,23 @@ import {
 } from '../src/main/mobile/lan-mobile-pages'
 
 describe('LAN mobile page', () => {
+  it('shares the local layered mark and keyboard focus style across phone and desktop surfaces', () => {
+    const pages = [
+      renderMobilePage({ locale: 'zh' }), renderMobileReconnectPage('en'),
+      renderPairingWaitPage('sample', 'zh'),
+      renderDesktopPairingPage({
+        locale: 'en', connected: false, pairingUrl: 'https://example.invalid',
+        expiresAt: Date.now() + 60_000, qrSvg: '<svg></svg>'
+      })
+    ]
+    for (const page of pages) {
+      expect(page).toContain('class="pangea-mark" aria-hidden="true"><i></i><i></i><i></i>')
+      expect(page).toContain('--action:#0079f8')
+      expect(page).toContain(':focus-visible{outline:2px solid var(--brand)')
+      expect(page).toContain('prefers-reduced-motion:reduce')
+    }
+  })
+
   it('emits parseable browser JavaScript', () => {
     const html = renderMobilePage({ locale: 'zh' })
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]!)
@@ -14,11 +31,11 @@ describe('LAN mobile page', () => {
     for (const script of scripts) expect(() => new Function(script)).not.toThrow()
   })
 
-  it('uses the DSH brand color and follows system dark mode', () => {
+  it('uses the PANGEA workspace accent and follows system dark mode', () => {
     const html = renderMobilePage({ locale: 'en' })
-    expect(html).toContain('--brand:#4d6bfe')
+    expect(html).toContain('--brand:#0079f8')
     expect(html).toContain('prefers-color-scheme:dark')
-    expect(html).toContain('content="#ffffff" media="(prefers-color-scheme:light)"')
+    expect(html).toContain('content="#f3f4f7" media="(prefers-color-scheme:light)"')
     expect(html).toContain('content="#141416" media="(prefers-color-scheme:dark)"')
     expect(html).toContain('/brand-logo/light')
     expect(html).not.toContain('id="chatTitle"')
@@ -26,7 +43,7 @@ describe('LAN mobile page', () => {
     expect(html).toContain('body.chat-open .shell{padding:env(safe-area-inset-top) 14px 0}')
     expect(html).toContain('.chat-toolbar{position:absolute;inset:0 0 auto;z-index:2;min-height:40px;padding:0;background:transparent')
     expect(html).toContain('background:var(--card)!important;box-shadow:0 2px 8px')
-    expect(html).toContain('.chat-open .messages{padding-top:4px;padding-bottom:84px}')
+    expect(html).toContain('.chat-open .messages{padding-top:50px;padding-bottom:84px}')
     expect(html).toContain('.composer{position:absolute;z-index:2;inset:auto 0 0;padding:10px 0 5px;background:transparent;pointer-events:none}')
     expect(html).toContain('.composer-inner:focus-within{border-color:color-mix')
     expect(html).toContain('box-shadow:inset 0 0 0 1px color-mix')
@@ -135,6 +152,8 @@ describe('LAN mobile page', () => {
     expect(html).toContain('function relativeTime(value)')
     expect(html).toContain("<time>'+esc(relativeTime(s.updatedAt))+'</time>")
     expect(html).toContain("$('workspaceHint').hidden=selected")
+    expect(html).toContain(`'<option value="">'+L.noWorkspaceOption+'</option>'`)
+    expect(html).toContain("$('workspaceHint').textContent=selected?'':L.noWorkspaces")
     expect(html).toContain('showToast(L.refreshed)')
     expect(html).not.toContain("esc(s.cwd||s.sessionId)")
     expect(html).toContain('@keyframes connectedPulse')
@@ -174,7 +193,7 @@ describe('LAN mobile page', () => {
     }
   })
 
-  it('uses DSH styling on both pairing surfaces', () => {
+  it('uses PANGEA styling on both pairing surfaces', () => {
     const desktop = renderDesktopPairingPage({
       qrSvg: '<svg></svg>',
       pairingUrl: 'http://192.168.1.2/pair?token=test',
@@ -199,6 +218,9 @@ describe('LAN mobile page', () => {
     expect(desktop).toContain('/brand-logo/dark')
     expect(desktop).toContain('--bg:#141416')
     expect(desktop).toContain('.qr{display:inline-flex;background:#fff')
+    expect(desktop).toContain('.qr svg{width:220px;height:220px')
+    expect(desktop).toMatch(/@media\(max-height:610px\)[\s\S]*\.qr svg\{width:180px;height:180px\}/)
+    expect(desktop).toContain('.actions .allow{background:var(--action)')
     expect(desktop).toContain('Creating a global network link')
     expect(desktop).toContain('Switching to WiFi connection mode')
     expect(desktop).toContain('class="mode-panel"')
@@ -240,7 +262,7 @@ describe('LAN mobile page', () => {
       modePanel.indexOf('class="hint" id="modeHint"')
     )
     expect(phone).toContain('prefers-color-scheme:dark')
-    expect(phone).toContain('--brand:#4d6bfe')
+    expect(phone).toContain('--brand:#0079f8')
     expect(phone).toContain('--bg:#141416')
     expect(phone).toContain('/brand-logo/dark')
     expect(phone).toContain('background:var(--panel)')

@@ -65,6 +65,8 @@ it('aligns toast and dialog styling with light product shell and clears topbar h
   const css = root().querySelector('style')?.textContent ?? ''
   expect(css).toContain('color-scheme: light')
   expect(css).not.toContain('color-scheme:light dark')
-  expect(css).toContain('#b62836')
+  expect(css).toContain('.primary { background: #0079f8')
+  expect(css).toContain('.error { color: #b62836')
+  expect(css).toContain('border-radius: 22px')
   expect(css).toContain('top: 66px')
 })

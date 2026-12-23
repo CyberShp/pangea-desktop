@@ -18,40 +18,40 @@ export function createUpdateReleaseView(actions: Actions) {
     style.textContent = `
       :host {
         color-scheme: light;
-        font: 14px/1.6 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-        color: #1d232a;
+        font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+        color: #1d1d20;
       }
       * { box-sizing: border-box; }
       button {
         font: inherit; font-size: 13px; font-weight: 500; line-height: 20px;
         min-height: 34px; cursor: pointer;
-        border: 1px solid #d5dbe3; border-radius: 6px; padding: 6px 14px;
-        background: #ffffff; color: #1d232a;
+        border: 1px solid #d5dbe3; border-radius: 10px; padding: 6px 14px;
+        background: #ffffff; color: #1d1d20;
         transition: background .15s ease, border-color .15s ease, color .15s ease;
       }
       button:hover:not(:disabled) { background: #f3f5f8; border-color: #c1c9d4; }
       button:disabled { opacity: .55; cursor: default; }
-      button:focus-visible { outline: 2px solid #b62836; outline-offset: 2px; }
-      .primary { background: #b62836; border-color: #b62836; color: #ffffff; font-weight: 600; }
-      .primary:hover:not(:disabled) { background: #981f2b; border-color: #981f2b; }
+      button:focus-visible { outline: 2px solid #0079f8; outline-offset: 2px; }
+      .primary { background: #0079f8; border-color: #0079f8; color: #ffffff; font-weight: 600; }
+      .primary:hover:not(:disabled) { background: #0067dc; border-color: #0067dc; }
       dialog {
         width: min(560px, calc(100vw - 40px)); max-height: 80vh;
-        border: 1px solid #e2e6ec; border-radius: 12px; padding: 24px 28px;
-        color: #1d232a; background: #ffffff;
+        border: 1px solid #e2e6ec; border-radius: 22px; padding: 24px;
+        color: #1d1d20; background: #ffffff;
         box-shadow: 0 20px 64px rgba(15, 23, 42, .22);
       }
       dialog::backdrop { background: rgba(17, 27, 40, .32); backdrop-filter: blur(2px); }
-      h2 { margin: 0 0 4px; font-size: 20px; font-weight: 650; line-height: 1.4; color: #1d232a; }
+      h2 { margin: 0 0 4px; font-size: 20px; font-weight: 650; line-height: 1.4; color: #1d1d20; }
       .date { color: #5e6773; font-size: 12px; margin: 0 0 18px; }
       .notes {
         max-height: 48vh; overflow: auto; overflow-wrap: anywhere;
-        padding: 4px 0; border-top: 1px solid #eef1f5;
+        padding: 6px 18px 14px; border-radius: 14px; background: #f3f4f7;
       }
       h3 {
-        font-size: 13px; font-weight: 650; color: #1d232a;
+        font-size: 13px; font-weight: 650; color: #1d1d20;
         margin: 16px 0 8px; display: flex; align-items: center; gap: 6px;
       }
-      h3::before { content: ""; width: 3px; height: 13px; border-radius: 2px; background: #b62836; }
+      h3::before { content: ""; width: 3px; height: 13px; border-radius: 2px; background: #0079f8; }
       ul { padding-left: 18px; margin: 0; color: #333b45; font-size: 13px; line-height: 1.7; }
       li { margin: 6px 0; white-space: pre-wrap; }
       footer {
@@ -64,8 +64,8 @@ export function createUpdateReleaseView(actions: Actions) {
         position: fixed; top: 66px; right: 24px; z-index: 2147483646;
         max-width: calc(100vw - 48px);
         display: flex; align-items: center; gap: 10px;
-        padding: 10px 14px; border: 1px solid #e2e6ec; border-left: 3px solid #b62836;
-        border-radius: 10px; background: #ffffff; color: #1d232a;
+        padding: 10px 14px; border: 1px solid #e2e6ec; border-left: 4px solid #0079f8;
+        border-radius: 15px; background: #ffffff; color: #1d1d20;
         box-shadow: 0 10px 30px rgba(15, 23, 42, .12);
       }
       .toast > span { font-size: 13px; font-weight: 600; margin-right: 4px; }
@@ -73,7 +73,7 @@ export function createUpdateReleaseView(actions: Actions) {
         min-height: 28px; width: 28px; padding: 0; border-color: transparent;
         background: transparent; color: #5e6773; font-size: 16px;
       }
-      .toast button[aria-label="关闭更新提醒"]:hover { background: #f1f3f6; color: #1d232a; }
+      .toast button[aria-label="关闭更新提醒"]:hover { background: #f1f3f6; color: #1d1d20; }
     `
     root.append(style)
     document.documentElement.append(host)

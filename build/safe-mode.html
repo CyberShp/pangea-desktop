@@ -11,24 +11,37 @@
     <style>
       :root {
         color-scheme: light dark;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        --canvas: #f7f7f8; --surface: #fff; --soft: #f5f6f7; --ink: #18181b;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+        --canvas: #f3f4f7; --surface: #fff; --soft: #f2f4f8; --ink: #1d1d20;
         --muted: #71717a; --line: #e4e4e7; --strong: #d4d4d8;
-        --button: #18181b; --button-ink: #fff; --danger: #c33b38; --success: #267a4a;
+        --button: #0079f8; --button-ink: #fff; --danger: #c33b38; --success: #267a4a;
       }
       * { box-sizing: border-box; }
       html, body { width: 100%; min-width: 320px; min-height: 100%; margin: 0; background: transparent; }
       body { min-height: 100vh; display: grid; place-items: center; padding: 40px 24px; color: var(--ink); background: rgba(18,18,20,.28); }
       button { font: inherit; }
-      .shell { width: min(760px, 100%); max-height: min(760px, calc(100vh - 80px)); overflow: hidden; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); box-shadow: 0 22px 64px rgba(24,24,27,.2); }
+      .shell { display:flex; flex-direction:column; width: min(760px, 100%); max-height: min(760px, calc(100vh - 80px)); overflow: hidden; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); box-shadow: 0 22px 64px rgba(24,24,27,.2); }
+      .header, .footer { flex:none; }
       .header { display: flex; align-items: center; justify-content: space-between; padding: 18px 22px 18px 26px; border-bottom: 1px solid var(--line); }
       .brand { display: flex; align-items: center; gap: 11px; }
-      .brand img { width: 28px; height: 28px; border-radius: 8px; }
+      .brand-mark {
+        display:grid; place-items:center; position:relative; width:28px; height:28px; flex:none; border-radius:28%;
+        background:linear-gradient(130deg,#4bd6ff,#1385ff 44%,#1435b6);
+        box-shadow:inset 0 1px 1px #fff8,0 1px 2px #00287160,0 3px 8px #0450ae24;
+      }
+      .brand-mark i {
+        width:46%; height:46%; position:absolute; border:1px solid #e2fbff; border-radius:22%;
+        transform:rotateX(56deg) rotateZ(45deg); background:linear-gradient(135deg,#f2ffff,#83dfff91);
+        box-shadow:2px 3px 4px #1236b768;
+      }
+      .brand-mark i:first-child { top:41%; opacity:.75; }
+      .brand-mark i:nth-child(2) { top:25%; opacity:.85; }
+      .brand-mark i:last-child { top:9%; background:linear-gradient(115deg,#fff,#ceeeff); }
       .brand-name { font-size: 14px; font-weight: 650; }
       .badge { padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 11px; font-weight: 600; }
       .close { width:32px; height:32px; display:grid; place-items:center; padding:0; border:0; border-radius:9px; color:var(--muted); background:transparent; cursor:pointer; font-size:25px; font-weight:300; line-height:1; }
       .close:hover { color:var(--ink); background:var(--soft); }
-      .content { max-height:calc(min(760px, 100vh - 80px) - 70px); padding:26px 32px 24px; overflow:auto; }
+      .content { min-height:0; padding:26px 32px 24px; overflow:auto; }
       h1:empty { display:none; }
       .summary { margin: 0 0 22px; color: var(--muted); font-size: 14px; line-height: 1.65; }
       .notice { display: none; margin: 0 0 18px; padding: 11px 13px; border-radius: 10px; font-size: 12px; line-height: 1.5; }
@@ -38,7 +51,7 @@
       .list-card { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); }
       .list-heading { display: flex; justify-content: space-between; align-items: center; min-height: 43px; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 650; }
       .select-all { border: 0; color: var(--muted); background: transparent; cursor: pointer; font-size: 12px; font-weight: 600; }
-      .plugins { max-height: 310px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+      .plugins { max-height: min(310px, 36vh); margin: 0; padding: 0; overflow: auto; list-style: none; }
       .plugins li { border-top: 1px solid var(--line); background: var(--surface); }
       .plugins li:first-child { border-top: 0; }
       .plugin { display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 10px 16px; cursor: pointer; }
@@ -52,17 +65,30 @@
       .button:hover { background: var(--soft); }
       .button.primary { border-color: var(--button); color: var(--button-ink); background: var(--button); }
       .button[disabled] { opacity: .55; cursor: default; }
-      .footer { display: flex; justify-content: flex-end; padding: 0 32px 18px; }
+      .footer { display: flex; justify-content: flex-end; padding: 12px 32px 16px; border-top:1px solid var(--line); }
       .quit { border: 0; color: var(--muted); background: transparent; cursor: pointer; font-size: 12px; font-weight: 600; }
-      :root[data-theme="dark"] { --canvas:#141416; --surface:#202023; --soft:#29292d; --ink:#f2f2f4; --muted:#a5a7ad; --line:#3a3a3f; --strong:#4a4a50; --button:#f4f4f5; --button-ink:#111217; --danger:#ee7772; --success:#78d59a; }
-      @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --canvas:#141416; --surface:#202023; --soft:#29292d; --ink:#f2f2f4; --muted:#a5a7ad; --line:#3a3a3f; --strong:#4a4a50; --button:#f4f4f5; --button-ink:#111217; --danger:#ee7772; --success:#78d59a; } }
-      @media (max-width: 620px) { body { display:block; padding:46px 0 0; background:var(--surface); } .shell { width:100%; min-height:calc(100vh - 46px); max-height:none; border:0; border-radius:0; box-shadow:none; } .content { max-height:none; padding:24px 20px; } .actions { flex-direction:column-reverse; } .button { width:100%; } }
+      :root[data-theme="dark"] { --canvas:#141416; --surface:#202023; --soft:#29292d; --ink:#f2f2f4; --muted:#a5a7ad; --line:#3a3a3f; --strong:#4a4a50; --button: #0079f8; --button-ink: #fff; --danger:#ee7772; --success:#78d59a; }
+      @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --canvas:#141416; --surface:#202023; --soft:#29292d; --ink:#f2f2f4; --muted:#a5a7ad; --line:#3a3a3f; --strong:#4a4a50; --button: #0079f8; --button-ink: #fff; --danger:#ee7772; --success:#78d59a; } }
+      @media (max-width: 620px) { body { display:block; padding:46px 0 0; background:var(--surface); } .shell { width:100%; height:calc(100vh - 46px); max-height:none; border:0; border-radius:0; box-shadow:none; } .content { max-height:none; padding:24px 20px; } .actions { flex-direction:column-reverse; } .button { width:100%; } }
+      .shell { background:var(--canvas); border-radius:22px; box-shadow:0 18px 60px #13264c24; }
+      .header { background:var(--surface); }
+      .conflict-card, .list-card { border-radius:16px; background:var(--surface); box-shadow:0 1px 3px #121d390a; }
+      .button { border-radius:10px; font-weight:550; }
+      button:focus-visible, summary:focus-visible { outline:3px solid #3190ff80; outline-offset:2px; }
+      .button.primary:enabled:hover { filter:brightness(.95); }
+      .notice { border-radius:12px; }
+      @media (max-width:550px) {
+        body { padding:10px; }
+        .shell { height:calc(100vh - 20px); }
+        .header, .content { padding:16px; }
+        .actions { flex-wrap:wrap; }
+      }
     </style>
   </head>
   <body>
     <main class="shell" aria-labelledby="heading">
       <header class="header">
-        <div class="brand"><img id="icon" alt="" /><span class="brand-name" id="brand"></span><span class="badge" id="badge"></span></div>
+        <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="brand-name" id="brand"></span><span class="badge" id="badge"></span></div>
         <button class="close" id="agent" type="button" aria-label="Close">×</button>
       </header>
       <section class="content">
@@ -89,7 +115,6 @@
       document.documentElement.dataset.theme = params.get('theme') || 'system'
       document.title = `${model.badge || 'Safe Mode'} · ${model.brand || 'PANGEA Desktop'}`
       const setText = (id, value) => { const node = document.getElementById(id); if (node) node.textContent = value || '' }
-      document.getElementById('icon').src = params.get('icon') || 'icon.png'
       setText('brand', model.brand)
       setText('badge', model.badge)
       setText('heading', model.heading)

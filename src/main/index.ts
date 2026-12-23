@@ -451,7 +451,7 @@ function createWindow(): BrowserWindow {
           autoHideMenuBar: true
         }
       : {}),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#141416' : '#f8f8f6',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#141416' : '#f3f4f7',
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,

@@ -11,17 +11,17 @@
     <style>
       :root {
         color-scheme: light dark;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        --canvas: #f7f7f8;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+        --canvas: #f3f4f7;
         --surface: #ffffff;
-        --surface-soft: #f5f6f7;
-        --ink: #18181b;
+        --surface-soft: #f2f4f8;
+        --ink: #1d1d20;
         --muted: #71717a;
         --faint: #a1a1aa;
         --line: #e4e4e7;
         --line-strong: #d4d4d8;
-        --button: #18181b;
-        --button-hover: #303034;
+        --button: #0079f8;
+        --button-hover: #0065dc;
         --primary-ink: #ffffff;
         --danger: #c33b38;
         --shadow: 0 12px 34px rgba(24, 24, 27, 0.1);
@@ -56,7 +56,19 @@
         border-bottom: 1px solid var(--line);
       }
       .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
-      .brand img { width: 28px; height: 28px; border-radius: 8px; }
+      .brand-mark {
+        display:grid; place-items:center; position:relative; width:28px; height:28px; flex:none; border-radius:28%;
+        background:linear-gradient(130deg,#4bd6ff,#1385ff 44%,#1435b6);
+        box-shadow:inset 0 1px 1px #fff8,0 1px 2px #00287160,0 3px 8px #0450ae24;
+      }
+      .brand-mark i {
+        width:46%; height:46%; position:absolute; border:1px solid #e2fbff; border-radius:22%;
+        transform:rotateX(56deg) rotateZ(45deg); background:linear-gradient(135deg,#f2ffff,#83dfff91);
+        box-shadow:2px 3px 4px #1236b768;
+      }
+      .brand-mark i:first-child { top:41%; opacity:.75; }
+      .brand-mark i:nth-child(2) { top:25%; opacity:.85; }
+      .brand-mark i:last-child { top:9%; background:linear-gradient(115deg,#fff,#ceeeff); }
       .brand-name { font-size: 14px; font-weight: 650; letter-spacing: -0.01em; }
       .badge {
         display: inline-flex;
@@ -309,9 +321,9 @@
         --faint: #7f8289;
         --line: #3a3a3f;
         --line-strong: #4a4a50;
-        --button: #f4f4f5;
-        --button-hover: #ffffff;
-        --primary-ink: #111217;
+        --button: #0079f8;
+        --button-hover: #168bff;
+        --primary-ink: #fff;
         --danger: #ee7772;
         --shadow: 0 18px 48px rgba(0, 0, 0, 0.3);
       }
@@ -326,9 +338,9 @@
           --faint: #7f8289;
           --line: #3a3a3f;
           --line-strong: #4a4a50;
-          --button: #f4f4f5;
-          --button-hover: #ffffff;
-          --primary-ink: #111217;
+          --button: #0079f8;
+          --button-hover: #168bff;
+          --primary-ink: #fff;
           --danger: #ee7772;
           --shadow: 0 18px 48px rgba(0, 0, 0, 0.3);
         }
@@ -337,13 +349,25 @@
       @media (prefers-reduced-motion: reduce) {
         .button { transition: none; }
       }
+      .shell { background:var(--canvas); border-radius:22px; box-shadow:0 18px 60px #13264c24; }
+      .header { background:var(--surface); }
+      .conflict-card, .list-card { border-radius:16px; background:var(--surface); box-shadow:0 1px 3px #121d390a; }
+      .button { border-radius:10px; font-weight:550; }
+      button:focus-visible, summary:focus-visible { outline:3px solid #3190ff80; outline-offset:2px; }
+      .button.primary:enabled:hover { filter:brightness(.95); }
+      .notice { border-radius:12px; }
+      @media (max-width:550px) {
+        body { padding:10px; }
+        .header, .content { padding:16px; }
+        .actions { flex-wrap:wrap; }
+      }
     </style>
   </head>
   <body>
     <main class="shell" aria-labelledby="heading">
       <header class="header">
         <div class="brand">
-          <img id="icon" alt="" />
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
           <span class="brand-name" id="brand"></span>
           <span class="badge" id="badge"></span>
         </div>
@@ -404,7 +428,6 @@
         if (node) node.textContent = value || ''
       }
 
-      document.getElementById('icon').src = params.get('icon') || 'icon.png'
       setText('brand', model.brand)
       setText('badge', model.badge)
       setText('heading', model.heading)

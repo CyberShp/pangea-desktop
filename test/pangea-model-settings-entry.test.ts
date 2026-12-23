@@ -46,6 +46,7 @@ describe('PANGEA model settings entry', () => {
   it('portals internal model settings to document.body instead of the DSH layout pane', async () => {
     const client = await readFile(installedModelsClient, 'utf8')
 
+    expect(client).toContain('data-pangea-welcome-copy')
     expect(client).toContain('data-pangea-model-settings-overlay')
     expect(client).toContain('id: "pangea-model-settings"')
     expect(client).toContain('name: "shell.overlay"')
