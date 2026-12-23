@@ -41,6 +41,20 @@ describe('PANGEA Desktop renderer bridge', () => {
     expect(ipc.invoke).toHaveBeenCalledExactlyOnceWith('harness:restart')
   })
 
+  it('routes extension management through four dedicated channels', async () => {
+    const ipc = fakeIpc()
+    const bridge = createDesktopBridge(ipc)
+    const action = { type: 'importSkill', revision: 'r1' } as const
+    await bridge.listExtensions()
+    await bridge.changeExtensions(action)
+    await bridge.readExtensionSkill('example/SKILL.md')
+    await bridge.testExtensionServer('docs')
+    expect(ipc.invoke.mock.calls).toEqual([
+      ['pangea:extensions:list'], ['pangea:extensions:change', action],
+      ['pangea:extensions:read', 'example/SKILL.md'], ['pangea:extensions:test', 'docs']
+    ])
+  })
+
   it('routes settings actions to the portable update handlers', async () => {
     const ipc = fakeIpc()
     const bridge = createDesktopBridge(ipc)

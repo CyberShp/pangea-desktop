@@ -1,0 +1,19 @@
+diff --git a/node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js b/node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js
+--- a/node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js
+@@ -41,10 +41,13 @@
+ 		case "stdio": return new StdioClientTransport({
+ 			command: config.command,
+ 			args: config.args,
+-			env: buildChildEnv(config.env),
++			// Managed services receive only SDK defaults and explicit bindings.
++			// Server diagnostics can contain credentials; keep them out of Desktop logs.
++			env: config.pangeaManaged ? config.env : buildChildEnv(config.env),
++			...(config.pangeaManaged ? { stderr: "ignore" } : {}),
+ 			cwd: config.cwd
+ 		});
+-		case "streamable-http": return new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers: config.headers } });
++		case "streamable-http": return new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers: config.headers, ...(config.pangeaManaged ? { redirect: "error" } : {}) } });
+ 	}
+ }
+ //#endregion

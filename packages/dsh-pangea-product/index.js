@@ -1,4 +1,5 @@
 import * as acpSubagent from '@deepseek-ai/dsh-subagent-acp'
+import * as assistantExtensions from './assistant-extensions.js'
 import { normalizeAcpLaunchArgs } from './acp-launch-args.js'
 
 export const name = 'dsh-pangea-product'
@@ -66,4 +67,6 @@ export function configuredProviderPlugins(env = process.env, platform = process.
 
 export function apply(ctx) {
   for (const [plugin, config] of configuredProviderPlugins()) ctx.plugin(plugin, config)
+  const root = process.env.PANGEA_EXTENSIONS_ROOT
+  if (root) ctx.plugin(assistantExtensions, { root })
 }

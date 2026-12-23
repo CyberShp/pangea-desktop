@@ -1,5 +1,5 @@
 diff --git a/node_modules/@deepseek-ai/dsh-subagent-acp/lib/index.js b/node_modules/@deepseek-ai/dsh-subagent-acp/lib/index.js
-index b89ccf2..fd205fa 100644
+index b89ccf2..febac10 100644
 --- a/node_modules/@deepseek-ai/dsh-subagent-acp/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-subagent-acp/lib/index.js
 @@ -1,10 +1,12 @@
@@ -365,7 +365,7 @@ index b89ccf2..fd205fa 100644
  /**
  * Start and publish one ACP child after initialization and session creation.
  * Child failures resolve through the run result; startup failures reject after
-@@ -105,50 +442,217 @@ function toError(value) {
+@@ -105,50 +442,224 @@ function toError(value) {
  */
  async function startAcpRun(request, spec) {
  	if (request.signal.aborted) throw new Error("subagent request was aborted before the ACP child started");
@@ -381,7 +381,14 @@ index b89ccf2..fd205fa 100644
 -		graceMs: spec.disposeGraceMs,
 -		env: spec.env
 -	});
-+	const mcpServers = verificationMcpServers(request);
++	const verification = verificationMcpServers(request);
++	const analysis = request.pangeaAnalysis;
++	if (analysis !== void 0 && (request.pangeaCliWorker !== true || !request.scratchDirectory || request.discoverOnly || request.pangeaVerificationMcp !== void 0)) {
++		throw new Error("无效的分析扩展使用范围。");
++	}
++	let mcpServers = verification;
++	// Never include resolved headers or stdio environment values in diagnostics.
++	const hideMcpValues = () => analysis !== void 0 && mcpServers.some(server => server.env?.length || server.headers?.length);
 +	const id = SessionId(request.resume?.taskId ?? randomUUID());
 +	let sessionId;
 +	let observedSession = false;
@@ -607,7 +614,7 @@ index b89ccf2..fd205fa 100644
  	let signalCancelSettled;
  	const cancelSettled = new Promise((resolve) => {
  		signalCancelSettled = resolve;
-@@ -164,21 +668,47 @@ async function startAcpRun(request, spec) {
+@@ -164,21 +675,52 @@ async function startAcpRun(request, spec) {
  		requestCancel();
  	};
  	request.signal.addEventListener("abort", onAbort, { once: true });
@@ -632,6 +639,11 @@ index b89ccf2..fd205fa 100644
 -				sessionId = returnedSessionId;
 +				diagnostics.agentVersion = typeof initialized.agentInfo?.version === "string" ? initialized.agentInfo.version.slice(0, 128) : null;
 +				diagnostics.canLoadSession = initialized.agentCapabilities?.loadSession === true;
++				if (analysis !== void 0) {
++					const { analysisMcpServers } = await import("dsh-pangea-product/analysis-extensions");
++					mcpServers = analysisMcpServers(analysis, initialized.agentCapabilities?.mcpCapabilities);
++					request.signal.throwIfAborted();
++				}
 +				emitDiagnostic(request.resume ? "session_load" : "session_new");
 +				let session;
 +				if (request.resume) {
@@ -645,7 +657,7 @@ index b89ccf2..fd205fa 100644
 +					try {
 +						session = await conn.newSession({ cwd: spec.cwd, mcpServers });
 +					} catch (error) {
-+						if (!mcpServers.length || flags.cancelled || request.signal.aborted || observedSession ||
++						if (!verification.length || flags.cancelled || request.signal.aborted || observedSession ||
 +							sessionId !== void 0 || !unsupportedVerificationMcp(error)) throw error;
 +						// Same child, before the first prompt. Never retry a load or a tool call.
 +						diagnostics.verificationMcpFallback = true;
@@ -664,15 +676,16 @@ index b89ccf2..fd205fa 100644
  				if (flags.cancelled) throw new Error("subagent cancelled before the ACP session started");
  			})(),
  			spawnFailed,
-@@ -189,48 +719,241 @@ async function startAcpRun(request, spec) {
+@@ -189,48 +731,242 @@ async function startAcpRun(request, spec) {
  	} catch (error) {
  		request.signal.removeEventListener("abort", onAbort);
  		await disposeProcess();
 -		if (flags.cancelled) throw new Error("subagent request was aborted before the ACP child started");
 -		throw toError(error);
-+		const failure = flags.cancelled ? toError(request.signal.reason ?? error) : toError(error);
++		const failure = hideMcpValues() ? new Error("分析会话启动失败，请检查执行器及 MCP 服务配置。") :
++			flags.cancelled ? toError(request.signal.reason ?? error) : toError(error);
 +		emitSessionEvent("error", { stage: diagnostics.stage, error: { code: failure.code ?? null, message: failure.message } });
-+		throw launchError(failure, { launchStage: diagnostics.stage, diagnostics: { ...diagnostics, durationMs: Date.now() - startedAt }, stderrSummary: child.collected?.stderr?.readFrom(0).text });
++		throw launchError(failure, { launchStage: diagnostics.stage, diagnostics: { ...diagnostics, durationMs: Date.now() - startedAt }, stderrSummary: hideMcpValues() ? "" : child.collected?.stderr?.readFrom(0).text });
  	}
  	/* v8 ignore next */
  	if (sessionId === void 0) throw new Error("unreachable: ACP startup fulfilled without a session id");
@@ -819,7 +832,7 @@ index b89ccf2..fd205fa 100644
  		id,
 +		remoteSessionId,
 +		readDiagnostics() {
-+			const stderr = child.collected?.stderr?.readFrom(0);
++			const stderr = hideMcpValues() ? undefined : child.collected?.stderr?.readFrom(0);
 +			return { ...diagnostics, toolLifecycle: toolLifecycle.snapshot(), stderrSummary: stderr?.text ?? "", stderrBytes: stderr?.nextOffset ?? 0, stderrTruncated: stderr?.lossy ?? false };
 +		},
 +		launch: spec.launch,
@@ -926,7 +939,7 @@ index b89ccf2..fd205fa 100644
  		localAgent: void 0,
  		result,
  		dispose() {
-@@ -257,10 +980,12 @@ const inject = ["subagents", "subprocess"];
+@@ -257,10 +993,12 @@ const inject = ["subagents", "subprocess"];
  const Config = z.object({
  	providerName: z.string().default("acp"),
  	command: z.string().required(),
@@ -939,7 +952,7 @@ index b89ccf2..fd205fa 100644
  	disposeEofGraceMs: z.number().default(DEFAULT_DISPOSE_EOF_GRACE_MS),
  	disposeGraceMs: z.number().default(DEFAULT_DISPOSE_GRACE_MS)
  });
-@@ -331,24 +1056,81 @@ var AcpProvider = class {
+@@ -331,24 +1069,81 @@ var AcpProvider = class {
  		this.ctx = ctx;
  		this.config = config;
  	}
@@ -1029,10 +1042,10 @@ index b89ccf2..fd205fa 100644
  	assertPositiveFinite("disposeGraceMs", resolved.disposeGraceMs);
  	if (resolved.cwd === "") throw new Error("subagent-acp: config cwd must not be empty — omit the key to inherit the parent session cwd");
 diff --git a/node_modules/@deepseek-ai/dsh-subagent-acp/lib/types/index.d.ts b/node_modules/@deepseek-ai/dsh-subagent-acp/lib/types/index.d.ts
-index 76b04b9..b17fbfe 100644
+index 76b04b9..f4f0055 100644
 --- a/node_modules/@deepseek-ai/dsh-subagent-acp/lib/types/index.d.ts
 +++ b/node_modules/@deepseek-ai/dsh-subagent-acp/lib/types/index.d.ts
-@@ -9,6 +9,24 @@
+@@ -9,6 +9,26 @@
  import type { Context } from '@deepseek-ai/cordis';
  import z from '@deepseek-ai/schemastery';
  import { type PermissionPolicy } from './run.ts';
@@ -1042,6 +1055,8 @@ index 76b04b9..b17fbfe 100644
 +        readonly scratchDirectory?: string;
 +        /** Desktop worker uses the host-bound Python CLI, not standalone PANGEA plugin tools. */
 +        readonly pangeaCliWorker?: boolean;
++        /** Opaque host-owned extension selection, never raw launch descriptors. */
++        readonly pangeaAnalysis?: object;
 +        /** Session-scoped stdio bridge supplied by the live verification host. */
 +        readonly pangeaVerificationMcp?: {
 +            readonly name: 'liveverify';
@@ -1057,7 +1072,7 @@ index 76b04b9..b17fbfe 100644
  export declare const name = "subagent-acp";
  export declare const inject: string[];
  /** Config: how to spawn and drive the child ACP agent process. */
-@@ -17,6 +35,8 @@ export interface Config {
+@@ -17,6 +37,8 @@ export interface Config {
      providerName: string;
      /** The executable to spawn for each run (the child ACP agent). */
      command: string;
@@ -1066,7 +1081,7 @@ index 76b04b9..b17fbfe 100644
      /** Arguments passed to {@link command}. */
      args: string[];
      /**
-@@ -40,6 +60,8 @@ export interface Config {
+@@ -40,6 +62,8 @@ export interface Config {
       * ambient secrets do not leak implicitly.
       */
      env: Record<string, string>;

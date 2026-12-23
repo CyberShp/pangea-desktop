@@ -1,3 +1,4 @@
+import type { ExtensionAction, ExtensionSnapshot } from '../../packages/dsh-pangea-product/extensions-store.js'
 import type { UpdateInstallResult, UpdateStatus } from '../shared/contracts'
 
 interface DesktopBridgeIpc {
@@ -7,6 +8,10 @@ interface DesktopBridgeIpc {
 }
 
 export interface DshDesktopBridge {
+  listExtensions(): Promise<ExtensionSnapshot>
+  changeExtensions(action: ExtensionAction | { type: 'importSkill'; revision: string }): Promise<ExtensionSnapshot>
+  readExtensionSkill(path: string): Promise<string>
+  testExtensionServer(name: string): Promise<{ tools: string[] }>
   productWorkspace(): Promise<string>
   productWorkspaceReady(): Promise<{ ok: boolean }>
   restartHarness(): Promise<{ ok: boolean }>
@@ -25,6 +30,12 @@ export function createDesktopBridge(ipc: DesktopBridgeIpc, showUpdateNotes: () =
   const subscriptions = new Map<number, (...args: unknown[]) => void>()
 
   return Object.freeze({
+    listExtensions: () => ipc.invoke('pangea:extensions:list') as Promise<ExtensionSnapshot>,
+    changeExtensions: (action: Parameters<DshDesktopBridge['changeExtensions']>[0]) =>
+      ipc.invoke('pangea:extensions:change', action) as Promise<ExtensionSnapshot>,
+    readExtensionSkill: (path: string) => ipc.invoke('pangea:extensions:read', path) as Promise<string>,
+    testExtensionServer: (name: string) =>
+      ipc.invoke('pangea:extensions:test', name) as Promise<{ tools: string[] }>,
     productWorkspace: (): Promise<string> =>
       ipc.invoke('pangea:product-workspace') as Promise<string>,
     productWorkspaceReady: (): Promise<{ ok: boolean }> =>

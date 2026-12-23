@@ -15,6 +15,7 @@ import {
   type MessageBoxOptions
 } from 'electron'
 import { extractFailureCause, HarnessRuntime, resolveShellEnvironmentAsync } from './runtime/harness-runtime'
+import { extensionRoot, extensionSettings, assertExtensionOrigin } from './runtime/extension-settings'
 import { launchDisclaimedUtilityProcess } from './runtime/disclaimed-utility-process'
 import {
   installProfileDependenciesWithDsh,
@@ -693,6 +694,47 @@ function restartHarness(): Promise<void> {
 }
 
 function registerHarnessHandlers(onProductWorkspaceReady: () => void): void {
+  const extensions = extensionSettings({
+    root: extensionRoot(app.getPath('userData')),
+    workspace: launchDirectory,
+    localSkills: process.env.PANGEA_LOCAL_SKILLS_ROOT,
+    environment: resolveShellEnvironmentAsync,
+    async pickDirectory() {
+      const result = await dialog.showOpenDialog(mainWindow!, {
+        title: '选择包含 SKILL.md 的技能文件夹', properties: ['openDirectory']
+      })
+      return result.canceled ? undefined : result.filePaths[0]
+    },
+    async confirm(server, test) {
+      const local = server.transport === 'stdio'
+      const target = local ? JSON.stringify([server.command, ...(server.args ?? [])]) : server.url
+      const scopes = [server.analysis && '分析执行器', server.assistant && '讨论助手'].filter(Boolean)
+      const variables = local ? server.env : server.headers
+      const detail = [
+        local ? '将以当前用户身份运行以下程序。' : '将连接以下 MCP 服务。',
+        target,
+        ...Object.entries(variables ?? {}).map(([key, value]) => key + ' = ' + value),
+        test ? '本次只请求工具列表，不调用业务工具。' : '允许使用此服务的范围为' + scopes.join('、') + '。',
+        '请确认你信任此服务及其来源。'
+      ].join('\n')
+      const result = await dialog.showMessageBox(mainWindow!, {
+        type: 'warning', title: 'MCP 服务', message: (test ? '测试连接 ' : '允许使用 ') + server.name + '？',
+        detail, buttons: ['取消', test ? '测试连接' : '允许'], defaultId: 0, cancelId: 0, noLink: true
+      })
+      if (result.response !== 1) throw new Error('已取消 MCP 操作。')
+    }
+  })
+  for (const key of ['list', 'read', 'change', 'test'] as const) {
+    const channel = 'pangea:extensions:' + key
+    ipcMain.removeHandler(channel)
+    ipcMain.handle(channel, (event, argument) => {
+      assertTrustedMainWindowEvent(event)
+      const state = runtime.snapshot()
+      assertExtensionOrigin(event.senderFrame!.url, state.phase === 'ready' && !safeModeVisible ? state.url : undefined)
+      return extensions[key](argument)
+    })
+  }
+
   ipcMain.removeHandler('pangea:product-workspace')
   ipcMain.handle('pangea:product-workspace', (event) => {
     assertTrustedMainWindowEvent(event)

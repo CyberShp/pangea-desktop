@@ -5,6 +5,7 @@ import { mkdir } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import type { RuntimePhase, RuntimeSnapshot } from '../../shared/contracts'
+import { extensionRoot } from './extension-settings'
 import { withAcpRuntimeEnvironment } from './acp-runtime-settings'
 
 export interface HarnessRuntimeOptions {
@@ -386,6 +387,9 @@ export class HarnessRuntime {
         shellEnvironment,
         process.platform
       )
+      // Do not inherit an alternate extensions directory from the login shell.
+      if (profile === 'web') environment.PANGEA_EXTENSIONS_ROOT = extensionRoot(dirname(this.options.dshHome))
+      else delete environment.PANGEA_EXTENSIONS_ROOT
       child = this.options.launchProcess(
         this.options.nodeExecutablePath,
         args,
