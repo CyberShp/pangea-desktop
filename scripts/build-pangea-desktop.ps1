@@ -270,12 +270,13 @@ if ($PathLines -notcontains '..\pangea-runtime\src') { $PathLines += '..\pangea-
 Set-Content $PathFile.FullName $PathLines -Encoding ASCII
 New-Item (Join-Path $PythonRoot 'Lib/site-packages') -ItemType Directory -Force | Out-Null
 
-foreach ($Directory in @('.agents', 'schemas', 'src', 'docs')) {
+foreach ($Directory in @('schemas', 'src', 'docs')) {
   Copy-Item (Join-Path $PangeaAgent $Directory) (Join-Path $AgentRuntime $Directory) -Recurse -Force
 }
 $OpenCodeRuntime = Join-Path $AgentRuntime '.opencode'
 New-Item $OpenCodeRuntime -ItemType Directory -Force | Out-Null
-foreach ($Directory in @('agents', 'commands', 'plugins', 'skills')) {
+Invoke-Checked 'node' @((Join-Path $ProjectRoot 'scripts/product-agent-assets.mjs'), $PangeaAgent, $AgentRuntime)
+foreach ($Directory in @('agents', 'commands', 'plugins')) {
   Copy-Item (Join-Path $PangeaAgent ".opencode/$Directory") (Join-Path $OpenCodeRuntime $Directory) -Recurse -Force
 }
 foreach ($File in @('package.json', 'package-lock.json')) {

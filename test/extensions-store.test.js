@@ -38,7 +38,8 @@ const importDirectory = directory => change({ type: 'importSkill', directory })
 
 it('persists independent scopes, protects names, edits by previous name and removes servers', async () => {
   const initial = await readExtensions(root, options)
-  expect(initial).toEqual({ revision: expect.any(String), servers: [], skills: [] })
+  expect(initial).toEqual({ revision: expect.any(String), servers: [], skills: [],
+    ssh: { environmentId: '', environmentUpdatedAt: '', analysis: false, assistant: false } })
   await expect(access(root)).rejects.toHaveProperty('code', 'ENOENT')
   expect((await change(save(stdio))).servers).toEqual([stdio])
   await expect(change(save({ ...stdio, name: 'DEMO-1' }))).rejects.toThrow(/同名/)
@@ -52,6 +53,49 @@ it('persists independent scopes, protects names, edits by previous name and remo
   expect(updated.servers).toEqual([renamed, http])
   expect((await change({ type: 'removeServer', name: renamed.name })).servers).toEqual([http])
   expect((await readExtensions(root)).servers).toEqual([http])
+})
+
+it('keeps SSH opt-in, stores only a versioned environment reference and resets both scopes on rebind', async () => {
+  await change(save(stdio))
+  const old = await readFile(file(), 'utf8')
+  const confirmServer = vi.fn()
+  const toggle = (key, value) => change(scope('ssh', 'liveverify', key, value), { confirmServer })
+  const select = { type: 'setSshEnvironment', environmentId: 'env-2', environmentUpdatedAt: '2026-12-24T08:00:00.123Z' }
+  await expect(toggle('analysis', true)).rejects.toThrow('选择 SSH 环境')
+  await expect(change({ ...select, environmentId: '../bad' })).rejects.toThrow('环境信息')
+  await expect(change({ ...select, environmentUpdatedAt: '' })).rejects.toThrow('环境信息')
+  const bound = await change({ ...select, password: 'discard', analysis: true })
+  expect(bound.ssh).toEqual({ environmentId: 'env-2', environmentUpdatedAt: select.environmentUpdatedAt, analysis: false, assistant: false })
+  confirmServer.mockRejectedValueOnce(new Error('cancel'))
+  await expect(toggle('analysis', true)).rejects.toThrow('已取消')
+  expect(await readExtensions(root)).toEqual(bound)
+  await toggle('analysis', true)
+  const both = await toggle('assistant', true)
+  expect(confirmServer).toHaveBeenLastCalledWith({ ...bound.ssh, name: 'liveverify', transport: 'ssh', analysis: true, assistant: true })
+  expect(both.ssh).toMatchObject({ analysis: true, assistant: true })
+  expect(JSON.parse(await readFile(join(root, 'ssh.json'), 'utf8'))).toEqual(both.ssh)
+  expect(await readFile(file(), 'utf8')).toBe(old)
+  await expect(changeExtensions(root, { ...save(http), revision: bound.revision })).rejects.toThrow('刷新')
+  expect((await toggle('assistant', false)).ssh).toMatchObject({ analysis: true, assistant: false })
+  expect(confirmServer).toHaveBeenCalledTimes(3)
+  expect((await change({ ...select, environmentUpdatedAt: '2026-12-25T08:00:00.123Z' })).ssh)
+    .toMatchObject({ analysis: false, assistant: false })
+  await toggle('assistant', true)
+  expect((await change({ ...select, environmentId: '', environmentUpdatedAt: '' })).ssh)
+    .toEqual({ environmentId: '', environmentUpdatedAt: '', analysis: false, assistant: false })
+  expect((await readExtensions(root)).servers).toEqual([stdio])
+})
+
+it('rejects a stale SSH approval after an environment switch, and never interprets user-supplied executable fields', async () => {
+  const select = { type: 'setSshEnvironment', environmentId: 'envA', environmentUpdatedAt: '2026-12-24T08:00:00.100Z' }
+  await change(select)
+  await expect(change(scope('ssh', 'liveverify', 'analysis', true), {
+    confirmServer: () => change({ ...select, environmentId: 'envB' })
+  })).rejects.toThrow('刷新')
+  const { ssh } = await readExtensions(root)
+  expect(ssh).toMatchObject({ environmentId: 'envB', analysis: false })
+  await writeFile(join(root, 'ssh.json'), JSON.stringify({ ...ssh, analysis: true, command: 'forged' }))
+  await expect(readExtensions(root)).rejects.toThrow(/SSH MCP 配置/)
 })
 
 it('serializes writers and rejects stale revisions without losing the first update', async () => {

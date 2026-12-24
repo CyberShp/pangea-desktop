@@ -3,6 +3,7 @@ import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto
 import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, opendir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { verifyAgentAssets } from './product-agent-assets.mjs'
 
 const appDirectory = path.resolve(required('--app-dir'))
 const privateKeyPath = path.resolve(required('--private-key'))
@@ -36,6 +37,7 @@ if (
 ) {
   throw new Error('Portable package output must be outside the application directory')
 }
+verifyAgentAssets(path.join(appDirectory, 'resources', 'pangea-runtime'))
 await rm(manifestPath, { force: true })
 await rm(signaturePath, { force: true })
 

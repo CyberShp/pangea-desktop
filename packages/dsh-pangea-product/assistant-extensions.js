@@ -2,6 +2,7 @@ import { dirname } from 'node:path'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import { apply as connectMcp } from '@deepseek-ai/dsh-mcp-client'
 import { readExtensions, resolveExtensionServer } from './extensions-store.js'
+import { bindSsh } from './ssh-extension.js'
 
 export const name = 'pangea-discussion-extensions'
 export const inject = ['systemPrompt', 'tools', 'skills']
@@ -9,7 +10,8 @@ export const inject = ['systemPrompt', 'tools', 'skills']
 // An MCP endpoint can echo a request header in diagnostics, discovery or a
 // result. Never pass transport errors to the model or retain echoed bindings.
 function protectedTools(ctx, agent, server) {
-  const bindings = Object.values(server.env ?? server.headers ?? {}).map(value => value.replace(/^Bearer /, ''))
+  const bindings = server.name === 'liveverify' ? [server.env.PANGEA_SSH_TOKEN] :
+    Object.values(server.env ?? server.headers ?? {}).map(value => value.replace(/^Bearer /, ''))
   function containsBinding(value) {
     if (typeof value === 'string') return bindings.some(token => token && value.includes(token))
     if (!value || typeof value !== 'object') return false
@@ -35,13 +37,13 @@ function protectedTools(ctx, agent, server) {
   }
 }
 
-async function mountServer(ctx, agent, item, signal) {
+async function mountServer(ctx, agent, item, signal, builtin = false) {
   const scope = createScope(ctx, agent)
   const warning = () => ctx.logger.warn('讨论助手的 MCP 服务不可用，请在设置中测试连接。')
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(8000)])
   let stop
   try {
-    const server = resolveExtensionServer(item)
+    const server = builtin ? item : resolveExtensionServer(item)
     // Keep resolved credentials out of Cordis plugin config and inventory.
     // One namespace per discussion allows two sessions to use the same name.
     const local = scope.ctx
@@ -72,9 +74,10 @@ async function mountTurn(ctx, root, agent, signal, state) {
   if (await ctx.serial('pangea/is-discussion', agent.id) !== true) return false
   const snapshot = await readExtensions(root, { assistantContent: true })
   const servers = snapshot.servers.filter(item => item.assistant === true)
+  const gateway = await bindSsh(ctx, root, snapshot.ssh, 'assistant')
   const skills = snapshot.skills.filter(item =>
     item.source === 'managed' && item.assistant === true && !item.error && item.content)
-  if (!servers.length && !skills.length) return false
+  if (!servers.length && !skills.length && !gateway) return false
   signal.throwIfAborted()
   const scope = createScope(ctx, agent)
   state.scope = scope
@@ -91,8 +94,10 @@ async function mountTurn(ctx, root, agent, signal, state) {
     }
   }
   signal.throwIfAborted()
-  await Promise.all(servers.map(server => mountServer(scope.ctx, agent, server, signal)))
-  return servers.length > 0
+  const connections = servers.map(server => mountServer(scope.ctx, agent, server, signal))
+  if (gateway) connections.push(mountServer(scope.ctx, agent, gateway, signal, true))
+  await Promise.all(connections)
+  return connections.length > 0
 }
 
 export function apply(ctx, { root }) {

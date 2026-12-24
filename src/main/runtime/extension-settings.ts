@@ -4,7 +4,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import {
   changeExtensions, readExtensions, readExtensionSkill, resolveExtensionServer,
-  type ExtensionAction, type ExtensionServer
+  type ExtensionAction, type ExtensionConfirmation, type ExtensionServer
 } from '../../../packages/dsh-pangea-product/extensions-store.js'
 
 export function extensionRoot(userData: string): string {
@@ -75,7 +75,7 @@ export function extensionSettings(options: {
   localSkills?: string
   environment: () => Promise<NodeJS.ProcessEnv>
   pickDirectory: () => Promise<string | undefined>
-  confirm: (server: ExtensionServer, test: boolean) => Promise<void>
+  confirm: (server: ExtensionConfirmation, test: boolean) => Promise<void>
 }) {
   const { root, workspace, localSkills } = options
   const sources = { workspace, localSkills }

@@ -4,6 +4,7 @@ import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/
 import { delimiter, dirname, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { portableInstallRoot, type PortableTrial } from './state/portable-layout'
+import { retireBundledCodeSkill } from './state/retired-skill'
 
 const execFileAsync = promisify(execFile)
 const DATA_DIRECTORIES = ['repositories', 'inbox', 'coverage', 'assets', 'runs', '.pangea'] as const
@@ -104,7 +105,8 @@ async function syncRuntimeContracts(
       else throw new Error(`工作区模板包含无效文件：${child}`)
     }
   }
-  await syncDirectory('.agents')
+  await ensureFolder('.agents')
+  await syncDirectory(join('.agents', 'pangea'))
   await ensureFolder('docs')
   await syncFile(join('docs', 'source-first-cli-worker.md'))
   await ensureFolder('.opencode')
@@ -131,6 +133,7 @@ export async function ensurePangeaWorkspace(
   }
   await syncRuntimeContracts(runtimeRoot, launchRoot, options.trial)
   if (options.trial) return dataRoot
+  await retireBundledCodeSkill(launchRoot)
   const hadExistingData = await hasMeaningfulPangeaData(dataRoot)
   if (options.pythonExecutable) {
     await (options.runInitData ?? runPackagedInitData)({

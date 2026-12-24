@@ -248,3 +248,51 @@ it('uses Streamable HTTP with an environment-backed header and does not retain t
   assert.ok(JSON.stringify(f.requests[1].messages).includes('http-result'))
   assert.ok(!JSON.stringify(agent.session.events).includes(f.secret))
 })
+
+it('binds SSH only to approved discussion turns, including host-only targets, and revokes the running grant', async () => {
+  const f = await fixture()
+  const entry = join(f.root, '..', 'live-verification-mcp.mjs')
+  await writeFile(entry, `
+    import { createInterface } from 'node:readline'
+    createInterface({ input: process.stdin }).on('line', line => {
+      const { id, method, params } = JSON.parse(line)
+      if (id == null) return
+      const result = method === 'initialize'
+        ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'ssh', version: '1' } }
+        : method === 'tools/list' ? { tools: [{ name: 'exec', description: 'inspect host', inputSchema: { type: 'object' } }] }
+        : { content: [{ type: 'text', text: 'host says ok' }] }
+      console.log(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    })
+  `)
+  const grants = []
+  f.ctx.on('pangea/ssh-mcp', request => {
+    grants.push(request)
+    return { name: 'liveverify', command: process.execPath, transport: 'stdio', args: [entry, '--ssh'],
+      env: { PANGEA_SSH_TOKEN: f.secret, PANGEA_SSH_TARGETS: 'host', ELECTRON_RUN_AS_NODE: '1' } }
+  })
+  await f.change({ type: 'setSshEnvironment', environmentId: 'env-a', environmentUpdatedAt: '2026-12-24T08:00:00.000Z' })
+  const toggle = (scope, enabled) => f.change({ type: 'setScope', kind: 'ssh', name: 'liveverify', scope, enabled })
+  await toggle('analysis', true)
+  const agent = await f.create('discussion-ssh')
+  const tool = 'mcp__liveverify__exec'
+  const mounted = () => f.requests.at(-1).tools.some(item => item.name === tool)
+  await f.ask(agent)
+  assert.equal(mounted(), false)
+  await toggle('assistant', true)
+  await f.ask(await f.create('other'))
+  assert.equal(grants.length, 0)
+  f.answers.push([{ type: 'tool-call', id: 'ssh', name: tool, arguments: '{}' }])
+  await f.ask(agent)
+  assert.equal(grants.length, 1)
+  assert.equal(grants[0].scope, 'assistant')
+  assert.equal(grants[0].environmentId, 'env-a')
+  assert.equal(await grants[0].isEnabled(), true)
+  assert.equal(mounted(), true)
+  assert.ok(JSON.stringify(f.requests.at(-1).messages).includes('host says ok'))
+  assert.ok(!JSON.stringify(f.requests).includes(f.secret))
+  assert.equal(f.ctx.tools.get(tool, agent), undefined)
+  await toggle('assistant', false)
+  assert.equal(await grants[0].isEnabled(), false)
+  await f.ask(agent)
+  assert.equal(mounted(), false)
+})

@@ -37,6 +37,7 @@ import {
 import { isDaemonLaunch, isUserInitiatedInstance } from './launchd-guard'
 import { secureWindow } from './security'
 import { ensureLaunchRoot } from './state/launch-root'
+import { retireBundledCodeSkill } from './state/retired-skill'
 import {
   inspectPortableLaunch,
   portableTrialStatus,
@@ -706,20 +707,22 @@ function registerHarnessHandlers(onProductWorkspaceReady: () => void): void {
       return result.canceled ? undefined : result.filePaths[0]
     },
     async confirm(server, test) {
-      const local = server.transport === 'stdio'
-      const target = local ? JSON.stringify([server.command, ...(server.args ?? [])]) : server.url
       const scopes = [server.analysis && '分析执行器', server.assistant && '讨论助手'].filter(Boolean)
-      const variables = local ? server.env : server.headers
-      const detail = [
-        local ? '将以当前用户身份运行以下程序。' : '将连接以下 MCP 服务。',
-        target,
-        ...Object.entries(variables ?? {}).map(([key, value]) => key + ' = ' + value),
+      const ssh = server.transport === 'ssh'
+      const detail = ssh ? [
+        '所选环境 ID 为 ' + server.environmentId + '。',
+        scopes.join('、') + '可使用环境管理中保存的账号，在已配置的主机或阵列上执行 SSH 命令。',
+        '命令可能改变设备状态。更换环境后需要重新启用，真机核验独立运行。'
+      ] : [
+        server.transport === 'stdio' ? '将以当前用户身份运行以下程序。' : '将连接以下 MCP 服务。',
+        server.transport === 'stdio' ? JSON.stringify([server.command, ...(server.args ?? [])]) : server.url,
+        ...Object.entries(server.env ?? server.headers ?? {}).map(([key, value]) => key + ' = ' + value),
         test ? '本次只请求工具列表，不调用业务工具。' : '允许使用此服务的范围为' + scopes.join('、') + '。',
         '请确认你信任此服务及其来源。'
-      ].join('\n')
+      ]
       const result = await dialog.showMessageBox(mainWindow!, {
-        type: 'warning', title: 'MCP 服务', message: (test ? '测试连接 ' : '允许使用 ') + server.name + '？',
-        detail, buttons: ['取消', test ? '测试连接' : '允许'], defaultId: 0, cancelId: 0, noLink: true
+        type: 'warning', title: 'MCP 服务', message: ssh ? '启用内置 SSH MCP？' : (test ? '测试连接 ' : '允许使用 ') + server.name + '？',
+        detail: detail.join('\n'), buttons: ['取消', test ? '测试连接' : '允许'], defaultId: 0, cancelId: 0, noLink: true
       })
       if (result.response !== 1) throw new Error('已取消 MCP 操作。')
     }
@@ -1684,6 +1687,7 @@ async function bootstrap(): Promise<void> {
   if (publication) {
     if (!await publication || quitting) return
     portableTrial = undefined
+    await retireBundledCodeSkill(launchDirectory)
     const data = join(launchDirectory, 'pangea-data')
     try {
       await adoptOrRefreshInitializedWorkspace(data, await hasMeaningfulPangeaData(data), app.getVersion())

@@ -122,3 +122,56 @@ test('projects four independent skill scopes and never grants new or edited serv
   assert.deepEqual(analysisMcpServers(restored), [])
   assert.deepEqual(analysisMcpServers(await prepareAnalysisExtensions([])), [])
 })
+
+test('only an approved analysis binding can receive the SSH gateway, including on ACP restore', async t => {
+  const { change, start, messages, workspace } = await fixture(t)
+  const select = { type: 'setSshEnvironment', environmentId: 'lab-1', environmentUpdatedAt: '2026-12-24T09:00:00.000Z' }
+  const toggle = (scope, enabled) => change({ type: 'setScope', name: 'liveverify', kind: 'ssh', scope, enabled })
+  const token = 'fixture-gateway-token'
+  const bindings = []
+  const runtime = new Context()
+  t.after(() => runtime.fiber.dispose())
+  runtime.on('pangea/ssh-mcp', request => {
+    bindings.push(request)
+    return { name: 'liveverify', transport: 'stdio', command: process.execPath,
+      args: [join(workspace, 'live-verification-mcp.mjs'), '--ssh'],
+      env: { PANGEA_SSH_TOKEN: token, PANGEA_SSH_TARGETS: 'host' } }
+  })
+  const prepare = selection => prepareAnalysisExtensions(selection, runtime)
+  const names = handle => analysisMcpServers(handle).map(item => item.name)
+  await change(select)
+  await toggle('assistant', true)
+  const old = await prepare()
+  assert.deepEqual(names(old), ['local'])
+  await toggle('analysis', true)
+  assert.deepEqual(names(await prepare(old.selection)), ['local'])
+  assert.equal(bindings.length, 0)
+  const current = await prepare()
+  assert.deepEqual(names(current), ['local', 'liveverify'])
+  assert.equal(bindings[0].scope, 'analysis')
+  assert.equal(bindings[0].environmentId, 'lab-1')
+  assert.equal(await bindings[0].isEnabled(), true)
+  assert.match(current.prompt, /SSH MCP/)
+  assert.doesNotMatch(JSON.stringify(current), /fixture-gateway-token|lab-1|\.mjs/)
+  const resume = await start('modern', current)
+  await toggle('assistant', false)
+  await start('modern', await prepare(current.selection), resume)
+  const rows = (await messages()).filter(row => ['session/new', 'session/load'].includes(row.method))
+  assert.equal(rows.length, 2)
+  for (const row of rows) {
+    const servers = row.params.mcpServers
+    assert.deepEqual(servers.map(server => server.name), ['local', 'liveverify'])
+    assert.equal(servers[1].args[1], '--ssh')
+    assert.deepEqual(servers[1].env[0], { name: 'PANGEA_SSH_TOKEN', value: token })
+  }
+  await toggle('analysis', false)
+  assert.equal(await bindings[0].isEnabled(), false)
+  assert.deepEqual(names(await prepare(current.selection)), ['local'])
+  await change({ ...select, environmentUpdatedAt: '2026-12-25T09:00:00.000Z' })
+  await toggle('analysis', true)
+  assert.equal(await bindings[0].isEnabled(), false)
+  assert.deepEqual(names(await prepare(current.selection)), ['local'])
+  const unbound = await prepareAnalysisExtensions(undefined, { serial: async () => undefined })
+  assert.deepEqual(names(unbound), ['local'])
+  assert.match(unbound.prompt, /SSH 环境不可用/)
+})

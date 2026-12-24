@@ -57,7 +57,7 @@ function bindings(input, headers, environment) {
 function serverConfig(input, defaults, environment) {
   check(isRecord(input) && typeof input.name === 'string' && SERVER_NAME.test(input.name),
     'MCP 名称须为 1–32 个英文字母、数字、下划线或短横线。')
-  check(input.name.toLowerCase() !== 'liveverify', 'liveverify 由真机核验管理，请换一个名称。')
+  check(input.name.toLowerCase() !== 'liveverify', 'liveverify 是内置 SSH MCP 的保留名称，请换一个名称。')
   // OpenCode names tools <server>_<tool>. The Desktop deny rule for
   // pangea_* would hide the entire server despite successful discovery.
   check(!/^pangea(?:_|$)/i.test(input.name), 'pangea 和 pangea_ 前缀由系统保留，请换用其他名称，例如 pangea-docs。')
@@ -150,7 +150,39 @@ async function skillDocument(path) {
   return { text, body: text.slice(match[0].length).trim(), name, description: description.trim(), manual, userInvocable }
 }
 
-async function load(root) {
+// Keep the strict v1 extensions.json readable when rolling back to 3.0.36.
+// SSH stores a reference to one saved environment, never a server descriptor.
+function sshBinding(environmentId, environmentUpdatedAt) {
+  check(isLine(environmentId) && isLine(environmentUpdatedAt), '请选择有效的 SSH 环境。')
+  if (environmentId || environmentUpdatedAt) {
+    check(/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(environmentId) && Number.isFinite(Date.parse(environmentUpdatedAt)),
+      'SSH 环境信息不完整，请在环境管理中保存后刷新。')
+  }
+  return { environmentId, environmentUpdatedAt, ...OFF }
+}
+
+async function readSsh(root) {
+  try {
+    await directory(root)
+    const data = await readRegular(join(root, 'ssh.json'), 32768, INVALID_CONFIG)
+    const ssh = JSON.parse(utf8.decode(data))
+    check(onlyKeys(ssh, ['environmentId', 'environmentUpdatedAt', 'analysis', 'assistant']) && scopesValid(ssh), INVALID_CONFIG)
+    sshBinding(ssh.environmentId, ssh.environmentUpdatedAt)
+    check(ssh.environmentId || (!ssh.analysis && !ssh.assistant), INVALID_CONFIG)
+    return ssh
+  } catch (error) {
+    if (error.code === 'ENOENT') return sshBinding('', '')
+    throw new ExtensionError('无法读取 SSH MCP 配置，已保留原文件。')
+  }
+}
+
+export async function sshEnabled(root, binding, scope) {
+  const current = await readSsh(absoluteRoot(root))
+  return current[scope] === true && current.environmentId === binding.environmentId &&
+    current.environmentUpdatedAt === binding.environmentUpdatedAt
+}
+
+async function loadManaged(root) {
   let data
   try {
     await directory(root)
@@ -176,6 +208,12 @@ async function load(root) {
     check(distinct(servers) && distinct(skills) && new Set(skills.map(item => item.id)).size === skills.length, INVALID_CONFIG)
     return { revision: createHash('sha256').update(data).digest('hex'), servers, skills }
   } catch { throw new ExtensionError(INVALID_CONFIG) }
+}
+
+async function load(root) {
+  const [state, ssh] = await Promise.all([loadManaged(root), readSsh(root)])
+  const revision = createHash('sha256').update(JSON.stringify([state.revision, ssh])).digest('hex')
+  return { ...state, ssh, revision }
 }
 
 async function inspectSkill(base, folders, source, item, preview, assistantContent) {
@@ -238,7 +276,7 @@ async function snapshot(root, state, options, preview) {
     for (const folder of ['.agents', '.opencode']) await scan(options.workspace, [folder, 'skills'], 'builtin')
   }
   if (options.localSkills) await scan(options.localSkills, [], 'local')
-  return { revision: state.revision, servers: state.servers, skills }
+  return { revision: state.revision, servers: state.servers, ssh: state.ssh, skills }
 }
 
 export async function readExtensions(root, options = {}) {
@@ -337,6 +375,9 @@ async function change(root, action, options) {
   const catalog = await snapshot(root, state, options)
   let added, removed, confirmation
   switch (action.type) {
+    case 'setSshEnvironment':
+      state.ssh = sshBinding(action.environmentId, action.environmentUpdatedAt)
+      break
     case 'saveServer': {
       const index = action.previousName ? findIndex(servers, action.previousName) : servers.length
       servers[index] = serverConfig(action.server, servers[index] ?? OFF)
@@ -349,8 +390,14 @@ async function change(root, action, options) {
       break
     case 'setScope': {
       const { name, kind, scope, enabled } = action
-      check(['server', 'skill'].includes(kind) && ['analysis', 'assistant'].includes(scope) && typeof enabled === 'boolean',
+      check(['server', 'skill', 'ssh'].includes(kind) && ['analysis', 'assistant'].includes(scope) && typeof enabled === 'boolean',
         '请选择有效的扩展类型和启用范围。')
+      if (kind === 'ssh') {
+        check(name === 'liveverify' && (!enabled || state.ssh.environmentId), '请先选择 SSH 环境。')
+        state.ssh[scope] = enabled
+        if (enabled) confirmation = { ...state.ssh, name, transport: 'ssh' }
+        break
+      }
       const records = kind === 'server' ? servers : skills
       const index = findIndex(records, name)
       if (kind === 'skill' && enabled) check(!catalog.skills[index].error, catalog.skills[index].error)
@@ -370,7 +417,8 @@ async function change(root, action, options) {
   }
   let committed = false
   try {
-    const content = JSON.stringify({ version: 1, servers, skills }, null, 2) + '\n'
+    const writeSsh = action.type === 'setSshEnvironment' || (action.type === 'setScope' && action.kind === 'ssh')
+    const content = JSON.stringify(writeSsh ? state.ssh : { version: 1, servers, skills }, null, 2) + '\n'
     check(Buffer.byteLength(content) <= 2 * MIB, '扩展配置总大小不能超过 2 MiB。')
     if (confirmation && options.confirmServer) {
       try { await options.confirmServer(confirmation) }
@@ -381,7 +429,7 @@ async function change(root, action, options) {
     const file = join(root, 'extensions.json')
     await withFileLock(file, async () => {
       check((await load(root)).revision === state.revision, '扩展设置已变化，请刷新后重试。')
-      await writeFileAtomic(file, content, { mode: 0o600 })
+      await writeFileAtomic(writeSsh ? join(root, 'ssh.json') : file, content, { mode: 0o600 })
       committed = true
     })
   } catch (error) {

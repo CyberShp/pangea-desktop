@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import { verifyAgentAssets } from './product-agent-assets.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
 const required = [
@@ -35,6 +36,7 @@ if (missing.length > 0) {
 }
 
 const stagedRuntime = path.join(root, '.pangea-build/runtime/pangea-runtime')
+verifyAgentAssets(stagedRuntime)
 const sourceFirstGraph = readFileSync(path.join(stagedRuntime, 'src/pangea_agent/graph/nodes/source_first.py'), 'utf8')
 if (sourceFirstGraph.includes('behavior_test_review') && !existsSync(path.join(stagedRuntime, 'src/pangea_agent/rubrics/builtin/behavior_test_review.md'))) {
   throw new Error('The staged Agent selects behavior_test_review but its frozen review rubric is missing.')

@@ -3,8 +3,15 @@ export interface ExtensionOptions {
   workspace?: string
   localSkills?: string
   assistantContent?: boolean
-  confirmServer?: (server: ExtensionServer) => Promise<void>
+  confirmServer?: (server: ExtensionConfirmation) => Promise<void>
 }
+export interface SshBinding {
+  environmentId: string
+  environmentUpdatedAt: string
+  analysis: boolean
+  assistant: boolean
+}
+export type ExtensionConfirmation = ExtensionServer | (SshBinding & { name: 'liveverify'; transport: 'ssh' })
 export interface ExtensionServer {
   name: string
   transport: 'stdio' | 'streamable-http'
@@ -29,10 +36,13 @@ export interface ExtensionSkill {
 }
 export interface ExtensionSnapshot {
   revision: string
+  ssh: SshBinding
   servers: ExtensionServer[]
   skills: ExtensionSkill[]
 }
 export type ExtensionAction = { revision: string } & (
+  | { type: 'setSshEnvironment'; environmentId: string; environmentUpdatedAt: string }
+  | { type: 'setScope'; kind: 'ssh'; name: 'liveverify'; scope: ExtensionScope; enabled: boolean }
   | { type: 'saveServer'; server: ExtensionServer; previousName?: string }
   | { type: 'removeServer' | 'removeSkill'; name: string }
   | { type: 'setScope'; kind: 'server' | 'skill'; name: string; scope: ExtensionScope; enabled: boolean }
@@ -42,3 +52,4 @@ export function readExtensions(root: string, options?: ExtensionOptions): Promis
 export function changeExtensions(root: string, action: ExtensionAction, options?: ExtensionOptions): Promise<ExtensionSnapshot>
 export function readExtensionSkill(root: string, path: string, options?: ExtensionOptions): Promise<string>
 export function resolveExtensionServer(server: ExtensionServer, env?: NodeJS.ProcessEnv): ExtensionServer
+export function sshEnabled(root: string, binding: SshBinding, scope: ExtensionScope): Promise<boolean>

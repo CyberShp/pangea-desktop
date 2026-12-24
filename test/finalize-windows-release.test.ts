@@ -53,7 +53,7 @@ describe('signed portable Windows package', () => {
     ], { encoding: 'utf8' })
     expect(prepared.status, prepared.stderr).toBe(0)
 
-    const packaged = spawnSync(process.execPath, [
+    const sign = () => spawnSync(process.execPath, [
       path.join(process.cwd(), 'scripts', 'create-signed-portable-package.mjs'),
       '--app-dir', appDirectory,
       '--private-key', privateKeyPath,
@@ -61,6 +61,14 @@ describe('signed portable Windows package', () => {
       '--version', packageVersion,
       '--output', outputPath
     ], { encoding: 'utf8' })
+    const leakedSkill = path.join(appDirectory, 'resources/pangea-runtime/.agents/skills/private-house-code')
+    await mkdir(leakedSkill, { recursive: true })
+    await writeFile(path.join(leakedSkill, 'SKILL.md'), 'development')
+    const blocked = sign()
+    expect(blocked.status).not.toBe(0)
+    expect(blocked.stderr).toContain('Unexpected PANGEA runtime asset: .agents/skills')
+    await rm(path.join(appDirectory, 'resources/pangea-runtime/.agents/skills'), { recursive: true })
+    const packaged = sign()
     expect(packaged.status, packaged.stderr).toBe(0)
     const discovery = JSON.parse(await readFile(path.join(root, 'pangea-desktop-update.json'), 'utf8'))
     expect(discovery.minimum_source_version).toBe('3.0.30')

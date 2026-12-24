@@ -11,7 +11,9 @@ test('staging requires the selected review rubric and all worker instructions', 
   const runtime = '.pangea-build/runtime/pangea-runtime'
   try {
     await mkdir(path.join(root, 'scripts'))
-    await copyFile(new URL('../scripts/verify-pangea-staging.mjs', import.meta.url), path.join(root, 'scripts/verify-pangea-staging.mjs'))
+    for (const script of ['verify-pangea-staging.mjs', 'product-agent-assets.mjs']) {
+      await copyFile(new URL(`../scripts/${script}`, import.meta.url), path.join(root, 'scripts', script))
+    }
     const components = { dshPangea: { commit: 'dsh' }, pangeaAgent: { commit: 'agent' } }
     await put('pangea.components.json', JSON.stringify(components))
     await put('.pangea-build/manifest.json', JSON.stringify({ components: { dsh_pangea: { commit: 'dsh' }, pangea_agent: { commit: 'agent' } } }))

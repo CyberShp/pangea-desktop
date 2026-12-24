@@ -13,7 +13,9 @@ it('accepts matching staging metadata and rejects a stale Agent lock or missing 
   }
   try {
     await mkdir(path.join(root, 'scripts'))
-    await cp(path.join(project, 'scripts/verify-pangea-staging.mjs'), path.join(root, 'scripts/verify-pangea-staging.mjs'))
+    for (const script of ['verify-pangea-staging.mjs', 'product-agent-assets.mjs']) {
+      await cp(path.join(project, 'scripts', script), path.join(root, 'scripts', script))
+    }
     const components = JSON.parse(await readFile(path.join(project, 'pangea.components.json'), 'utf8'))
     await write('pangea.components.json', JSON.stringify(components))
     const manifest = { components: {
@@ -29,7 +31,11 @@ it('accepts matching staging metadata and rejects a stale Agent lock or missing 
     const runtime = '.pangea-build/runtime/pangea-runtime/'
     await write(runtime + 'src/pangea_agent/cli/main.py', '# adapter fixture\n')
     await write(runtime + 'src/pangea_agent/cli/adapter_api.py', '# source-first-v1 next_actions fixture\n')
-    await write(runtime + '.agents/pangea/dsh.md', '# source-first-v1 fixture\n')
+    await write('agent/.agents/pangea/dsh.md', '# source-first-v1 fixture\n')
+    await write('agent/.agents/skills/private-house-code/SKILL.md', 'development')
+    await write('agent/.opencode/skills/unreleased/SKILL.md', 'development')
+    await write('agent/.opencode/skills/product-blackbox-test-case/SKILL.md', 'bundled')
+    execFileSync(process.execPath, [path.join(root, 'scripts/product-agent-assets.mjs'), path.join(root, 'agent'), path.join(root, runtime)])
     for (const file of [
       '.pangea-build/plugins/dsh-pangea-companion/vendor/pangea-verify/src/index.js',
       '.pangea-build/plugins/dsh-pangea-companion/vendor/pangea-verify/bin/cli.mjs',
@@ -45,7 +51,6 @@ it('accepts matching staging metadata and rejects a stale Agent lock or missing 
       ...['c_cpp_risk_methods', 'lua_risk_methods'].map(name => `${runtime}src/pangea_agent/rubrics/builtin/${name}.md`),
       runtime + '.opencode/agents/pangea-agent.md',
       runtime + '.opencode/plugins/pangea.ts',
-      runtime + '.opencode/skills/product-blackbox-test-case/SKILL.md',
       '.pangea-build/runtime/python/python.exe',
       '.pangea-build/update/pangea-update.json',
       'build/apply-portable-update.ps1',
@@ -53,6 +58,11 @@ it('accepts matching staging metadata and rejects a stale Agent lock or missing 
     ]) await write(file, 'metadata test fixture')
     const verify = () => execFileSync(process.execPath, [path.join(root, 'scripts/verify-pangea-staging.mjs')], { encoding: 'utf8', stdio: 'pipe' })
     expect(verify()).toContain('staging verified')
+    for (const directory of ['.agents/skills', '.opencode/skills/unreleased']) {
+      await write(runtime + directory + '/SKILL.md', 'stale staging')
+      expect(verify).toThrow(/Unexpected PANGEA runtime asset/)
+      await rm(path.join(root, runtime + directory), { recursive: true })
+    }
     // Windows PowerShell 5.1 Set-Content -Encoding UTF8 emits a BOM.
     await write('.pangea-build/manifest.json', '\uFEFF' + JSON.stringify(manifest))
     expect(verify()).toContain('staging verified')
