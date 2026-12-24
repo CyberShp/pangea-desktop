@@ -330,6 +330,8 @@ jobs:
           cache: npm
       - name: Install locked test dependencies without package lifecycle scripts
         run: npm ci --ignore-scripts --legacy-peer-deps
+      - name: Apply the packaged runtime patches for ACP and MCP tests
+        run: npx --no-install patch-package --error-on-fail
       - name: Verify trust, discovery, retry and immutable publication logic
         # gh and pwsh are mocked by CLI tests; this job cannot publish a release.
         run: npm run test:release-tools
