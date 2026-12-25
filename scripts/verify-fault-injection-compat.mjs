@@ -214,7 +214,9 @@ try {
     throw new Error('HTTP task did not reach terminal state')
   }
   await request('repositories', { source_path: source, repository_name: 'target' })
-  await request('repositories', { action: 'configure-repository', repository_name: 'target', git_path: source, base_ref: 'main', personal_branch: 'personal-A' })
+  // The fixture creates main only. The analysis ref and the branch synchronized before injection are independent.
+  await request('repositories', { action: 'configure-repository', repository_name: 'target',
+    git_path: source, base_ref: 'main', sync_branch: 'main', personal_branch: 'personal-A' })
   const { defaults } = await request('fault-injection', {}, 'GET')
   assert.equal(defaults.repositories[0].comparison.changed_count, 0)
   assert.equal(defaults.repositories[0].comparison.eol_only_count, 212)
@@ -222,6 +224,8 @@ try {
   const started = await generate('')
   const ready = await terminal(started.task.id)
   assert.equal(ready.status, 'ready', ready.error)
+  assert.equal(ready.repositories[0].sync_branch, 'main')
+  assert.equal(ready.repositories[0].source_commit, base)
   assert.match(ready.repositories[0].diff, /return -1;/)
   assert.equal(ready.result?.delivery?.replace_files?.[0]?.artifact, 'libtarget.a')
   const switched = await request('fault-injection', { action: 'set-variant', task_id: ready.id, build_variant: 'hitest' })
