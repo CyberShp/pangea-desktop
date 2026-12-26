@@ -173,7 +173,7 @@ describe('shared workspace and independent runtimes', () => {
     expect(env(active, custom)).toMatchObject(custom)
   })
 
-  it('updates only changed packaged files and defers initialization until publication', async () => {
+  async function prepareWorkspace() {
     const trial = await prepareTrial()
     const workspace = join(root, 'launch-root')
     const runtime = (base: string) => join(base, 'resources', 'pangea-runtime')
@@ -192,15 +192,55 @@ describe('shared workspace and independent runtimes', () => {
     await expect(ensurePangeaWorkspace(workspace, runtime(active), { trial })).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(stat(join(workspace, '.opencode'))).rejects.toMatchObject({ code: 'ENOENT' })
     const data = await ensurePangeaWorkspace(workspace, runtime(root))
+    const start = () => ensurePangeaWorkspace(workspace, runtime(active), {
+      trial, pythonExecutable: 'python.exe', runInitData: async () => { throw new Error('unexpected init') }
+    })
+    return { workspace, data, start, candidateRuntime: runtime(active), previousRuntime: runtime(root) }
+  }
+
+  it('seeds only missing OpenCode dependency files outside trial and never replaces existing copies', async () => {
+    const { workspace, data, start, candidateRuntime } = await prepareWorkspace()
+    const pkg = join(workspace, '.opencode/package.json')
+    const lock = join(workspace, '.opencode/package-lock.json')
+    for (const target of [pkg, lock]) expect(await readFile(target, 'utf8')).toBe('{}')
+    const dependency = JSON.stringify({ dependencies: { '@opencode-ai/plugin': '1.2.27' } }, null, 2)
+    expect(Buffer.byteLength(dependency)).toBe(63)
+    await writeFile(pkg, dependency)
+    await writeFile(lock, 'local lock')
+    await writeFile(join(candidateRuntime, '.opencode/package-lock.json'), 'new lock template')
+    await expect(start()).resolves.toBe(data)
+    expect(await readFile(pkg, 'utf8')).toBe(dependency)
+    expect(await readFile(lock, 'utf8')).toBe('local lock')
+    await rm(lock)
+    await expect(start()).resolves.toBe(data)
+    await expect(stat(lock)).rejects.toMatchObject({ code: 'ENOENT' })
+    await ensurePangeaWorkspace(workspace, candidateRuntime)
+    expect(await readFile(pkg, 'utf8')).toBe(dependency)
+    expect(await readFile(lock, 'utf8')).toBe('new lock template')
+  })
+
+  it('keeps local edits when the template is unchanged and reports a conflicting new template', async () => {
+    const { workspace, data, start, candidateRuntime, previousRuntime } = await prepareWorkspace()
+    const path = '.agents/pangea/dsh.md'
+    const local = join(workspace, path)
+    await writeFile(local, 'custom rules')
+    await expect(start()).resolves.toBe(data)
+    expect(await readFile(local, 'utf8')).toBe('custom rules')
+    await writeFile(join(candidateRuntime, path), 'updated rules')
+    await expect(start()).rejects.toThrow(/本地修改.*冲突.*dsh\.md/)
+    await rm(join(previousRuntime, path))
+    await expect(start()).rejects.toThrow(/本地修改.*冲突.*dsh\.md/)
+    expect(await readFile(local, 'utf8')).toBe('custom rules')
+  })
+
+  it('updates only changed packaged files and defers initialization until publication', async () => {
+    const { workspace, data, start } = await prepareWorkspace()
     const local = join(workspace, '.opencode/skills/custom')
     await writeFile(local, 'keep')
     const unchanged = join(workspace, '.agents/pangea/dsh.md')
     const old = await stat(unchanged)
     const changed = join(workspace, '.opencode/plugins/pangea.ts')
     await writeFile(changed, 'user change')
-    const start = () => ensurePangeaWorkspace(workspace, runtime(active), {
-      trial, pythonExecutable: 'python.exe', runInitData: async () => { throw new Error('unexpected init') }
-    })
     await expect(start()).rejects.toThrow('本地修改')
     expect(await readFile(changed, 'utf8')).toBe('user change')
     await writeFile(changed, 'v1')

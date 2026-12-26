@@ -49,7 +49,11 @@ public class DesktopFixture {
     if(text.Contains("fail_start")) {
       // Leave time for the supervisor to record the child and enter the health check.
       Thread.Sleep(1000);
-      return 23;
+      // Electron's app.quit() can exit with code 0 after a bootstrap exception.
+      Console.Error.WriteLine("[desktop] candidate failed Error: fixture workspace startup failed");
+      Console.Error.WriteLine("    at private-stack");
+      Console.Error.Flush();
+      return 0;
     }
     foreach(string arg in args) if(arg.StartsWith("--pangea-update-health=")) {
       string path=arg.Substring("--pangea-update-health=".Length);
@@ -288,6 +292,13 @@ try {
       $Result=[IO.File]::ReadAllText($Plan.result_path)|ConvertFrom-Json
       $ExpectedStatus=if($Mode -eq 'healthy'){'success'}else{'failed'};$ExpectedVersion=if($Mode -eq 'healthy'){'3.0.35'}else{'3.0.34'}
       if($Result.status -ne $ExpectedStatus -or ($Mode -eq 'failed-start' -and $Result.rollback -ne 'restored')){throw ($Result|ConvertTo-Json -Compress)}
+      if ($Mode -eq 'failed-start') {
+        $Progress = [IO.File]::ReadAllText("$PlanPath.progress.json") | ConvertFrom-Json
+        if ($Result.message -notmatch 'fixture workspace startup failed' -or $Result.message -notmatch '退出码 0' -or
+            $Result.message -match 'private-stack|已有实例' -or $Progress.message -cne $Result.message) {
+          throw "Candidate diagnostic did not survive rollback: $($Result.message)"
+        }
+      }
       Assert-Terminal $Terminal $Install
       $Current = Join-Path $Install '.pangea-switch/current.json'
       $Asset = Join-Path $Install 'launch-root/.agents/pangea/dsh.md'

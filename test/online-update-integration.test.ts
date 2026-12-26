@@ -6,12 +6,15 @@ import { cp, mkdir, mkdtemp, realpath, readFile, rm, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ensurePangeaWorkspace } from '../src/main/pangea-product'
+import { ensureLaunchRoot } from '../src/main/state/launch-root'
+import { createPortableHealthReporter } from '../src/main/update/portable-update-health'
 
-const mocks = vi.hoisted(() => ({ currentVersion: '3.0.30', fetch: vi.fn(), getPath: vi.fn(), prepare: vi.fn(), launch: vi.fn(), quit: vi.fn(), admission: vi.fn(), messages: [] as any[] }))
+const mocks = vi.hoisted(() => ({ currentVersion: '3.0.30', openFile: vi.fn(), fetch: vi.fn(), getPath: vi.fn(), prepare: vi.fn(), launch: vi.fn(), quit: vi.fn(), admission: vi.fn(), messages: [] as any[] }))
 vi.mock('electron', () => ({
   app: { getVersion: () => mocks.currentVersion, getPath: mocks.getPath, isPackaged: true, quit: mocks.quit },
-  BrowserWindow: { fromWebContents: () => ({}), getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: (_: string, status: unknown) => mocks.messages.push(status) } }] },
-  dialog: {}, ipcMain: { handle: vi.fn() }, net: { fetch: mocks.fetch }
+  BrowserWindow: { getFocusedWindow: () => undefined, fromWebContents: () => ({}), getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: (_: string, status: unknown) => mocks.messages.push(status) } }] },
+  dialog: { showOpenDialog: mocks.openFile }, ipcMain: { handle: vi.fn() }, net: { fetch: mocks.fetch }
 }))
 vi.mock('../src/main/update/update-network', async importOriginal => ({ ...(await importOriginal<any>()), createUpdateTransport: async () => ({ fetch: mocks.fetch, close: async () => {} }) }))
 vi.mock('../src/main/update/update-capability', () => ({ canImportPortableUpdate: () => true }))
@@ -19,7 +22,7 @@ vi.mock('../src/main/update/prepare-portable-helper', () => ({ preparePortableHe
 vi.mock('../src/main/update/launch-portable-helper', () => ({ launchPortableHelper: mocks.launch }))
 
 describe.each(['stable', 'test'] as const)('Desktop %s signed update pipeline', channel => {
-const baseVersion = channel === 'test' ? '3.0.30-test.9.abcdef0' : '3.0.30'
+const baseVersion = channel === 'test' ? '3.0.30-test.9.abcdef0' : '3.0.36'
 const storageChannel = channel === 'test' ? 'beta' : 'stable'
 let root: string
 let resourcesDescriptor: PropertyDescriptor | undefined
@@ -30,7 +33,7 @@ let intranetIndex: any
 let intranetUrl: string
 const intranetResponses = new Map<string, Buffer>()
 const responses = new Map<string, Buffer>()
-const version = channel === 'test' ? '3.0.31-test.10.abcdef0' : '3.0.31'
+const version = channel === 'test' ? '3.0.31-test.10.abcdef0' : '3.0.37'
 const name = `pangea-desktop-${version}-windows-x64-portable.zip`
 const prefix = 'fixture:'
 
@@ -52,6 +55,15 @@ beforeAll(async () => {
   // Real signed helper from the repository; staging must extract the signed copy.
   await writeFile(join(resources, 'update', 'apply-portable-update.ps1'), await readFile(resolve('build/apply-portable-update.ps1')))
   await writeFile(join(resources, 'update', 'pangea-launcher.exe'), 'fixture launcher')
+  const runtime = join(resources, 'pangea-runtime')
+  for (const dir of ['.agents/pangea', 'docs', '.opencode/plugins', '.opencode/agents', '.opencode/skills', '.opencode/commands']) {
+    await mkdir(join(runtime, dir), { recursive: true })
+  }
+  await writeFile(join(runtime, '.agents/pangea/dsh.md'), 'shared')
+  await writeFile(join(runtime, 'docs/source-first-cli-worker.md'), 'worker')
+  await writeFile(join(runtime, '.opencode/plugins/pangea.ts'), 'new plugin')
+  await writeFile(join(runtime, '.opencode/package.json'), '{"dependencies":{}}\r\n')
+  await writeFile(join(runtime, '.opencode/package-lock.json'), '{"lockfileVersion":3}\r\n')
   execFileSync(process.execPath, ['scripts/create-signed-portable-package.mjs', '--app-dir', app,
     '--private-key', join(root, 'private.pem'), '--output', join(root, 'dist', name), '--version', version, '--channel', channel], { cwd: resolve('.') })
   for (const file of [name, 'pangea-desktop-update.json', 'pangea-desktop-update.json.sig']) {
@@ -61,6 +73,7 @@ beforeAll(async () => {
   const base = join(root, 'base')
   await cp(app, base, { recursive: true })
   await writeFile(join(base, 'PANGEA Desktop.exe'), 'baseline executable')
+  await writeFile(join(base, 'resources/pangea-runtime/.opencode/plugins/pangea.ts'), 'old plugin')
   await writeFile(join(base, 'resources', 'pangea-manifest.json'), JSON.stringify({ product: { version: baseVersion }, components: { agent: { commit: 'a'.repeat(40) } } }))
   await mkdir(join(root, 'base-dist'))
   execFileSync(process.execPath, ['scripts/create-signed-portable-package.mjs', '--app-dir', base,
@@ -232,6 +245,106 @@ async function enableIntranet(index = intranetIndex) {
   activeIndex = index
   mocks.fetch.mockImplementation(async (url: string) => url === intranetUrl || url === intranetUrl.replaceAll('%2F', '/') ? Response.json(activeIndex) : intranetResponses.has(url) ? new Response(new Uint8Array(intranetResponses.get(url)!)) : new Response('', { status: 404 }))
 }
+
+it('rejects a manually selected patch for a different baseline before preparing a candidate', async () => {
+  mocks.currentVersion = version
+  try {
+    mocks.openFile.mockResolvedValueOnce({ canceled: false, filePaths: [join(root, 'dist', 'patch.zip')] })
+    expect(await manager.importPortableUpdatePackage()).toMatchObject({
+      phase: 'error', manual: true, packageType: 'patch', baseVersion, availableVersion: version,
+      message: `此补丁仅适用于 ${baseVersion}，当前版本为 ${version}。`
+    })
+    expect(mocks.prepare).not.toHaveBeenCalled()
+    expect(mocks.launch).not.toHaveBeenCalled()
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  } finally { mocks.currentVersion = baseVersion }
+})
+
+it('manually imports a signed patch and opens the shared workspace with OpenCode dependency edits', { timeout: 30_000 }, async () => {
+  // Unlike the online fixture, this patch must bring its own updated helper.
+  const install = join(root, 'offline-install')
+  const generation = channel === 'stable' ? 2 : 0
+  const active = generation ? join(install, 'versions', 'v123456789abc') : install
+  const resources = join(active, 'resources')
+  const patch = join(root, '手动导入 [patch].zip')
+  await cp(join(root, 'base'), active, { recursive: true })
+  await writeFile(join(resources, 'update/apply-portable-update.ps1'), '# previous helper')
+  execFileSync(process.execPath, ['scripts/create-signed-portable-package.mjs', '--app-dir', active,
+    '--private-key', join(root, 'private.pem'), '--output', join(root, 'offline-dist', `pangea-desktop-${baseVersion}-windows-x64-portable.zip`), '--version', baseVersion, '--channel', channel])
+  execFileSync(process.execPath, ['scripts/create-signed-portable-patch.mjs', '--base-dir', active, '--target-dir', join(root, 'app'),
+    '--private-key', join(root, 'private.pem'), '--output', patch, '--from-version', baseVersion, '--to-version', version, '--channel', channel])
+
+  const workspace = join(install, 'launch-root')
+  if (generation) {
+    await mkdir(join(install, '.pangea-switch'))
+    await writeFile(join(install, '.pangea-switch/current.json'), JSON.stringify({
+      schema_version: 1, active: 'v123456789abc', previous: 'legacy', generation,
+      version: baseVersion, transaction_id: 'a'.repeat(32), manifest_sha256: 'b'.repeat(64)
+    }))
+    await mkdir(join(workspace, 'pangea-data'), { recursive: true })
+  }
+  const previousRuntime = join(resources, 'pangea-runtime')
+  const data = await ensurePangeaWorkspace(workspace, previousRuntime)
+  const dependencies = JSON.stringify({ dependencies: { '@opencode-ai/plugin': '1.2.27' } }, null, 2)
+  expect(Buffer.byteLength(dependencies)).toBe(63)
+  const lock = '{"lockfileVersion":3,"packages":{"node_modules/@opencode-ai/plugin":{"version":"1.2.27"}}}'
+  await writeFile(join(workspace, '.opencode/package.json'), dependencies)
+  await writeFile(join(workspace, '.opencode/package-lock.json'), lock)
+  const executable = process.execPath
+  const originalResources = process.resourcesPath
+  try {
+    process.execPath = join(active, 'PANGEA Desktop.exe')
+    Object.defineProperty(process, 'resourcesPath', { value: resources, configurable: true })
+    mocks.openFile.mockResolvedValueOnce({ canceled: false, filePaths: [patch] })
+    expect(await manager.importPortableUpdatePackage()).toMatchObject({
+      phase: 'downloaded', manual: true, packageType: 'patch', baseVersion, availableVersion: version
+    })
+    expect(mocks.launch).not.toHaveBeenCalled()
+    vi.useFakeTimers()
+    expect(await manager.installImportedUpdate()).toEqual({ helperLaunched: true })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(mocks.quit).toHaveBeenCalledOnce()
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+    process.execPath = executable
+    Object.defineProperty(process, 'resourcesPath', { value: originalResources, configurable: true })
+  }
+  const [prepareHelper, preparePlan] = mocks.prepare.mock.calls[0]!
+  const [helper, planPath] = mocks.launch.mock.calls[0]!
+  const targetHelper = await readFile(resolve('build/apply-portable-update.ps1'))
+  expect(await readFile(prepareHelper)).toEqual(targetHelper)
+  expect(await readFile(helper)).toEqual(targetHelper)
+  const prepared = JSON.parse(await readFile(preparePlan, 'utf8'))
+  const plan = JSON.parse(await readFile(planPath, 'utf8'))
+  expect(plan).toMatchObject({
+    operation: 'activate', package_type: 'patch', expected_base_version: baseVersion, expected_version: version,
+    candidate_id: prepared.candidate_id, package_path: prepared.package_path, expected_generation: generation,
+    install_root: install, active_root: active
+  })
+
+  // Stand in for Windows slot creation with the staged ZIP's changed plugin and
+  // baseline templates, then run the production workspace sync and marker writer.
+  const zip = await unzipper.Open.file(plan.package_path)
+  const plugin = '.opencode/plugins/pangea.ts'
+  const replacement = zip.files.find(entry => entry.path === 'payload/resources/pangea-runtime/' + plugin)!
+  const candidateResources = join(install, 'versions', plan.candidate_id, 'resources')
+  const candidateRuntime = join(candidateResources, 'pangea-runtime')
+  await cp(previousRuntime, candidateRuntime, { recursive: true })
+  await writeFile(join(candidateRuntime, plugin), await replacement.buffer())
+  const launch = await ensureLaunchRoot(plan.user_data_root, { resourcesPath: candidateResources })
+  expect(launch).toBe(workspace)
+  expect(await ensurePangeaWorkspace(launch, candidateRuntime, { trial: {
+    id: 'b'.repeat(32), candidateId: plan.candidate_id, previousRoot: plan.active_root, generation: generation + 1,
+    transactionPath: join(install, '.pangea-switch/transaction.json'), workerPid: process.pid, version, manifestSha256: 'c'.repeat(64)
+  } })).toBe(data)
+  expect(await readFile(join(workspace, plugin), 'utf8')).toBe('new plugin')
+  expect(await readFile(join(workspace, '.opencode/package.json'), 'utf8')).toBe(dependencies)
+  expect(await readFile(join(workspace, '.opencode/package-lock.json'), 'utf8')).toBe(lock)
+  expect(await createPortableHealthReporter(plan.health_marker, version)()).toBe(true)
+  expect(JSON.parse(await readFile(plan.health_marker, 'utf8'))).toMatchObject({ pid: process.pid, version })
+})
+
 it('generates query URLs and uses a real signed patch through the online install handoff', async () => {
   expect(intranetIndex.patches).toHaveLength(1)
   await enableIntranet()

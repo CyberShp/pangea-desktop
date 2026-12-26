@@ -945,12 +945,13 @@ async function waitForPluginRecoveryAction(options: {
 }
 
 function showUnexpectedError(error: unknown): void {
-  const message = error instanceof Error ? error.stack ?? error.message : String(error)
-  console.error('[pangea-desktop] Unexpected error:', message)
   if (portableTrial) {
+    console.error('[desktop] candidate failed', error)
     if (!quitting) app.quit()
     return
   }
+  const message = error instanceof Error ? error.stack ?? error.message : String(error)
+  console.error('[pangea-desktop] Unexpected error:', message)
   dialog.showErrorBox('PANGEA Desktop encountered an error', message)
 }
 
@@ -961,7 +962,9 @@ async function showPluginRecovery(options?: {
 }): Promise<void> {
   if (failureRecoveryVisible || quitting) return
   if (portableTrial) {
-    runtime.note(`[desktop] candidate failed: ${options?.message ?? 'plugin recovery needed'}`)
+    const reason = `[desktop] candidate failed: ${options?.message || '工作台插件需要修复。'}`
+    runtime.note(reason)
+    console.error(reason)
     app.quit()
     return
   }
@@ -1468,7 +1471,7 @@ function allowPortableLaunch(): boolean {
     return true
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    if (process.argv.some(arg => arg.startsWith('--pangea-update-health='))) console.error(message)
+    if (process.argv.some(arg => arg.startsWith('--pangea-update-health='))) console.error('[desktop] candidate failed', message)
     else dialog.showErrorBox('PANGEA Desktop', message)
     return false
   }
@@ -1725,8 +1728,10 @@ if (isDaemonLaunch(process.env, process.platform)) {
 } else {
   configureAppIdentity()
   configureApplicationLocale()
-  const singleInstance = allowPortableLaunch() && app.requestSingleInstanceLock()
+  const allowed = allowPortableLaunch()
+  const singleInstance = allowed && app.requestSingleInstanceLock()
   if (!singleInstance) {
+    if (allowed && portableTrial) console.error('[desktop] candidate failed: 未取得工作台单实例锁。')
     app.quit()
   } else {
     app.on('second-instance', (_event, argv) => {

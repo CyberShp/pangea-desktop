@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { constants, copyFile, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { delimiter, dirname, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { portableInstallRoot, type PortableTrial } from './state/portable-layout'
@@ -10,7 +10,7 @@ const execFileAsync = promisify(execFile)
 const DATA_DIRECTORIES = ['repositories', 'inbox', 'coverage', 'assets', 'runs', '.pangea'] as const
 const MEANINGFUL_DATA_DIRECTORIES = ['repositories', 'inbox', 'coverage', 'assets', 'runs', 'methodologies', '.pangea'] as const
 const OPENCODE_RUNTIME_DIRECTORIES = ['agents', 'commands', 'plugins', 'skills'] as const
-const OPENCODE_RUNTIME_FILES = ['package.json', 'package-lock.json'] as const
+const OPENCODE_DEPENDENCY_SEEDS = ['package.json', 'package-lock.json'] as const
 export const PANGEA_DESKTOP_MARKER = 'desktop-initialized.json'
 
 export interface PangeaWorkspaceOptions {
@@ -51,14 +51,18 @@ export async function assertPortableTaskIndex(dshHome: string): Promise<void> {
   }
 }
 
-async function existingFile(path: string): Promise<Buffer | undefined> {
+async function hasRegularFile(path: string): Promise<boolean> {
   try {
     if (!(await lstat(path)).isFile()) throw new Error(`工作区文件类型不匹配：${path}`)
-    return await readFile(path)
+    return true
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
     throw error
   }
+}
+
+async function existingFile(path: string): Promise<Buffer | undefined> {
+  return await hasRegularFile(path) ? readFile(path) : undefined
 }
 
 /** Synchronize only packaged paths. Never walk or remove unlisted user files.
@@ -79,12 +83,14 @@ async function syncRuntimeContracts(
     const existing = await existingFile(target)
     if (existing?.equals(next)) return
     if (existing) {
-      if (!trial) {
+      const prior = trial && await existingFile(join(trial.previousRoot, 'resources', 'pangea-runtime', path))
+      if (!trial || prior?.equals(next)) {
         console.warn(`[desktop] 保留本地修改的工作区文件：${target}`)
         return
       }
-      const prior = await existingFile(join(trial.previousRoot, 'resources', 'pangea-runtime', path))
-      if (!prior?.equals(existing)) throw new Error(`工作区文件有本地修改，原文件已保留：${target}`)
+      if (!prior?.equals(existing)) {
+        throw new Error(`工作区文件的本地修改与新版模板冲突，已保留原文件：${target}。请将该文件移至工作区外备份后重试。`)
+      }
     }
     const temporary = join(dirname(target), `.${randomUUID()}.tmp`)
     try {
@@ -111,7 +117,19 @@ async function syncRuntimeContracts(
   await syncFile(join('docs', 'source-first-cli-worker.md'))
   await ensureFolder('.opencode')
   for (const name of OPENCODE_RUNTIME_DIRECTORIES) await syncDirectory(join('.opencode', name))
-  for (const name of OPENCODE_RUNTIME_FILES) await syncFile(join('.opencode', name))
+  // OpenCode owns these files after creation. Trial snapshots omit them, so a
+  // candidate must never seed or replace them, even when one is missing.
+  for (const name of OPENCODE_DEPENDENCY_SEEDS) {
+    const path = join('.opencode', name)
+    const target = targetFile(path)
+    if (await hasRegularFile(target) || trial) continue
+    try {
+      await copyFile(sourceFile(path), target, constants.COPYFILE_EXCL)
+    } catch (error) {
+      // OpenCode may have created its own copy since the existence check.
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !await hasRegularFile(target)) throw error
+    }
+  }
 }
 
 export async function ensurePangeaWorkspace(

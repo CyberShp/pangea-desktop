@@ -1979,20 +1979,40 @@ function Start-PortableDesktop {
   }
 }
 
+function Assert-PortableDesktopRunning {
+  param($Process, [string]$Description, [string]$LaunchLog)
+  $Process.Refresh()
+  if (-not $Process.HasExited) { return }
+  $Identity = "（PID $($Process.Id)，退出码 $($Process.ExitCode)）。"
+  $Message = "$Description$Identity"
+  if ($LaunchLog) {
+    # Only relay the Desktop's own first error line. Other stderr can include
+    # plugin output, credentials and stack traces. Never read another run's log.
+    $Tail = Get-UpdateLogTail "$LaunchLog.stderr"
+    $Reason = ''
+    if ($Tail -cmatch '(?m)^\uFEFF?\[desktop\] candidate failed(?:[ \t]*:[ \t]*|[ \t]+)(?:Error:[ \t]*)?([^\r\n\u0085\u2028\u2029]+)') {
+      $Reason = ($Matches[1] -replace '[\x00-\x1f\x7f]+',' ').Trim()
+    }
+    if ($Reason -and $Reason -notmatch '(?:authorization|cookie|api[-_]?key|password|passwd|token|secret|bearer|密码|密钥)[\s":=：]|://[^/\s]+@') {
+      if ($Reason.Length -gt 160) { $Reason = $Reason.Substring(0,90) + '…' + $Reason.Substring($Reason.Length - 65) }
+      $Message = "${Description}：$Reason$Identity"
+    } else {
+      $Message += "请查看启动日志：$LaunchLog.stderr"
+    }
+  }
+  Write-UpdateLog $Message
+  throw $Message
+}
+
 function Wait-PortableDesktopHealthy {
   param($Process, [string]$Marker, [string]$Version, [int]$TimeoutSeconds = 300,
-    [string]$Stage = 'health-check', [int]$Percent = 92)
+    [string]$Stage = 'health-check', [int]$Percent = 92, [string]$LaunchLog = '')
   $Deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
   $LastProgress = [DateTime]::MinValue
   $Description = if ($Stage -eq 'rollback-health') { '原版本工作台' } else { '新版本工作台' }
   $HealthDetail = '尚未收到工作台就绪确认'
   while ([DateTime]::UtcNow -lt $Deadline) {
-    $Process.Refresh()
-    if ($Process.HasExited) {
-      $Message = "$Description 启动进程已退出，PID $($Process.Id)，退出码 $($Process.ExitCode)。请查看启动日志；退出码 0 也可能是已有实例占用。"
-      Write-UpdateLog $Message
-      throw $Message
-    }
+    Assert-PortableDesktopRunning $Process "${Description}启动进程已退出" $LaunchLog
     if (Test-Path -LiteralPath $Marker -PathType Leaf) {
       try {
         $Health = [IO.File]::ReadAllText($Marker, [Text.Encoding]::UTF8) | ConvertFrom-Json
@@ -3179,18 +3199,16 @@ function Invoke-PortableSwitch($Layout,$Receipt) {
   $LaunchLog=Join-Path ([IO.Path]::GetDirectoryName($PlanPath)) 'desktop-start.log'
   $Child=Start-PortableDesktop (Join-Path $Candidate 'PANGEA Desktop.exe') $HealthMarker $LaunchLog
   try {
-    $Child.Refresh()
-    if ($Child.HasExited) { throw "新版启动后立即退出，退出码 $($Child.ExitCode)。" }
+    Assert-PortableDesktopRunning $Child '新版启动后立即退出' $LaunchLog
     $Tx.child_pid=$Child.Id
     $Tx.child_created=$Child.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
     Write-PortableTransactionJson $Layout.Journal $Tx
-    Wait-PortableDesktopHealthy $Child $HealthMarker $ExpectedVersion -TimeoutSeconds $StartupHealthTimeoutSeconds | Out-Null
+    Wait-PortableDesktopHealthy $Child $HealthMarker $ExpectedVersion -TimeoutSeconds $StartupHealthTimeoutSeconds -LaunchLog $LaunchLog | Out-Null
     $Tx.healthy=$true
     Write-PortableTransactionJson $Layout.Journal $Tx
     $Before=Get-SwitchLayout $Layout.Root
     if (Test-SwitchPublished $Before $Tx) { throw '该事务已提交。' }
-    $Child.Refresh()
-    if ($Child.HasExited) { throw '新版在提交前退出。' }
+    Assert-PortableDesktopRunning $Child '新版在提交前退出' $LaunchLog
     # Only the durable current pointer allows trial writes and completes activation.
     $Pointer=@{schema_version=1;active=$Id;previous=$Tx.source_id;generation=([long]$Tx.generation+1)
       transaction_id=$Tx.id;version=$ExpectedVersion;manifest_sha256=$Receipt.manifest_sha256}
@@ -3203,8 +3221,10 @@ function Invoke-PortableSwitch($Layout,$Receipt) {
 # The application updates only the following files during trial startup. Read
 # their names and proposed contents from the verified candidate manifest,
 # never by traversing launch-root (which can contain large source trees).
-function Test-PortableWorkspaceAsset([string]$Relative) {
-  return $Relative -cmatch '^(\.agents/.+|\.opencode/((agents|commands|plugins|skills)/.+|package(-lock)?\.json)|docs/source-first-cli-worker\.md)$'
+function Test-PortableWorkspaceAsset([string]$Relative, [switch]$IncludeLegacyPackages) {
+  # OpenCode owns its dependency files. Only older snapshots can contain them.
+  if ($IncludeLegacyPackages -and $Relative -cin @('.opencode/package.json', '.opencode/package-lock.json')) { return $true }
+  return $Relative -cmatch '^(\.agents/.+|\.opencode/(agents|commands|plugins|skills)/.+|docs/source-first-cli-worker\.md)$'
 }
 
 function Get-PortableWorkspaceLocation([string]$InstallRoot) {
@@ -3222,7 +3242,7 @@ function Get-PortableWorkspaceLocation([string]$InstallRoot) {
 }
 
 function Get-PortableWorkspaceFile([string]$Root, [string]$Relative) {
-  if (-not (Test-PortableWorkspaceAsset $Relative) -or
+  if (-not (Test-PortableWorkspaceAsset $Relative -IncludeLegacyPackages) -or
       $Relative -match '(^|/)\.{1,2}(/|$)|[\\:\x00]|[. ](/|$)|//') {
     throw "Invalid workspace asset path: $Relative"
   }
@@ -3777,7 +3797,7 @@ try {
     $ExpectedVersion = if ($Transaction.state -eq 'committed') { $Transaction.target_version } else { $Transaction.base_version }
     $RecoveryLog = Join-Path ([IO.Path]::GetDirectoryName($PlanPath)) 'recovered-start.log'
     $RecoveryProcess = Start-PortableDesktop $InstalledExecutable "$PlanPath.recovered-healthy.json" $RecoveryLog
-    try { Wait-PortableDesktopHealthy $RecoveryProcess "$PlanPath.recovered-healthy.json" $ExpectedVersion -TimeoutSeconds $StartupHealthTimeoutSeconds -Stage 'rollback-health' -Percent 36 | Out-Null }
+    try { Wait-PortableDesktopHealthy $RecoveryProcess "$PlanPath.recovered-healthy.json" $ExpectedVersion -TimeoutSeconds $StartupHealthTimeoutSeconds -Stage 'rollback-health' -Percent 36 -LaunchLog $RecoveryLog | Out-Null }
     finally { $RecoveryProcess.Dispose() }
     $RecoveryMessage="中断升级已处理，版本 $ExpectedVersion 已启动并确认就绪。候选文件和配置快照已保留；如需升级，请重新发起。"
     Write-UpdateResult 'success' $RecoveryMessage $Transaction.state
@@ -3796,7 +3816,7 @@ try {
     $RestoredVersion=(Get-PortableRootIdentity $Layout.Active).version
     $RecoveryLog=Join-Path ([IO.Path]::GetDirectoryName($PlanPath)) 'recovered-start.log'
     $RecoveryProcess=Start-PortableDesktop $InstalledExecutable "$PlanPath.recovered-healthy.json" $RecoveryLog
-    try { Wait-PortableDesktopHealthy $RecoveryProcess "$PlanPath.recovered-healthy.json" $RestoredVersion -TimeoutSeconds $StartupHealthTimeoutSeconds -Stage 'rollback-health' -Percent 36 | Out-Null }
+    try { Wait-PortableDesktopHealthy $RecoveryProcess "$PlanPath.recovered-healthy.json" $RestoredVersion -TimeoutSeconds $StartupHealthTimeoutSeconds -Stage 'rollback-health' -Percent 36 -LaunchLog $RecoveryLog | Out-Null }
     finally { $RecoveryProcess.Dispose() }
     $RecoveryMessage="中断的升级已恢复，版本 $RestoredVersion 已就绪。"
     Write-UpdateResult 'success' $RecoveryMessage $RecoveryCompletionState
@@ -3876,7 +3896,7 @@ try {
         Write-UpdateResult 'failed' ("$FailureMessage 原版本文件已保留，正在确认工作台恢复启动。") $Rollback
         Set-UpdateStage '原版本文件已保留，正在重新启动工作台…' 36 'rollback-start'
         $RecoveryProcess = Start-PortableDesktop $InstalledExecutable $RecoveryMarker $RecoveryLog
-        Wait-PortableDesktopHealthy $RecoveryProcess $RecoveryMarker $PreviousVersion -TimeoutSeconds $StartupHealthTimeoutSeconds -Stage 'rollback-health' -Percent 36 | Out-Null
+        Wait-PortableDesktopHealthy $RecoveryProcess $RecoveryMarker $PreviousVersion -TimeoutSeconds $StartupHealthTimeoutSeconds -Stage 'rollback-health' -Percent 36 -LaunchLog $RecoveryLog | Out-Null
         $FailureMessage+=' 原版本文件已保留，工作台已重新启动并确认就绪。'
       } catch {
         $FailureMessage+=" 原版本文件已保留，但工作台恢复启动未确认：$($_.Exception.Message) 启动日志：$RecoveryLog（另见 .stdout / .stderr）。"

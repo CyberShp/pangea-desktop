@@ -11,6 +11,7 @@ if ($ParseErrors.Count) { throw ($ParseErrors | Out-String) }
 # Exercise real state functions on every platform. In particular, a monitor
 # holding an older running snapshot must not overwrite a worker's final result.
 $Names = @('Write-UpdateLog','Write-AtomicUpdateJson','Write-UpdateResult','Write-UpdateProgress','Read-UpdateProgress','Test-UpdateWorkerIdentity','Set-InterruptedUpdateFailure','Wait-UpdateHandoff','Test-PortableIOWorker','Publish-PortableIOProgress')
+$Names += @('Get-UpdateLogTail','Assert-PortableDesktopRunning','Wait-PortableDesktopHealthy')
 foreach ($Definition in $Ast.FindAll({ param($Node) $Node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
   if ($Definition.Name -in $Names) { Invoke-Expression $Definition.Extent.Text }
 }
@@ -72,6 +73,36 @@ try {
     }
   }
   Write-Output 'PASS: stale running snapshots preserve a newly published terminal outcome'
+
+  $LaunchLog = Join-Path $StateRoot 'desktop-start [中文].log'
+  $Exited = [pscustomobject]@{ Id=31280; HasExited=$true; ExitCode=0 }
+  Add-Member -InputObject $Exited -MemberType ScriptMethod -Name Refresh -Value {}
+  $Reason = '工作区文件有本地修改，原文件已保留：D:\工作区\.opencode\package.json'
+  [IO.File]::WriteAllText("$LaunchLog.stderr", "unrelated-private-output`r`n[desktop] candidate failed Error: $Reason`r`n    at syncFile (private-stack)`r`n")
+  $Failure = ''
+  try { Wait-PortableDesktopHealthy $Exited "$PlanPath.healthy.json" $ExpectedVersion -TimeoutSeconds 1 -LaunchLog $LaunchLog }
+  catch { $Failure = $_.Exception.Message }
+  if (-not $Failure.Contains($Reason) -or $Failure -notmatch 'PID 31280，退出码 0' -or $Failure -match 'private|已有实例|[\r\n]') {
+    throw "Exit 0 lost the Desktop cause or forwarded unrelated stderr: $Failure"
+  }
+  Write-UpdateResult failed $Failure restored
+  Write-UpdateProgress -State failed -Stage failed -Message $Failure -Percent 35 -Rollback restored
+  $SavedResult = [IO.File]::ReadAllText($ResultPath) | ConvertFrom-Json
+  if ($SavedResult.message -cne $Failure -or (Read-UpdateProgress "$PlanPath.progress.json").message -cne $Failure) {
+    throw 'The update window and restored Desktop must receive the same launch diagnostic.'
+  }
+  $OtherLog = Join-Path $StateRoot 'rollback-start.log'
+  $Exited.ExitCode = 17
+  foreach ($Output in @('', 'sensitive noise', '[desktop] candidate failed: token=private')) {
+    if ($Output) { [IO.File]::WriteAllText("$OtherLog.stderr", $Output) }
+    $Failure = ''
+    try { Assert-PortableDesktopRunning $Exited '原版本工作台启动进程已退出' $OtherLog }
+    catch { $Failure = $_.Exception.Message }
+    if (-not $Failure.Contains("$OtherLog.stderr") -or $Failure -notmatch '退出码 17' -or $Failure -match 'private|sensitive|package.json|已有实例') {
+      throw "Fallback did not isolate the actual launch log: $Failure"
+    }
+  }
+  Write-Output 'PASS: exit 0 preserves the candidate reason in both results, unrelated or sensitive stderr stays local'
 
   # A recycled PID must not be mistaken for the original worker identity.
   $Reused = [pscustomobject]@{ worker_pid=$PID; worker_started_at=[DateTime]::UtcNow.AddYears(-1).ToString('o') }

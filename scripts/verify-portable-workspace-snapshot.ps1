@@ -47,7 +47,10 @@ function New-Manifest($Assets) {
 }
 $Agent = '.agents/pangea/dsh.md'
 $Plugin = '.opencode/plugins/pangea.ts'
-$Package = '.opencode/package-lock.json'
+$Package = '.opencode/skills/[汉字]/package-lock.json'
+$Dependencies = '.opencode/package.json'
+$Lock = '.opencode/package-lock.json'
+$LocalDependencies = @('{', '  "dependencies": {', '    "@opencode-ai/plugin": "1.2.27"', '  }', '}') -join [char]10
 $Doc = 'docs/source-first-cli-worker.md'
 $Skill = '.opencode/skills/[汉字]/SKILL.md'
 $Report = 'pangea-data/runs/old/report.md'
@@ -57,12 +60,18 @@ try {
   Put-Asset $Doc 'same'
   Put-Asset $Report 'untouched report'
   Put-Asset '.opencode/plugins/custom.ts' 'untouched custom'
+  Put-Asset $Dependencies $LocalDependencies
+  Put-Asset $Lock 'local lock'
   New-Manifest ([ordered]@{
     $Agent='candidate'; $Plugin='new plugin'; $Doc='same'; $Package='new package'; $Skill='new skill'
+    $Dependencies='{"dependencies":{}}'; $Lock='{}'
     $Report='not a managed asset'; 'docs/other.md'='unrelated'
   })
   New-PortableWorkspaceSnapshot -InstallRoot $Install -CandidateRoot $Candidate -SnapshotRoot $Snapshot
   $Record = Read-Record
+  if ($Record.files.path -contains $Dependencies -or $Record.files.path -contains $Lock) {
+    throw 'OpenCode dependency files must not be tracked as trial writes.'
+  }
   if ($Record.files.Count -ne 4 -or @([IO.Directory]::GetFiles($Snapshot,'*.bin')).Count -ne 2) {
     throw 'Snapshot must contain exactly two originals and two predictions, no unchanged files.'
   }
@@ -71,6 +80,8 @@ try {
   Put-Asset $Plugin 'new plugin'
   Put-Asset $Package 'new package'
   Put-Asset $Skill 'new skill'
+  Put-Asset $Dependencies 'runtime rewrite'
+  Put-Asset $Lock 'rewritten lock'
   Put-Text (Join-Path $Snapshot '1.bin') 'corrupt'
   Expect-Failure 'integrity check' { Restore-Assets }
   Assert-Asset $Agent 'candidate'
@@ -87,6 +98,8 @@ try {
   Assert-Asset $Doc 'same'
   Assert-Asset $Report 'untouched report'
   Assert-Asset '.opencode/plugins/custom.ts' 'untouched custom'
+  Assert-Asset $Dependencies 'runtime rewrite'
+  Assert-Asset $Lock 'rewritten lock'
   foreach ($Created in @($Package,$Skill)) {
     if ([IO.File]::Exists((Join-Path $Workspace $Created))) { throw "Left candidate file $Created" }
   }
@@ -102,11 +115,39 @@ try {
   Assert-Asset $Package 'edited by user'
   if ([IO.File]::ReadAllText((Join-Path $Snapshot '0.bin')) -cne 'original') { throw 'Conflict lost its original backup.' }
   Write-Output 'PASS: external edits are retained while other files are restored'
-  New-Manifest ([ordered]@{$Doc='same'})
+  [IO.File]::Delete((Join-Path $Workspace $Dependencies))
+  [IO.File]::Delete((Join-Path $Workspace $Lock))
+  New-Manifest ([ordered]@{$Doc='same'; $Dependencies='{}'; $Lock='{}'})
   $Empty = Join-Path $Root 'unchanged'
   New-PortableWorkspaceSnapshot $Install $Candidate $Empty
+  $EmptyRecord = [IO.File]::ReadAllText((Join-Path $Empty 'workspace.json')) | ConvertFrom-Json
+  if ($EmptyRecord.files.Count -ne 0) { throw 'Missing OpenCode dependencies should not register as trial creations.' }
+  Put-Asset $Dependencies '{}'
+  Put-Asset $Lock '{}'
   Restore-PortableWorkspaceSnapshot $Install $Empty
-  Write-Output 'PASS: no changes produce a valid empty snapshot'
+  Assert-Asset $Dependencies '{}'
+  Assert-Asset $Lock '{}'
+  Write-Output 'PASS: empty snapshot ignores OpenCode dependency files created or changed during trial'
+
+  # Simulate an interrupted upgrade whose older helper tracked both files.
+  $Legacy = Join-Path $Root 'legacy'
+  $TrialHash = Get-UpdateProfileHash ($Encoding.GetBytes('{}'))
+  $LegacyRecord = @{
+    schema_version=1; root=$Record.root; identity=$Record.identity
+    files=@(
+      @{path=$Dependencies; before=(Get-UpdateProfileHash ($Encoding.GetBytes($LocalDependencies))); trial=$TrialHash}
+      @{path=$Lock; before=$null; trial=$TrialHash}
+    )
+  }
+  Put-Text (Join-Path $Legacy '0.bin') $LocalDependencies
+  Put-Text (Join-Path $Legacy 'workspace.json') (ConvertTo-Json -InputObject $LegacyRecord -Depth 5)
+  Restore-PortableWorkspaceSnapshot $Install $Legacy
+  Assert-Asset $Dependencies $LocalDependencies
+  if ([IO.File]::Exists((Join-Path $Workspace $Lock))) { throw 'Legacy trial lock not removed.' }
+  Put-Asset $Lock 'later user edit'
+  Expect-Failure 'package-lock\.json' { Restore-PortableWorkspaceSnapshot $Install $Legacy }
+  Assert-Asset $Lock 'later user edit'
+  Write-Output 'PASS: legacy dependency snapshots still restore originals and protect subsequent edits'
   $Nested = '.agents/' + ('nested-folder/' * 20) + 'long.md'
   $LongSnapshot = Join-Path $Root 'long'
   New-Manifest ([ordered]@{$Nested='trial'})
