@@ -1,3 +1,4 @@
 2026-10-15: build the portable updater fix that automatically releases verified runtime, terminal and Explorer installation locks without confirmation dialogs. Include Node/Python/cmd, Agent launchers, uv/uvx and terminal hosts; retain process identity checks and Explorer recovery. Validate Windows lock cleanup, update rollback and the complete portable package.
 2026-12-16: Build the PANGEA Desktop 3.0.33 Windows test package with ordinary case verification, NAS and diagnose guidance, and separate business, coverage and cleanup results.
 2026-12-21: Build the PANGEA Desktop 3.0.35 Windows test package with an in-place launcher and independent version directories.
+2026-12-27: Build the Windows test package with dsh-pangea e842afd for device topology, live verification and per-point rollback and restore of historical injection tasks.
