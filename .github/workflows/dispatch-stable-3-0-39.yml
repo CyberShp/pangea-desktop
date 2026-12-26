@@ -1,14 +1,14 @@
-name: Dispatch PANGEA Desktop 3.0.38 once
+name: Dispatch PANGEA Desktop 3.0.39 once
 on:
   push:
     branches: [langgraph]
-    paths: ['.github/workflows/dispatch-stable-3-0-38.yml']
+    paths: ['.github/workflows/dispatch-stable-3-0-39.yml']
 permissions:
   contents: read
   actions: write
 jobs:
   dispatch:
-    if: github.repository == 'CyberShp/pangea-desktop' && github.event.before == '9c5daa6d0312b77d4cf1dcb1718d21b094eecd2e' && github.run_attempt == 1
+    if: github.repository == 'CyberShp/pangea-desktop' && github.event.before == 'a90f4d1c16c01192076a069c09f1d822ae553041' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -19,4 +19,4 @@ jobs:
         run: |
           set -eu
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/langgraph" --jq '.object.sha')" = "$GITHUB_SHA"
-          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref langgraph -f mode=build -f channel=release -f version=3.0.38 -f from_version=3.0.37
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref langgraph -f mode=build -f channel=release -f version=3.0.39 -f from_version=3.0.38
