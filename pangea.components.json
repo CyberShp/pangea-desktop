@@ -17,7 +17,7 @@
   },
   "pangeaVerify": {
     "repository": "https://github.com/CyberShp/pangea-verify.git",
-    "branch": "main",
+    "branch": "langgraph",
     "commit": "c28e8c4c1f7780641e22395e40af70181045b8c1"
   },
   "python": {
