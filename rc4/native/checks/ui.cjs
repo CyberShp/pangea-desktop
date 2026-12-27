@@ -96,7 +96,7 @@ module.exports = async ({web, home, step, sleep, until, counts, errors}) => {
   assert.doesNotMatch(seen.analysis,/确认创建/)
   await visit('设置','settings')
   await click('version',button('版本与升级','[data-pangea-page]'))
-  await check('unsupported-update-bridge', "document.querySelector('[data-pangea-page=settings]')?.innerText.includes('当前环境不支持应用内升级')")
+  await check('installed-updates', "document.querySelector('[data-pangea-update-state=installed]')?.innerText.includes('PANGEA Desktop')")
   await click('models',button('讨论助手模型','[data-pangea-page]'))
   await check('models-open', "document.querySelector('[data-pangea-native-models]')?.innerText.trim().length>12")
   await screen('models')

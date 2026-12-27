@@ -1,7 +1,7 @@
 // The packaged launcher passes just a private data parent and SystemRoot.
 // A normal reopen always selects the same workbench as the first launch.
 import { basename, dirname, join, isAbsolute, resolve, relative } from 'node:path'
-import { appendFileSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { writeFileSync, appendFileSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { superviseHost } from './launcher.mjs'
 import { openDesktop } from './desktop.mjs'
@@ -17,7 +17,7 @@ function directory(path) {
   return path
 }
 
-const modes = new Set(['--open','--self-test','--check-dual-start'])
+const modes = new Set(['--open','--self-test','--check-dual-start','--verify'])
 
 export async function runPortable(base, mode, progress) {
   if (!modes.has(mode)) throw Error('UNKNOWN_MODE')
@@ -25,10 +25,14 @@ export async function runPortable(base, mode, progress) {
     const {verifyPackage} = await import('./checks/package.mjs')
     return verifyPackage(base,progress)
   }
+  const token = process.env.PANGEA_BOOT_TOKEN
+  const verify = mode==='--verify'
+  if ((token || verify) && !/^[a-f0-9]{12}$/.test(token || '')) throw Error('INVALID_STARTUP_TOKEN')
   const initialTest = mode === '--check-dual-start'
   const instance = 'workbench'
   process.env.PANGEA_RC4_INSTANCE_ROOT = join(base,'instances')
   const home = join(process.env.PANGEA_RC4_INSTANCE_ROOT,instance)
+  if (verify && existsSync(join(home,'.running'))) throw Error('INSTANCE_LOCKED')
   const lab = dirname(dirname(base))
   if (initialTest) {
     const config = JSON.parse(process.env.PANGEA_ACP_RUNTIME_CONFIG || '{}')
@@ -36,6 +40,7 @@ export async function runPortable(base, mode, progress) {
         !existsSync(join(home,'work','.dual-probe','armed')) ||
         config.providers?.['pangea-opencode']?.command !== join(lab,'bin','opencode.cmd')) throw Error('INVALID_DUAL_FIXTURE')
   }
+  let confirmed = false
   await superviseHost({instance,acp:true},async (host,attempt)=>{
     const {firstRun,recovery={resumed:[],skipped:[]}} = host.evidence
     progress({stage:'host',attempt,firstRun,hostPid:host.pid,recovery})
@@ -47,8 +52,13 @@ export async function runPortable(base, mode, progress) {
       const start = await createCase({host,home,root:lab})
       initialChat = {taskId:start.task_id,sessionId:start.chat_id,workspaceId:start.workspaceId}
     }
-    await openDesktop(host,{instance,
-      initialChat,onRendered:meta=>progress({stage:'window',...meta})})
+    await openDesktop(host,{instance,check:verify,initialChat,onRendered:meta=>{
+      progress({stage:'window',...meta})
+      if (token && !confirmed && meta.policyApplied && !meta.securityAlerts) {
+        writeFileSync(join(base,'.ready-'+token),token,{flag:'wx',mode:0o600,flush:true})
+        confirmed=true
+      }
+    }})
   })
   return {closed:true}
 }

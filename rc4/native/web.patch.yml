@@ -29,3 +29,8 @@
     documentsDirectory: !!js dshHomePath('documents')
 - id: ui-sidebar-browser
   disabled: false
+# A failed Windows helper can leave its termination timer alive after DSH
+# has stopped. Keep that timer within the launcher's 8.5 s shutdown budget.
+- id: cua-windows
+  config:
+    graceMs: 5000

@@ -25,10 +25,28 @@ export async function openDesktop(host,{instance,check=false,suite,onRendered,in
   }
   const window = spawn(electron,cli,{env,cwd:env.HOME,stdio:['ignore','ignore','ignore','ipc']})
   const ended=once(window,'exit').then(([code,signal])=>({code,signal}))
-  let evidence
+  let evidence, updating=false, offered, confirmed
+  // Bound a blank startup without imposing a deadline on an active session.
+  const startup = setTimeout(()=>{
+    if (!evidence && window.exitCode===null) window.kill('SIGKILL')
+  }, 120000)
+  startup.unref()
+  ended.then(()=>clearTimeout(startup),()=>clearTimeout(startup))
+  async function install(message) {
+    updating=true
+    offered=confirmed=undefined
+    const status = await host.requestUpdate(message.version,message.id).catch(()=>'failed')
+    if (status==='scheduled') offered=message.id
+    updating=false
+    if (window.connected) window.send({kind:'update-result',id:message.id,status},()=>{})
+  }
   window.on('message',message=>{
+    if (message.kind==='install-update' && !updating && !check && instance==='workbench' &&
+        process.platform==='win32' && evidence?.kind==='rendered') void install(message)
+    if (message.kind==='update-confirmed' && offered===message.id) confirmed=offered
     if(message.kind==='request') window.send({chat,entry:host.entry,picker:host.evidence.picker,inlineScripts:host.evidence.inlineScripts,product:!!host.evidence.acpProviders})
     if(message.kind==='rendered' && !evidence) {
+      clearTimeout(startup)
       onRendered?.({electronPid:window.pid,visibleChat:message.visibleChat,policyApplied:message.policyApplied,securityAlerts:message.securityAlerts})
     }
     if(message.kind==='rendered' || message.kind==='failed') evidence=message
@@ -42,5 +60,6 @@ export async function openDesktop(host,{instance,check=false,suite,onRendered,in
     throw new Error('DESKTOP_TIMEOUT')
   }
   if(exit.code!==0 || evidence?.kind!=='rendered') throw new Error('DESKTOP_FAILED '+JSON.stringify(evidence ?? exit))
+  if (confirmed) host.confirmUpdate(confirmed)
   return evidence
 }

@@ -1,9 +1,10 @@
+import { installSettings } from './installed-settings.mjs'
 import { stageAgent } from './rc4-stage.mjs'
 import { verifyDigest, inputHashes } from './rc4-inputs.mjs'
 // Cross builds only stage sources. Windows modules are installed from their own locks.
 import { strict as assert } from 'node:assert'
 import { execFileSync } from 'node:child_process'
-import { constants, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs'
+import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 
 process.umask(0o077)
@@ -58,7 +59,28 @@ if (!cross) {
   assert.ok(existsSync(join(stage, 'runtime/env/bin/python')))
 }
 const clients = ['dsh-pangea', 'dsh-pangea-companion', 'dsh-pangea-asset-catalog']
-for (const name of [...clients, 'dsh-pangea-acp']) {
+// Build the installed shell in a private copy. lib/client.js in the plugin
+// checkout is tracked, so the upstream input and its fingerprint stay intact.
+const source = join(pluginRepo,'plugins','dsh-pangea')
+const client = mkdtempSync(join(stage,'runtime','.desktop-client-'))
+for (const part of ['scripts','src','package.json','cordis.patch.yml']) {
+  cpSync(join(source,part),join(client,part),{recursive:true,mode:constants.COPYFILE_FICLONE})
+}
+run(client,process.execPath,['scripts/build-client.mjs'])
+installSettings(client,manifest(join(desktop,'package.json')).version)
+run(client,process.execPath,['--check','lib/client.js'])
+const target = join(stage,'plugins','dsh-pangea')
+const existing = lstatSync(target,{throwIfNoEntry:false})
+if (existing) {
+  const previous = realpathSync(target)
+  assert.ok(existing.isSymbolicLink() && (previous===source ||
+    (dirname(previous)===join(stage,'runtime') && previous.startsWith(join(stage,'runtime','.desktop-client-')))),
+    'Unexpected Desktop client link')
+}
+const link = join(client, 'plugin-link')
+symlinkSync(relative(dirname(target),client),link,'dir')
+renameSync(link,target)
+for (const name of [...clients.slice(1), 'dsh-pangea-acp']) {
   safeLink(join(pluginRepo, 'plugins', name), join(stage, 'plugins', name))
 }
 const electron = join(host, '.vendor/electron')
@@ -89,7 +111,7 @@ if (!cross) {
   assert.equal(manifest(join(modules, '@deepseek-ai/dsh/package.json')).version, versions.dsh)
   assert.ok(!existsSync(join(modules, '@deepseek-ai/dsh-subagent-acp')), 'Unexpected legacy ACP runtime')
 }
-for (const name of clients) {
+for (const name of clients.slice(1)) {
   const cwd = join(pluginRepo, 'plugins', name)
   run(cwd, process.execPath, ['scripts/build-client.mjs'])
   run(cwd, process.execPath, ['--check', 'lib/client.js'])

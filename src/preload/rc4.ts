@@ -10,6 +10,13 @@ if (process.isMainFrame && window.location.origin === expected && /^http:\/\/127
     contextBridge.exposeInMainWorld('dshDesktopDirectoryPicker', {
       precision: () => ipcRenderer.invoke('pangea:select-precision'),
     })
+    if (process.platform==='win32') {
+      // No release paths, arguments or executable names come from web content.
+      const check = (choose:boolean) => {
+        if (navigator.userActivation.isActive) return ipcRenderer.invoke('pangea:check-installed',choose)
+      }
+      contextBridge.exposeInMainWorld('__PANGEA_SETUP__', {check:()=>check(false), choose:()=>check(true)})
+    }
     contextBridge.exposeInMainWorld('__PANGEA_INITIAL_CHAT__', {
       take: () => ipcRenderer.invoke('pangea:initial-chat'),
     })

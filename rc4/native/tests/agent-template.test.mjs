@@ -1,4 +1,6 @@
 import { test } from 'node:test'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import {
   copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync,
@@ -128,4 +130,166 @@ test('rejects redirected parent directories, linked files and aliases to the use
   put(third.source,'pangea-data/report.md','wrong')
   assert.throws(third.run,/AGENT_TEMPLATE_PATH/)
   assert.equal(existsSync(join(third.work,'pangea-data')),false)
+})
+
+const retired = 'src/pangea_agent/retired.py'
+const added = '.opencode/plugins/new.mjs'
+function versions(t) {
+  const v1 = setup(t)
+  const {home,source,work,marker} = v1
+  put(source,retired,'# removed in v2')
+  put(source,'docs/old/guide.md','one')
+  v1.run()
+  const original = read(marker)
+  const next = join(home,'..','agent-v2')
+  cpSync(source,next,{recursive:true})
+  rmSync(join(next,retired))
+  rmSync(join(next,'docs'),{recursive:true})
+  put(next,code,'# two')
+  put(next,flow,'two')
+  put(next,added,'// added in v2')
+  put(next,'src/new.py','# new')
+  put(next,'.opencode/package.json','{"version":2}')
+  const personal = put(home,'dsh/skills/private/SKILL.md','private')
+  const run = put(work,'pangea-data/runs/123/report.md','report')
+  const pkg = put(work,'.opencode/package.json','generated')
+  const note = put(work,'docs/old/private.md','my note')
+  function checkUserFiles() {
+    assert.deepEqual([personal,run,pkg,note].map(read),['private','report','generated','my note'])
+  }
+  function checkOriginal() {
+    assert.equal(read(marker),original)
+    assert.equal(read(join(work,retired)),'# removed in v2')
+    assert.equal(read(join(work,'docs/old/guide.md')),'one')
+    assert.equal(read(join(work,code)),'# one')
+    assert.equal(read(join(work,flow)),'one')
+    assert.equal(existsSync(join(work,added)),false)
+    assert.equal(existsSync(join(work,'src/new.py')),false)
+    checkUserFiles()
+  }
+  return {...v1,next,original,upgrade:()=>installAgentTemplate(next,home),checkOriginal,checkUserFiles}
+}
+
+// Intercept only the child process' filesystem boundary. An abrupt exit skips
+// catch/finally, just like a terminated candidate or a terminated rollback.
+function interrupt(source,home,point) {
+  const child = spawnSync(process.execPath,['--input-type=module','-e',[
+    "import fs from 'node:fs'",
+    "import {join} from 'node:path'",
+    "import {syncBuiltinESMExports} from 'node:module'",
+    "const [url,source,home,point] = process.argv.slice(1)",
+    "const marker = join(home,'.seeded')",
+    "const rename = fs.renameSync",
+    "fs.renameSync = (from,to) => {",
+    "  if (to === marker && point === 'io-error') throw Error('SIMULATED_BUSY')",
+    "  if (to === marker && point === 'before-commit') process.exit(81)",
+    "  rename(from,to)",
+    "  if (to === marker && point === 'committed') process.exit(81)",
+    "  if (to === join(home,'work',point)) process.exit(81)",
+    "}",
+    "syncBuiltinESMExports()",
+    "const {installAgentTemplate} = await import(url)",
+    "try { installAgentTemplate(source,home) }",
+    "catch (e) { if (e.message === 'SIMULATED_BUSY') process.exit(82); throw e }",
+  ].join('\n'),import.meta.resolve('../agent-template.mjs'),source,home,point],
+  {encoding:'utf8',timeout:15000,windowsHide:true})
+  assert.ifError(child.error)
+  assert.equal(child.status,point === 'io-error' ? 82 : 81,child.stderr)
+  assert.equal(existsSync(join(home,'.seeded.pending')),true)
+}
+
+test('upgrade, downgrade and re-upgrade retire only unmodified managed files',t=>{
+  const {run,work,marker,upgrade,checkOriginal,checkUserFiles} = versions(t)
+  upgrade()
+  const newer = read(marker)
+  assert.equal(existsSync(join(work,retired)),false)
+  assert.equal(existsSync(join(work,'docs/old/guide.md')),false)
+  assert.equal(read(join(work,added)),'// added in v2')
+  assert.equal(read(join(work,code)),'# two')
+  assert.equal(upgrade().updated,0)
+  checkUserFiles()
+  run()
+  checkOriginal()
+  upgrade()
+  assert.equal(read(marker),newer)
+  checkUserFiles()
+})
+
+for (const point of [added,'before-commit','committed']) {
+  test('old bundle can recover an interrupted upgrade at '+point,t=>{
+    const {run,home,next,checkOriginal} = versions(t)
+    interrupt(next,home,point)
+    run()
+    checkOriginal()
+    assert.equal(existsSync(join(home,'.seeded.pending')),false)
+    assert.equal(run().updated,0)
+  })
+}
+
+test('a second crash during rollback can still recover in either direction',t=>{
+  const {source,next,home,work,run,upgrade,checkOriginal} = versions(t)
+  interrupt(next,home,'before-commit')
+  interrupt(source,home,code)
+  upgrade()
+  assert.equal(read(join(work,code)),'# two')
+  assert.equal(read(join(work,flow)),'two')
+  assert.equal(existsSync(join(work,retired)),false)
+  run()
+  checkOriginal()
+})
+
+test('ordinary write failure undoes additions, edits and retirements immediately',t=>{
+  const {home,next,run,checkOriginal} = versions(t)
+  interrupt(next,home,'io-error')
+  checkOriginal()
+  assert.equal(run().updated,0)
+  checkOriginal()
+})
+
+test('local edits to a retired file or an interrupted candidate block writes in preflight',t=>{
+  const {work,home,next,run,marker,original,upgrade} = versions(t)
+  const originalBytes = read(join(work,retired))
+  put(work,retired,'my changes')
+  assert.throws(upgrade,/AGENT_TEMPLATE_LOCAL_CHANGES/)
+  assert.equal(read(join(work,retired)),'my changes')
+  assert.equal(read(marker),original)
+  assert.equal(existsSync(join(work,added)),false)
+  put(work,retired,originalBytes)
+  interrupt(next,home,added)
+  put(work,added,'edited after crash')
+  assert.throws(run,/AGENT_TEMPLATE_LOCAL_CHANGES/)
+  assert.throws(upgrade,/AGENT_TEMPLATE_LOCAL_CHANGES/)
+  assert.equal(read(join(work,added)),'edited after crash')
+  assert.equal(read(marker),original)
+})
+
+test('retirement rejects redirected parents even when the new bundle omits the directory',t=>{
+  const {work,home,upgrade} = versions(t)
+  const outside = join(home,'outside')
+  cpSync(join(work,'docs'),outside,{recursive:true})
+  rmSync(join(work,'docs'),{recursive:true})
+  symlinkSync(outside,join(work,'docs'),process.platform==='win32'?'junction':'dir')
+  assert.throws(upgrade,/AGENT_TEMPLATE_PATH/)
+  assert.equal(read(join(outside,'old/guide.md')),'one')
+  assert.equal(read(join(work,code)),'# one')
+})
+
+test('even checksummed metadata cannot redirect retirements into data or generated files',t=>{
+  const {home,work,marker,run} = setup(t)
+  run()
+  const sha = data => createHash('sha256').update(data).digest('hex')
+  const original = read(marker)
+  const report = put(work,'pangea-data/report','private')
+  for (const path of ['src/../pangea-data/report','pangea-data/report','.opencode/package.json',
+    '.opencode/PACKAGE-LOCK.JSON','src/..\\outside','docs/junk:stream','src/../../profile']) {
+    const files = {[path]:sha('private')}
+    writeFileSync(marker,JSON.stringify({version:1,files,sha256:sha(JSON.stringify(files))}))
+    assert.throws(run,/AGENT_TEMPLATE_MARKER/)
+    writeFileSync(marker,original)
+    const tx = {version:1,base:sha(original),target:sha('new'),allowed:{[path]:[sha('private')]}}
+    put(home,'.seeded.pending',JSON.stringify({tx,sha256:sha(JSON.stringify(tx))}))
+    assert.throws(run,/AGENT_TEMPLATE_JOURNAL/)
+    rmSync(join(home,'.seeded.pending'))
+    assert.equal(read(report),'private')
+  }
 })

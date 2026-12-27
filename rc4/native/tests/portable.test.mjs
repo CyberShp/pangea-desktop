@@ -8,7 +8,7 @@ import { claimGuard, installDir } from '../isolation.mjs'
 
 function fixture() {
   const home = mkdtempSync(join(realpathSync(tmpdir()),'pangea-boot-'))
-  const base = join(home,'PANGEA-v16')
+  const base = join(home,'PANGEA-Data')
   const env = {HOME:home,USERPROFILE:home,TEMP:home,TMP:home,TMPDIR:home,
     PANGEA_RC4_DATA:base,PANGEA_RC4_INSTANCE_ROOT:join(home,'unexpected')}
   if (process.platform==='win32') env.SystemRoot=process.env.SystemRoot
@@ -32,7 +32,7 @@ test('unsupported startup arguments fail before creating any profile or status f
   assert.equal(existsSync(env.PANGEA_RC4_INSTANCE_ROOT),false)
 })
 
-test('ordinary opens target only the v16 workbench and never fall back when locked',()=>{
+test('ordinary opens target only the installed workbench and never fall back when locked',()=>{
   const {base,env,run}=fixture()
   const workbench=join(base,'instances','workbench')
   mkdirSync(workbench,{recursive:true})

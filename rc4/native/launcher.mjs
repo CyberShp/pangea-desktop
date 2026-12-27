@@ -2,6 +2,7 @@ import { fork } from 'node:child_process'
 import { join } from 'node:path'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { requestUpdate } from './installed-update.mjs'
 import { isolatedEnvironment, installDir } from './isolation.mjs'
 
 // Only the supervising parent receives the private login URL. Child output is
@@ -12,12 +13,12 @@ export async function startHost({instance='local', acp=false}={}) {
     env, cwd:env.HOME, windowsHide:true, execArgv:[], stdio:['ignore','pipe','pipe','ipc'],
   })
   const log = {stdout:0, stderr:0}
-  let stopped = false, closing = false, exited
+  let stopped = false, closing = false, exited, updateId, acknowledged
   for (const key of Object.keys(log)) child[key].on('data', data => { log[key] += data.length })
   const exit = once(child,'exit').then(([code,signal])=>exited={code,signal})
   const stop = async () => {
     closing = true
-    if (child.connected && !stopped) child.send({kind:'stop'},()=>{})
+    if (child.connected && !stopped) child.send({kind:'stop',updateId},()=>{})
     const result = await Promise.race([exit, sleep(8500, null, {ref:false})])
     if (!result) {
       child.kill('SIGTERM')
@@ -26,6 +27,9 @@ export async function startHost({instance='local', acp=false}={}) {
       throw new Error('HOST_STOP_TIMEOUT')
     }
     if (!stopped || result.code !== 0) throw new Error('HOST_STOP_FAILED')
+    // Stale pointers, reservation timeouts and failed shutdowns must
+    // never instruct the installed launcher to run a cached installer.
+    if (updateId && acknowledged===updateId) process.exitCode=12
     return {...result, stopped, outputBytes:log}
   }
   try {
@@ -33,7 +37,7 @@ export async function startHost({instance='local', acp=false}={}) {
       child.on('message', message => {
         if (message.kind === 'ready') resolve(message)
         if (message.kind === 'error') reject(new Error(message.reason))
-        if (message.kind === 'stopped') stopped = true
+        if (message.kind === 'stopped') { stopped=true; acknowledged=message.updateId }
       })
       exit.then(()=>reject(new Error('HOST_EXITED')),reject)
     })
@@ -42,7 +46,11 @@ export async function startHost({instance='local', acp=false}={}) {
     const {entry,evidence}=message
     const host = {evidence, stop, exit, pid:child.pid, get exited(){return exited}, get closing(){return closing}}
     // Avoid accidentally printing the credential even if the owner logs host.
-    return Object.defineProperty(host, 'entry', {value:entry})
+    return Object.defineProperties(host,{
+      entry:{value:entry},
+      requestUpdate:{value:(version,id)=>requestUpdate(child,version,id)},
+      confirmUpdate:{value:id=>{updateId=id}},
+    })
   } catch(error) {
     if (!await Promise.race([exit,sleep(1000,null,{ref:false})])) await stop().catch(()=>{})
     throw error

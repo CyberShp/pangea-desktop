@@ -1,25 +1,25 @@
-# PANGEA v16 · Windows x64 验证包
+# PANGEA Desktop 5.0.0 · Windows x64
 
-将未签名的验证包完整解压到独立的短路径，双击 `PANGEA.exe` 打开工作台。首次运行创建新实例。正常重开始终使用 `%LOCALAPPDATA%\PANGEA-v16\instances\workbench`，宿主退出后的会话和任务也从这里恢复。程序不扫描旧目录，不导入历史副本。启动器拒绝不受支持的参数或多余参数，退出码为 2。
+## 安装和启动
 
-启动器不通过系统 PATH、用户目录或注册表查找外部 Agent。可通过专用环境变量 `PANGEA_RC4_ACP_CONFIG` 传入自研 ACP 的 version 1 配置，命令使用绝对路径。默认无模型登录态。请勿在配置、日志或命令行中写入密钥。
+双击 `PANGEA-Desktop-Setup-5.0.0-x64.exe`，按当前用户安装。完成后，从开始菜单或桌面打开 **PANGEA Desktop**。安装目录为 `%LOCALAPPDATA%\Programs\PANGEA`，请使用快捷方式或该目录顶层的 `PANGEA.exe`。
 
-## 包内验证
+首次安装创建独立工作区，不扫描、导入或删除便携版数据。用户配置、工作区、报告和个人技能保留在 `%LOCALAPPDATA%\PANGEA-Data\instances\workbench`，其中 `work\pangea-data` 保存分析数据，`dsh\skills` 保存个人技能。卸载会保留这些数据，下次安装继续使用。
 
-双击 `PANGEA-Check.exe` 运行自检，或在解压目录用 PowerShell 执行以下命令。每次自检都创建独立的 `check-*` 目录，使用包内的宿主、Python 和 Electron 验证锁、会话回读、MCP、Skills 和断点恢复。自检使用本地受控 ACP，不调用付费模型。
+## 更新
 
-~~~powershell
-$root = Join-Path $env:LOCALAPPDATA 'PANGEA-v16'
-$started = [DateTime]::UtcNow
-$p = Start-Process -FilePath .\PANGEA.exe -ArgumentList '--check' -Wait -PassThru
-$p.ExitCode
-Get-ChildItem $root -Filter 'status-*.jsonl' |
-  Where-Object { $_.CreationTimeUtc -ge $started } |
-  Sort-Object CreationTimeUtc -Descending |
-  ForEach-Object {
-    $first = Get-Content -LiteralPath $_.FullName -First 1 | ConvertFrom-Json
-    if ($first.mode -eq '--self-test') { Get-Content -LiteralPath $_.FullName -Encoding UTF8 }
-  }
-~~~
+- **内网**　在“设置 → 版本与升级”中选择“检查更新”。首次使用时选中挂载共享目录中的 `release.json`。可用“选择更新源”切换目录。应用验证清单签名，显示目标版本和下载大小，下载后核对文件，再由用户确认退出和安装。
+- **离线**　等任务完成并正常退出工作台后，直接运行目标版本的 Setup.exe。支持跨版本升级和同版本修复。
+- **任务运行中**　应用内更新会保留下载，等待任务结束再重试。离线安装器在工作台打开时提示先关闭。请勿强行结束工作台或外部 Agent。
+- **启动失败**　新程序安装到独立版本目录。首次打开时，宿主和界面都就绪才确认新版本。若候选程序在确认前退出，启动器自动切回上次可用版本。若试启动被中断，下次启动会检查未完成的切换。全新安装尚无可回退版本，可重新运行同版安装程序。
+- **卸载**　在 Windows 已安装的应用中选择 PANGEA Desktop。安装和卸载支持 NSIS 静默参数 `/S`。静默安装后需正常打开一次工作台才能确认新版本。
 
-核对本次自检的新回执。退出码应为 0，最后一行的 `ok` 和 `windows` 应为 `true`。没有本次回执时不能判定通过。
+内网维护者应将正式发布的 Setup.exe、同名 `.sha256`、`release.json` 和 `release.json.sig` 放在同一共享目录，保持入口路径稳定。先复制新安装包，再更新清单和签名。若更新过程中清单与签名暂时不一致，客户端会拒绝本次更新。
+
+本地测试构建未做 Windows 代码签名。正式流水线对更新清单做 Ed25519 签名。Windows 仍可能提示未知发布者或按企业策略阻止运行。
+
+## 诊断
+
+运行记录位于 `%LOCALAPPDATA%\PANGEA-Data\status-*.jsonl`。工作台关闭后可以运行顶层 `PANGEA.exe --check`，在独立测试实例检查宿主、Electron、Python、任务恢复和结果回读。退出码 0 及本次自检末行的 `ok`、`windows` 均为 true 才算通过。自检使用受控本地 ACP，不调用付费模型。
+
+如需显式提供自研 ACP 配置，可通过 `PANGEA_RC4_ACP_CONFIG` 传入 version 1 配置，命令使用绝对路径。请勿在配置、日志或命令行中写入密钥。

@@ -2,13 +2,13 @@
 
 [中文说明](README.zh.md)
 
-PANGEA v16 uses DSH 0.3.0-rc.5 and the independent dsh-pangea-acp plugin. The workbench brings analysis, discussion, assets, fault injection, device verification and environment management together. DSH manages sessions, workspaces, MCP and Skills. External agents use their own accounts and models.
+PANGEA Desktop 5.0.0 uses DSH 0.3.0-rc.5 and the independent dsh-pangea-acp plugin. The workbench brings analysis, discussion, assets, fault injection, device verification and environment management together. DSH manages sessions, workspaces, MCP and Skills. External agents use their own accounts and models.
 
 ## Windows x64
 
-Extract the complete PANGEA folder. Start PANGEA.exe. The launcher creates a fresh profile under %LOCALAPPDATA%\PANGEA-v16\instances\workbench and reuses that profile on subsequent launches. It does not import earlier profiles or credentials. Eligible interrupted runs resume with their original session bindings. Explicit stops stay stopped.
+Run `PANGEA-Desktop-Setup-5.0.0-x64.exe` to install for the current user, then launch PANGEA Desktop from the desktop or Start menu. The installed application keeps a dedicated workbench under `%LOCALAPPDATA%\PANGEA-Data`. It leaves portable profiles untouched and retains installed data on uninstall.
 
-PANGEA-Check.exe uses a separate test instance. This isolated build is unsigned. See the [Windows notes](rc4/windows/README.md).
+Check a signed release on a mounted share in Settings or run a newer installer offline. The launcher keeps the previous version available until the new workbench opens. See the [Windows notes](rc4/windows/README.md).
 
 ## Development
 
@@ -16,4 +16,4 @@ The [build guide](rc4/README.md) covers the isolated macOS workspace and the com
 
 The source-first workflow freezes each run's settings, selected assets, instructions and component versions. Deep analysis can opt into independent review and comparison. Completion alone does not imply a passing review.
 
-The [Windows workflow](.github/workflows/release.yml) builds and checks a fresh installation on every langgraph push. Only a manual release run on that branch signs the manifest and publishes the accepted ZIP.
+The [Windows workflow](.github/workflows/release.yml) builds and checks a fresh installation on every langgraph push. Only a manual release run on that branch signs the manifest and publishes the accepted installer.

@@ -47,6 +47,16 @@ module.exports = async ({web, win, sleep, step, home, until, errors, counts}) =>
   })()`)
   assert.ok(bounds.left <= 2 && bounds.width < 340 && Math.abs(bounds.gap) <= 2, JSON.stringify(bounds))
   await shot('single-nav')
+  // Exercise both integrated pages in the actual installed Windows payload.
+  // Never pick local files or connect to an array during the self-test.
+  await nav('真机核验')
+  await wait('[data-pangea-page=execution]')
+  await nav('团队知识库')
+  await wait('[data-pangea-page=knowledge] [data-testid=knowledge-workspace]')
+  assert.equal(await js('typeof window.dshDesktopDirectoryPicker?.precision'), 'function')
+  assert.equal(await js('window.dshDesktopDirectoryPicker.precision()'), null)
+  await nav('工作台')
+  await wait('[data-pangea-page=workbench]')
   step('new-session-from-navigation')
   await nav('新建会话')
   await wait('[data-pangea-hero]')
@@ -63,6 +73,20 @@ module.exports = async ({web, win, sleep, step, home, until, errors, counts}) =>
     await wait('[data-pangea-page='+id+'] [data-native-extensions='+(id==='skills'?'skill':'mcp')+']')
     await brand()
   }
+  step('installed-updates')
+  await nav('设置')
+  await wait('.settings-nav')
+  await click('.settings-nav button:last-child')
+  await wait('[data-pangea-update-state=installed]')
+  const updateText = await js('document.querySelector(".settings-content").innerText')
+  assert.match(updateText,/PANGEA Desktop/)
+  assert.match(updateText,/Setup\.exe/)
+  assert.doesNotMatch(updateText,/ZIP|增量补丁|未打包/)
+  if (process.platform==='win32') {
+    assert.match(updateText,/选择更新源/)
+    assert.match(updateText,/检查更新/)
+  }
+  await shot('installed-updates')
   step('project-switcher')
   await click('button[data-pangea-project]')
   await wait('[data-pangea-spaces=workspaces]')

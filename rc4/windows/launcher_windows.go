@@ -1,19 +1,21 @@
-// Standalone unsigned integration launcher. Do not resolve node or an agent
+// Version-local host launcher. Do not resolve node or an agent
 // via the caller's PATH, cmd, file associations or the working directory.
 package main
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
 func message(text string, style uintptr) {
 	user := syscall.NewLazyDLL(filepath.Join(os.Getenv("SystemRoot"), "System32", "user32.dll"))
-	title, _ := syscall.UTF16PtrFromString("PANGEA · v16")
+	title, _ := syscall.UTF16PtrFromString("PANGEA Desktop")
 	body, _ := syscall.UTF16PtrFromString(text)
 	user.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), style)
 }
@@ -43,8 +45,9 @@ func containLauncher() bool {
 }
 
 func main() {
-	quiet := len(os.Args) == 2 && (os.Args[1] == "--check" || os.Args[1] == "--check-dual-start")
-	// Use a single v16 data root across reopens. Self-tests create separate instances.
+	token := os.Getenv("PANGEA_BOOT_TOKEN")
+	quiet := token != "" || (len(os.Args) == 2 && (os.Args[1] == "--check" || os.Args[1] == "--check-dual-start"))
+	// A stable data root, separate from all portable builds. Self-tests create separate instances.
 	exe, err := os.Executable()
 	cache, cacheErr := os.UserCacheDir()
 	if err != nil || cacheErr != nil || !filepath.IsAbs(cache) {
@@ -54,7 +57,7 @@ func main() {
 		os.Exit(1)
 	}
 	base := filepath.Join(filepath.Dir(exe), "rc4")
-	root := filepath.Join(cache, "PANGEA-v16")
+	root := filepath.Join(cache, "PANGEA-Data")
 	mode := "--open"
 	checkOnly := strings.EqualFold(filepath.Base(exe), "PANGEA-Check.exe")
 	if checkOnly {
@@ -66,7 +69,7 @@ func main() {
 	switch mode {
 	case "--check":
 		mode = "--self-test"
-	case "--open", "--check-dual-start", "--self-test":
+	case "--open", "--check-dual-start", "--self-test", "--verify":
 	default:
 		os.Exit(2)
 	}
@@ -76,7 +79,12 @@ func main() {
 	cmd := exec.Command(filepath.Join(base, "node", "bin", "node.exe"), filepath.Join(base, "native", "portable.mjs"), mode)
 	cmd.Dir = base
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "PANGEA_RC4_DATA=" + root, "HOME=" + root, "USERPROFILE=" + root,
+	// Native Node modules can fail during teardown with NUL output handles.
+	// Drain private pipes without retaining output or forwarding credentials.
+	// A descendant holding a pipe must not keep the launcher alive indefinitely.
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	cmd.WaitDelay = 5 * time.Second
+	cmd.Env = []string{"PANGEA_BOOT_TOKEN=" + token, "SystemRoot=" + os.Getenv("SystemRoot"), "PANGEA_RC4_DATA=" + root, "HOME=" + root, "USERPROFILE=" + root,
 		"LOCALAPPDATA=" + filepath.Join(root, "local"), "APPDATA=" + filepath.Join(root, "roaming"),
 		"TEMP=" + root, "TMP=" + root}
 	if mode == "--open" || mode == "--check-dual-start" {

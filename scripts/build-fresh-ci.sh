@@ -32,10 +32,15 @@ for part in bin skills src tools; do cp -R "$root/pangea-verify/$part" "$root/ru
 npm ci --ignore-scripts --no-audit --no-fund
 npm run check:entry
 npm run typecheck
-node --test test/release-fresh.test.mjs test/windows-receipt.test.mjs rc4/native/tests/stage.test.mjs
+(cd rc4/windows/manager && GO111MODULE=off go test ./...)
+node --test test/release-fresh.test.mjs test/release-version-check.test.mjs test/windows-receipt.test.mjs \
+  rc4/native/tests/stage.test.mjs rc4/native/tests/installed-update.test.mjs
 npm run package:win -- --cache "$root/downloads" --out "$root/release-output"
 node scripts/rc4-inputs.mjs
 git diff --exit-code
 git -C "$root/dsh-pangea" diff --exit-code
 cd "$root/release-output"
-sha256sum -c SHA256SUMS
+version="$(node -p "require('../desktop/package.json').version")"
+installer="PANGEA-Desktop-Setup-$version-x64.exe"
+test -s "$installer"
+sha256sum "$installer" | cmp - SHA256SUMS
