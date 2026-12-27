@@ -38,6 +38,7 @@ foreach ($Path in (@($Root, $Data, $Key, $Receipt) + $Links)) {
 }
 
 function Invoke-Program([string]$File, [string]$Argument) {
+  Write-Host "Running $(Split-Path -Leaf $File) $Argument"
   $Process = Start-Process -FilePath $File -ArgumentList $Argument -WorkingDirectory (Split-Path -Parent $File) -Wait -PassThru
   if ($Process.ExitCode -ne 0) { throw "$File $Argument failed with exit code $($Process.ExitCode)." }
 }
@@ -73,7 +74,19 @@ function Install-Candidate {
 
 function Invoke-Workbench([string]$Argument, [string]$Mode) {
   $Before = @(Get-ChildItem -LiteralPath $Data -Filter 'status-*.jsonl' -File | ForEach-Object FullName)
-  Invoke-Program $Launcher $Argument
+  try {
+    Invoke-Program $Launcher $Argument
+  } catch {
+    # Only stage identifiers and stable error codes belong in public CI logs.
+    foreach ($EventFile in (Get-ChildItem -LiteralPath $Data -Filter 'status-*.jsonl' -File)) {
+      if ($EventFile.FullName -in $Before) { continue }
+      foreach ($Line in (Get-Content -LiteralPath $EventFile.FullName -Encoding UTF8)) {
+        if ($Line -cmatch '"stage":"([a-zA-Z0-9_-]{1,64})"') { Write-Host "Reached $($Matches[1])" }
+        if ($Line -cmatch '"reason":"([A-Z0-9_]{1,80})"') { Write-Host "Failure code $($Matches[1])" }
+      }
+    }
+    throw
+  }
   $Logs = @(Get-ChildItem -LiteralPath $Data -Filter 'status-*.jsonl' -File | Where-Object {
     $_.FullName -notin $Before -and (Get-Content -LiteralPath $_.FullName -TotalCount 1 -Encoding UTF8 | ConvertFrom-Json).mode -ceq $Mode
   })
@@ -93,6 +106,7 @@ function Confirm-Activation([string]$Id, [bool]$FirstRun) {
   if ($State.active -cne $Id -or $State.pending -or $State.trying) {
     throw "Version activation or rollback failed: expected $Id."
   }
+  Write-Host "Confirmed active version $Id, first run $FirstRun"
 }
 
 $First = Install-Candidate
@@ -130,6 +144,7 @@ do {
 } while ([DateTime]::UtcNow -lt $Deadline)
 if ($Remaining.Count) { throw "Uninstall left application files or entries: $Remaining" }
 Confirm-Data
+Write-Host 'Verified removal of program, shortcuts and uninstall entry with workbench retained.'
 
 $Reinstall = Install-Candidate
 if ($Reinstall.active) { throw 'Reinstall reused an old program directory.' }
