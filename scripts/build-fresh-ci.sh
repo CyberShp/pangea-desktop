@@ -32,7 +32,7 @@ for part in bin skills src tools; do cp -R "$root/pangea-verify/$part" "$root/ru
 npm ci --ignore-scripts --no-audit --no-fund
 npm run check:entry
 npm run typecheck
-node --test test/release-fresh.test.mjs rc4/native/tests/stage.test.mjs
+node --test test/release-fresh.test.mjs test/windows-receipt.test.mjs rc4/native/tests/stage.test.mjs
 npm run package:win -- --cache "$root/downloads" --out "$root/release-output"
 node scripts/rc4-inputs.mjs
 git diff --exit-code

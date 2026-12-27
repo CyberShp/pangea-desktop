@@ -28,15 +28,6 @@ $Process = Start-Process -FilePath (Join-Path $Root 'PANGEA.exe') -ArgumentList 
 if ($Process.ExitCode -ne 0) { throw "PANGEA self-test failed: $($Process.ExitCode)" }
 $Logs = @(Get-ChildItem -LiteralPath (Join-Path $Local 'PANGEA-v16') -Filter 'status-*.jsonl' -File)
 if ($Logs.Count -ne 1) { throw 'No unique fresh self-test log.' }
-$Rows = @(Get-Content -LiteralPath $Logs[0].FullName -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json })
-$Last = $Rows[-1]
-if ($Last.stage -cne 'done' -or $Last.ok -ne $true -or $Last.windows -ne $true -or $Last.nativeHost -ne $true) { throw 'Incomplete native Windows self-test.' }
-$Resumed = @($Rows | Where-Object { $_.stage -eq 'resumed' })
-if ($Resumed.Count -ne 1 -or !$Resumed[0].sameRun -or !$Resumed[0].sameTask -or $Resumed[0].activeWorkers -ne 0) { throw 'Unexpected task recovery.' }
-foreach ($Stage in 'locks-ok','python-ok','business-complete','business-restart') {
-  if ($Rows.stage -notcontains $Stage) { throw "Missing stage: $Stage" }
-}
-$Views = @($Rows | Where-Object { $_.stage -eq 'rendered' })
-if ($Views.Count -ne 5 -or @($Views | Where-Object { !$_.policy -or $_.securityAlerts -ne 0 -or $_.warnings -ne 0 }).Count -ne 0) { throw 'Window or CSP gate failed.' }
-@{sha256=$Hash; dsh=$Lock.dsh; desktop=$env:PANGEA_DESKTOP_SHA; passed=$true; events=$Rows} |
-  ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $Receipt -Encoding utf8NoBOM
+$Node = Join-Path $Root 'rc4/node/bin/node.exe'
+& $Node (Join-Path $PSScriptRoot 'check-fresh-events.mjs') $Logs[0].FullName $Receipt $Hash $Lock.dsh
+if ($LASTEXITCODE -ne 0) { throw 'Windows receipt validation failed. See the event check above.' }
