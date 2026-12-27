@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>PANGEA 团队知识库 · B01 内网测试</title>
+<style>
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding:24px}body{margin:0;background:#f3f6f9;color:#233650;font:16px/1.7 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;overflow-wrap:anywhere}
+main,nav{width:min(1030px,93vw);margin:auto}header{background:#112942;color:white}nav{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:16px 0}nav strong{font-size:18px;letter-spacing:.08em;color:white}nav span{color:#c2d4e6;font-size:14px}h1,h2,h3{margin:0;line-height:1.4;letter-spacing:-.02em}h1{font-size:clamp(27px,3.6vw,42px)}h2{font-size:23px;margin-bottom:14px;color:#102944}h3{font-size:17px;color:#183550}p{margin:.6em 0 .8em}a{color:#14589c;text-underline-offset:.26em}a:hover{color:#007a6a}
+aside{padding:42px 0 24px}aside p{max-width:50em;color:#4d6379}.links{display:flex;flex-wrap:wrap;gap:12px 21px}.links a:first-child{color:#086e62;font-weight:650}section{background:white;padding:clamp(18px,3vw,31px);border:1px solid #dce4ec;border-radius:14px;margin-bottom:20px}article{display:grid;grid-template-columns:235px minmax(0,1fr);gap:18px;border-top:1px solid #e4eaf0;padding:17px 0}article:last-child{padding-bottom:0}article p{margin:0}strong,b{color:#153653}article span{display:block;font-size:13px;letter-spacing:.03em;color:#087567;margin-bottom:3px}code,pre{font:14px/1.8 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}code{background:#edf2f8;padding:3px 5px;border-radius:4px}pre{background:#142c45;color:#eaf5ff;border-radius:8px;padding:15px 18px}ul,ol{padding-left:23px;margin-bottom:0}li+li{margin-top:6px}footer{font-size:13px;color:#5e6e82;margin:26px auto 42px}summary{font-weight:650;color:#18466d;cursor:pointer}details{border-top:1px solid #e4eaf0;padding:14px 0}details:last-child{padding-bottom:0}.hint{background:#eef8f6;padding:12px 18px;border-left:3px solid #157a6d;font-size:15px}
+@media(max-width:720px){article{display:block}article p{margin-top:.55em}aside{padding-top:26px}nav{gap:4px}.links{font-size:15px}}
+</style></head>
+<body id="home"><header><nav><strong>PANGEA　/　团队知识库</strong><span>Windows x64　 ·　2026.12.28　 ·　B01</span></nav></header>
+<main><aside><h1>内网测试，从单机开始</h1><p>把 ZIP 完整解压到本机短路径，例如 <code>D:\KB</code>。以下编号指解压后最外层的文件。不要在压缩包里双击，也不要覆盖原有 Desktop。演练无需联网、登录或安装依赖。</p>
+<div class="links"><a href="试用目录/00-先看阅读样册.html">打开离线样册 ↗</a><a href="#field">接入测试组</a><a href="#learning">测试学习</a><a href="开组助手/向导.html">开组向导 ↗</a><a href="#library">操作手册</a></div></aside>
+<section><h2>先在一台电脑上验证</h2>
+<article><h3><span>第 1 步　文件完整性</span>00-校验基线.cmd</h3><p>先向分发人核对压缩包 SHA-256，再运行校验。看到“通过”后继续。文件多时需要一些时间。如果报错，先检查解压路径、磁盘和安全软件记录。请保留报错，无需关闭安全软件。</p></article>
+<article><h3><span>第 2 步　临时库</span>01-三人协作演练.cmd</h3><p>会在默认浏览器打开三个身份。阅读者搜 <b>Xnet</b>，应看到集中式与分布式两篇。维护者退回交接稿，贡献者同步、修订、再次提交，维护者发布后，阅读者同步查阅。关闭演练时在命令窗口按 Ctrl+C。再次启动会创建新的临时库。</p></article>
+<article><h3><span>第 3 步　独立保存</span>02-单机Desktop.cmd</h3><p>进入“团队知识库”。首次出现模型设置可选“稍后配置”。从“学习工作台”新建草稿，保存后关闭，重新打开，在“我的草稿”确认内容。看一次环境管理和真机核验，再回到知识库。这里的试验库独立保留，内容不会同步给团队。</p></article>
+</section>
+<section id="field"><h2>再接入内网测试组</h2>
+<article><h3><span>管理员</span>建一个空测试库</h3><div>建议先用两位维护者、一位贡献者、一位读者走完流程。准备受控服务机、证书、名册和单独的资料目录。<a href="开组助手/向导.html">打开开组向导</a>，在服务机上双击 <b>07-开组命令行.cmd</b>，按向导分步预检和启动。该窗口已切到 Kit，临时使用随包 Node。向导另需受信的 OpenSSL 命令行。没有时参考 <a href="使用手册/开组.html">分步开组</a>。预检成功不会自动开放服务。</div></article>
+<article><h3><span>只读者</span>使用阅读地址</h3><p>在配好本人证书的受管浏览器中打开管理员提供的阅读网址。无需安装试点包。只收取个人配置和公开证书。不要传递私钥、团队后端目录或临时登录链接。</p></article>
+<article><h3><span>投稿与审核</span>03-接入测试组.cmd</h3><p>输入本人的分发目录和本机密钥文件路径。确认服务、身份与证书摘要后再输入 Y。完整桌面使用 <b>04-团队Desktop.cmd</b>。轻量工作台使用 <b>05-团队工作台.cmd</b>。网络或证书异常时应停止接入。需要交回接入回执时使用 <b>06-核对接入.cmd</b>。</p></article>
+<p class="hint">普通投稿与审核可单独分发 <a href="../分发/KB-Workbench-B01-win-x64.zip">成员工作台 ZIP</a>。它不含完整 Electron 桌面。管理员另行通过受控渠道发个人配置。</p>
+</section>
+<section id="learning"><h2>用内部材料测试学习</h2>
+<p>本包不附带模型、模型凭据或原始工程。仅当内网的 OpenCode 已配置并核对服务地址后，在同一个命令提示符中设置以下两项，替换示例路径和模型编号，再启动 02。团队接入时用 04。请先关闭该入口已运行的实例。</p>
+<pre>set "PANGEA_PRECISION_OPENCODE=D:\Approved\opencode.exe"
+set "PANGEA_PRECISION_MODEL=provider/model"
+02-单机Desktop.cmd</pre>
+<p>先用一份可公开的短文核对命令、参数和来源，再用可信的隔离工程按形态分别提供根目录、脚本和 Topo。学习阶段会将原文提供给所选模型，提交前复核脱敏与适用条件。没有显式配置时，B01 启动器不调用系统默认的 OpenCode 做知识学习。</p>
+<p class="hint">复杂工程精准学习仍在试验中，上一轮隔离复演通过 19/154。Windows 未验证 Python 隔离执行，部分操作会被阻止。随包 Python 用于 Desktop 工作区初始化。示例没有真实业务命令，试点不提供真机授权。</p></section>
+<section id="proof"><h2>现场核对与退出</h2>
+<details open><summary>怎样判断这次测试通过</summary><ol><li>演练能搜到两种形态，未发布的修订稿对阅读者不可见，发布后可查阅。</li><li>接入测试组后各人身份正确，自己的草稿重开还在。失去授权后无法再请求团队内容，断线不会切到本机演练库。</li><li>停用后前台页等待下一轮核对，重新查询也不能读旧版。另一篇指南仍可用。记录实际耗时。</li></ol></details>
+<details><summary>数据保存在什么地方</summary><p>编号入口的个人配置放在 <code>%LOCALAPPDATA%\Pangea-KB-B01</code>。请不要混用 Kit 内旧版通用脚本。历史版本、原用户工作区和正式升级目录均无需改动。关掉试验窗口即可停止客户端，工作台在命令窗口按 Ctrl+C 关闭。管理员单独管理服务和备份。保留试验目录，出现故障时不要覆盖原始现场。</p></details>
+<details><summary>反馈需要哪些信息</summary><p>请记录 B01、操作系统、入口编号、角色、时间、操作步骤、预期、实际现象和已脱敏的错误提示。不要附私钥、原始工程、Topo、身份文件或完整日志。当前版本是未签名开发测试版，Mac 隔离验证无法替代 Windows、内网证书和真机验收。</p></details>
+</section>
+<section id="library"><h2>操作手册</h2><div class="links"><a href="使用手册/入门.html">入门</a>
+<a href="使用手册/协作.html">协作</a>
+<a href="使用手册/阅读.html">阅读</a>
+<a href="使用手册/桌面.html">桌面</a>
+<a href="使用手册/学习.html">学习</a>
+<a href="使用手册/许可.html">许可</a>
+<a href="使用手册/开组.html">开组</a>
+<a href="使用手册/向导说明.html">向导说明</a>
+<a href="使用手册/运维.html">运维</a>
+<a href="使用手册/恢复.html">恢复</a></div></section>
+<footer>PANGEA-KB-20261228-B01　·　内网试点　·　<a href="../BASELINE.json">版本与源码摘要</a>　·　<a href="../SHA256SUMS">文件清单</a></footer></main></body></html>
