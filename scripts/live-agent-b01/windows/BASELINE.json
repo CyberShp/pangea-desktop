@@ -1,0 +1,216 @@
+{
+  "id": "LV-20261228-B01",
+  "purpose": "isolated-qa-only",
+  "signed_release": false,
+  "base_version": "3.0.41",
+  "base_asset": "pangea-desktop-3.0.41-windows-x64-portable.zip",
+  "base_sha256": "709b93ac3c5f566ceec7f3d169be1589ea0e400ba6bce48e382420f418097504",
+  "base_commits": {
+    "desktop": "1a05015cb82f7332df24796ee30581dbef468e55",
+    "dsh_pangea": "88add0a4849f4db806f4865f177fcb5155200638",
+    "pangea_agent": "5c09d8a2a14ac84d0040a533cfc78381eda2862d",
+    "pangea_verify": "c28e8c4c1f7780641e22395e40af70181045b8c1"
+  },
+  "base_manifest_files_checked": 25075,
+  "changes": {
+    "resources/app/node_modules/@deepseek-ai/dsh-subagent-acp/lib/index.js": {
+      "from_sha256": "c58908a5f125254f94ac9238a456f0536e36b20b8a6c5946dbfb128d42fefe2f",
+      "sha256": "99c43061ce432b1059135d70860f505da6318e2dd1923e3dc90b8a90c3b28ad8"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/README.md": {
+      "from_sha256": "63dad4e0662e78afb9d850843933ff92fa1a359f6409ffb67a4a9d6c31c2a454",
+      "sha256": "983866a27d91510cc6248f790b3be1c6d242f98c530e5847ab5e8786194658cd"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/docs/live-execution-agent.md": {
+      "from_sha256": null,
+      "sha256": "d682ff22a866f8ed86f285a1c95a8bc16274234803f763d496cc68cb43a66799"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/lib/client.js": {
+      "from_sha256": "21b92e4bedbcc4883a6b2d2eb850016f271bea4e39af0d50e85ffaa170372d00",
+      "sha256": "842f0d683d965902049a4ca37a216fc011f5033869648f722dc55fb3c1aeb8b7"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/package.json": {
+      "from_sha256": "ee0178e813b60ff6c731d6e307d08323b87633643b5c6ab75847dfd407af929a",
+      "sha256": "c3879d21bc9ed07e356dbc4a075fbb7f866479de0f5fd5d39586019bd6f4e9d9"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/export.js": {
+      "from_sha256": "181ab355cf99abd800ae49091a6595261f4d5a6ab27898f309d3d5be80a01101",
+      "sha256": "398c2127cfab6a8bf4a0e1935ab2a7f6c99620238fcad479cdc84eb49a32cd4a"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/index.js": {
+      "from_sha256": "16979c18a1cf0a1041c34615b2be2421982ad94029bf6238f675a46617a02581",
+      "sha256": "513eba4195626ad22c7eaeb5b04418d4f5369ad5faec1729a275458a4d2a3d3b"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-array-state.js": {
+      "from_sha256": "d0812a1644669e219ec5722b0088c154ff7489a811c75d89ca6b8136eef2f314",
+      "sha256": "a90157cd1f8d65a29881ed3dba3d8d0ceed1af076f4e2a922d6a5b3dc890afca"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-business-engine.js": {
+      "from_sha256": null,
+      "sha256": "3b0babd0ea8d9f7da5c7835d652d7daaa7cc712776fd8da133e7855ebcd481b8"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-case-parser.js": {
+      "from_sha256": null,
+      "sha256": "d5b46471d2d2e4016669bad631c44bcddc8745497b2c3c9c7bb4a8daae9725b5"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-case-plan.js": {
+      "from_sha256": null,
+      "sha256": "d5ad6fd051cfcd2bb2eeb0e187c5aa778f8ea65279c7b3eb0f527b33b368df35"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-case-request.js": {
+      "from_sha256": null,
+      "sha256": "9af0c4ac41c874e07840d7e7d926e15b366d9384b9c38aded2c3f92aaec016fa"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-case-semantics.js": {
+      "from_sha256": null,
+      "sha256": "eaa23b9b012e918adb390b5fe1cbdb00d125c54f5f33a21688886231467c0001"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-case-xlsx-xml.js": {
+      "from_sha256": null,
+      "sha256": "07683fe7895f02e1e49f394485b4c52ecb5e15cb8f082d4fdfa34c4d260e571a"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-case-xlsx-zip.js": {
+      "from_sha256": null,
+      "sha256": "1eee71ae30ef847ebdb73dbbad97367041965ec82dd06f4f8042a34d189b49d9"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-case-xlsx.js": {
+      "from_sha256": null,
+      "sha256": "91f97d61872240fb87ed2e2ec58c7e6ec34cd643d462c6b0c9ceafd499d08a19"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-execution-acp.js": {
+      "from_sha256": null,
+      "sha256": "5ca389b25e6b3c3f83d6efd7ab045117c53b1632d3785800a1e700dc55588e88"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-execution-agent.js": {
+      "from_sha256": null,
+      "sha256": "3467de69d1e0cc384d788bc2f4b0faada07be6f79c5bef764bfeb932e98a692c"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-execution-input.js": {
+      "from_sha256": null,
+      "sha256": "eb73b5f81d7c0decc38bc88e66ea807d2219de8c3f3480cf526fabd1e258ce80"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-execution-metrics.js": {
+      "from_sha256": null,
+      "sha256": "569317c7bf15b109c49c7f7c83d44b92dcfe3b5cc1995b157cab685be887f394"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-execution-prompt.js": {
+      "from_sha256": null,
+      "sha256": "b8f730b78bf7be51fc85f9d5b7dc094432b0c4f261199930937e80c02fae1ef9"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-semantic-cache.js": {
+      "from_sha256": null,
+      "sha256": "fc2cd3e3425deded2c334ff58f3b152d5195a65ed075b16ed009f53a449b7b81"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-semantic-provider.js": {
+      "from_sha256": null,
+      "sha256": "cc0ce445a9027b720e4fde75fe6e95ba4947c336349c7786f4b526c664146712"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-skill-context.js": {
+      "from_sha256": "228e6a1128378eca8db43391cbe137ce42ef331b1c65f74c3cbf9ef45d2af2b0",
+      "sha256": "3ff03c1d501141f5b15bc649b42f57f7b3fe5a91683e539a6f8d1635860ad084"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-skill-learning.js": {
+      "from_sha256": "7eafb1eb8f66aa8711248b4a68ebe882956e0b32dcadfa5860135f01514b4c99",
+      "sha256": "c297814eea4edeb3095b4f38ea46dd54ff2176348d1479af84e1d9d98c1b6fe2"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-skill-library.js": {
+      "from_sha256": null,
+      "sha256": "2752168ce140d0f2a6eea7936352e93e82fdd8752540c07bca6c244d940866e3"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-skill-materials.js": {
+      "from_sha256": "fb420bde91bd226e66efb8b18bc2bf96d577b497ffae08b640d8cf021c43c5bf",
+      "sha256": "2920e5457b270ff7e46c740bded870a0f3b1db46ac927c7def44f9b558d77b87"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-team-guide.js": {
+      "from_sha256": null,
+      "sha256": "213589566e1f1fda06d9add5ab071940b84309b84254406ef6c56ce2a7b60ea7"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-verification-cli.mjs": {
+      "from_sha256": "ac8021d30821e0b7e1d9e7eaad04e4e4eb81a750c66d3b5dc45a4fcdfe3dda8d",
+      "sha256": "85dc4388fd30b92a3fe735b0e178e9f790722333a1b58e2edc7b402bd5231b54"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-verification-mcp.mjs": {
+      "from_sha256": "e4c7e10bc57d9ed5cf55787f24e5145514f7b20269be93b215b7f4968d9aabf8",
+      "sha256": "7b5dc18eed41e5963d9c8bed6ce9dee503abc7c1bee9c6bcccb6599613669e6f"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-verification-result.js": {
+      "from_sha256": "7dbfb15ab3af43a39f1fd2ad65159ad47ad593a429521f80470ac9a93281fe9d",
+      "sha256": "ba545438cfd0776794477d43f27d15592ff47d59ca777e20c7a8d3a876306833"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-verification-view.js": {
+      "from_sha256": "1794f988f181cb465223761f7c4b9fa3e875be7bd710285fde0dbc6993bcfdc0",
+      "sha256": "0f3f39153dbd18a91a190e10585ca770149af5e9074d5fce07547a6cabb1f92a"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/src/live-verification.js": {
+      "from_sha256": "63fe48185549adbf310997612f510bbbb4d0f017187269f5216f4aced6e99efa",
+      "sha256": "64945c58d69e4c41d05de23a3738e23dd0d1f5ce2b74216bd9fdef1da30a1580"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/tests/case-verification-dom.mjs": {
+      "from_sha256": "bc4d6eb58f49aba4bb21cf9b8b5a99414776aad75834b83c45a6954e223b9e2c",
+      "sha256": "db58a91b9887aaad80a7d6acb95ef7cb2b632a06538a42b9a7e6002e41d0d44f"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/tests/live-business-engine.test.mjs": {
+      "from_sha256": null,
+      "sha256": "0e81f37b58c9eb812890ca97ef972a5a41f664210b506f0a2b45841107818c48"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/tests/live-case-parser.test.mjs": {
+      "from_sha256": null,
+      "sha256": "7b0b17b80faca1df4cce30a87d0d9ffce14f0493f2bae68b12ae2671e1d181f9"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/tests/live-case-semantics.test.mjs": {
+      "from_sha256": null,
+      "sha256": "ed87f3e1a7ef71249274c997780eac0877e5412de24f341daa1bafed794abaf6"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/tests/live-case-start.test.mjs": {
+      "from_sha256": "fd446d25df02b36db4aa6e004cd69e2cf8f0ade4493cf13483f39807337e4c1c",
+      "sha256": "c36e4ba37947525774cb882ab05d0d7f834429a5c2ec49f2290966939b6fe762"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/tests/live-case-xlsx.test.mjs": {
+      "from_sha256": null,
+      "sha256": "0561a18f554c326845c4ee934e9630f11bf2c1b71627d7f56b186c304196a942"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/tests/live-execution-agent.test.mjs": {
+      "from_sha256": null,
+      "sha256": "4bcd81622214da48e8f72b254dafabe3eebce720299bf3ea4aced4554a0e4958"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/tests/live-execution-input.test.mjs": {
+      "from_sha256": null,
+      "sha256": "e891c82c1dfa8c79c0efd7b792a8d9721e0ba9bd3fed9c6a87398659ee24e2db"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/tests/live-execution-settings.test.mjs": {
+      "from_sha256": null,
+      "sha256": "35bb7c9b784485c909e3aacb99af438180a70e76c8dce6ae9d493ab1c2c12407"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/tests/live-semantic-cache.test.mjs": {
+      "from_sha256": null,
+      "sha256": "7556330539177168ba1406129254e50d8d093ff82b7e9a7493d7938be7e4eb71"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/tests/live-skill-library.test.mjs": {
+      "from_sha256": null,
+      "sha256": "0c02ee109ba3e72ccad98f714c7f0600945c1e13fb52c4f820b6a1f1491c9e38"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/tests/live-verification-mcp-integration.test.mjs": {
+      "from_sha256": "1bd39ad56f2e2a9c489555342072e39098deaa09a3e9e650f592d3b0f8072a80",
+      "sha256": "3e860e22ae47c9ec8bb3450d0279f964a28c361ade3c1413725345e78bac7a27"
+    },
+    "resources/app/node_modules/dsh-pangea-companion/vendor/pangea-verify/src/harness.js": {
+      "from_sha256": "e9cf82902a0d163e65b00243116f8cb99fcf9cf0e82fb03025577dbe5cf38bdf",
+      "sha256": "f420cd064f44817c6dacd8faf9fdd2cd71857e204a9219a3185441d870533db3"
+    },
+    "resources/app/out/main/index.js": {
+      "from_sha256": "48dec37d4f0870b79485a533dd409b3ba74dfc994a5d1a7415a4f0a69474c0ac",
+      "sha256": "8a0bed2ce89665ac7ce0fe93be15e78a689e942a653863d8a5b43b961829876c"
+    },
+    "resources/update/pangea-update.json": {
+      "from_sha256": "88bc4e9104a8aea01c0a95922e9e71df271a0f816f7130f0bbaf92846e321c1f",
+      "sha256": "96da782624422ffea8df55051bdadb71378ac8714964b090f8b6ad6f06b11a88"
+    }
+  },
+  "excluded_base_metadata": [
+    "resources/update/pangea-package-manifest.json",
+    "resources/update/pangea-package-manifest.json.sig"
+  ],
+  "mobile_enabled": false,
+  "updates_enabled": false,
+  "load_powershell_profile": false
+}
