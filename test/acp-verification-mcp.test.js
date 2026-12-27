@@ -187,3 +187,58 @@ it('does not replay any prompt on an unsupported server error during execution',
     expect(diagnostics().verificationMcpFallback).toBeUndefined()
   }, 'pangea-nga', { method: 'session/prompt', error: unsupported })
 })
+
+it('applies a live-only effort after switching to the selected model, before any prompt', async () => {
+  await withWorker(async ({ start, requests, diagnostics }) => {
+    await start({ agentOptions: { model: 'fixture/selected', verificationEffort: 'low' } })
+    const rows = await requests()
+    expect(rows.map(row => row.method)).toEqual(['initialize', 'session/new', 'session/set_config_option',
+      'session/set_config_option', 'session/prompt'])
+    expect(rows.filter(row => row.method === 'session/set_config_option').map(row => row.params))
+      .toEqual([{ sessionId: 'models-session', configId: 'llm', value: 'fixture/selected' },
+        { sessionId: 'models-session', configId: 'effort', value: 'low' }])
+    expect(diagnostics()).toMatchObject({ model: 'fixture/selected', verificationEffortRequested: 'low',
+      verificationEffortStatus: 'applied', verificationEffortActual: 'low' })
+  })
+})
+
+it('keeps the default for unsupported efforts and skips an already active value', async () => {
+  await withWorker(async ({ start, requests, diagnostics }) => {
+    for (const [model, verificationEffort, status, actual] of [
+      ['fixture/default', 'low', 'unsupported', null],
+      ['fixture/selected', 'high', 'unsupported', 'medium'],
+      ['fixture/selected', 'medium', 'applied', 'medium'],
+    ]) {
+      await start({ agentOptions: { model, verificationEffort } })
+      expect(diagnostics()).toMatchObject({ verificationEffortRequested: verificationEffort,
+        verificationEffortStatus: status, verificationEffortActual: actual })
+    }
+    expect((await requests()).filter(row => row.params?.configId === 'effort')).toHaveLength(0)
+  })
+})
+
+it('never leaks verification preferences into skill workers or relaxes explicit reasoningEffort', async () => {
+  await withWorker(async ({ start, requests, diagnostics }) => {
+    const agentOptions = { model: 'fixture/selected', verificationEffort: 'low' }
+    await start({ agentOptions, pangeaVerificationMcp: undefined })
+    expect(diagnostics().verificationEffortStatus).toBeUndefined()
+    await expect(start({ agentOptions: { ...agentOptions, reasoningEffort: 'high' } }))
+      .rejects.toThrow(/does not support requested reasoning effort/)
+    expect((await requests()).filter(row => row.params?.configId === 'effort')).toHaveLength(0)
+  })
+})
+
+it('does not claim a requested effort was applied when the worker ignored it', async () => {
+  await withWorker(async ({ start, diagnostics }) => {
+    await start({ agentOptions: { model: 'fixture/selected', verificationEffort: 'low' } })
+    expect(diagnostics()).toMatchObject({ verificationEffortStatus: 'unconfirmed', verificationEffortActual: 'medium' })
+  }, 'pangea-opencode', { ignoreEffort: true })
+})
+
+it('stops before prompting if a thought-level update silently switches the selected model', async () => {
+  await withWorker(async ({ start, requests }) => {
+    await expect(start({ agentOptions: { model: 'fixture/selected', verificationEffort: 'low' } }))
+      .rejects.toThrow(/model changed/)
+    expect((await requests()).some(row => row.method === 'session/prompt')).toBe(false)
+  }, 'pangea-opencode', { switchModel: true })
+})

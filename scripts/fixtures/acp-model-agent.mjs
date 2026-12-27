@@ -8,11 +8,15 @@ const failure = mode === 'mcp' && JSON.parse(process.env.PANGEA_FIXTURE_FAILURE 
 const defaultStatePath = process.env.PANGEA_FIXTURE_DEFAULT_STATE
 let model = fixtureMode.endsWith('-drift') && existsSync(defaultStatePath) ? 'fixture/selected' : 'fixture/default'
 if (fixtureMode.endsWith('-drift')) writeFileSync(defaultStatePath, model)
-let pendingPrompt, promptCount = 0
+let pendingPrompt, promptCount = 0, effort = 'medium'
 const options = () => [{ id: 'llm', name: 'Model', category: 'model', type: 'select', currentValue: model,
   options: [{ group: 'fixture', name: 'Fixture', options: [
     { value: 'fixture/default', name: 'Default' }, { value: 'fixture/selected', name: 'Selected' },
-  ] }] }]
+  ] }] },
+  ...(mode === 'mcp' && model === 'fixture/selected' ? [
+    { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: effort,
+      options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }] },
+  ] : [])]
 const send = value => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...value })}\n`)
 createInterface({ input: process.stdin }).on('line', line => {
   const request = JSON.parse(line)
@@ -33,7 +37,10 @@ createInterface({ input: process.stdin }).on('line', line => {
     ] } } : { configOptions: options() }) })
   if (['session/set_config_option', 'session/set_model'].includes(request.method)) {
     if (mode === 'reject') { send({ id: request.id, error: { code: -32602, message: 'Model access denied' } }); return }
-    if (mode !== 'ignored') model = request.params.value ?? request.params.modelId
+    if (request.params.configId === 'effort') {
+      if (!failure?.ignoreEffort) effort = request.params.value
+      if (failure?.switchModel) model = 'fixture/default'
+    } else if (mode !== 'ignored') model = request.params.value ?? request.params.modelId
     reply(request.method === 'session/set_model' ? {} : { configOptions: options() })
   }
   if (request.method === 'session/cancel' && mode === 'cancel-confirmed' && pendingPrompt) {

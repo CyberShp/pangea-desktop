@@ -1,0 +1,6 @@
+# The B01 integrity catalog includes these exact bytes, including CRLF in CMD and CSV.
+** -text
+*.cmd whitespace=cr-at-eol
+*.csv whitespace=cr-at-eol
+# The launcher hash covers its original final newline.
+windows/qa/launch.mjs whitespace=-blank-at-eof

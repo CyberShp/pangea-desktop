@@ -1,0 +1,24 @@
+[
+  {
+    "case": {
+      "target_key":"Light-A",
+      "title":"门廊灯回报核实",
+      "domain":"LumenMeter",
+      "steps":["麻烦把 Beacon1 眼下的状态查给我。"],
+      "expected_results":["状态为正常"],
+      "cleanup":["只读"]
+    },
+    "object":"Beacon1"
+  },
+  {
+    "case": {
+      "target_key":"Light-B",
+      "title":"灯具巡检",
+      "domain":"LumenMeter",
+      "steps":["帮忙看看 Beacon2 此时到底是什么状态。"],
+      "expected_results":["状态为正常"],
+      "cleanup":["只读"]
+    },
+    "object":"Beacon2"
+  }
+]

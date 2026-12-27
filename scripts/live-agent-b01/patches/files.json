@@ -1,0 +1,75 @@
+[
+  {
+    "repository": "plugin",
+    "base": "e842afdbbbdcbf5541182eaad02b2b038df4119f",
+    "patch_sha256": "ccb2b05b49a83cf0175a6d1970e7dacf1e72b83b00ac0f8cd8225d51efb960e3",
+    "verified": "applied to original files, byte identical",
+    "files": {
+      "plugins/dsh-pangea-companion/README.md": "983866a27d91510cc6248f790b3be1c6d242f98c530e5847ab5e8786194658cd",
+      "plugins/dsh-pangea-companion/lib/client.js": "2a3f08a34cb644bec1af11152bbc550f7d813810f78f9b9b66244cfb844e3ea4",
+      "plugins/dsh-pangea-companion/package.json": "c3879d21bc9ed07e356dbc4a075fbb7f866479de0f5fd5d39586019bd6f4e9d9",
+      "plugins/dsh-pangea-companion/src/export.js": "398c2127cfab6a8bf4a0e1935ab2a7f6c99620238fcad479cdc84eb49a32cd4a",
+      "plugins/dsh-pangea-companion/src/index.js": "513eba4195626ad22c7eaeb5b04418d4f5369ad5faec1729a275458a4d2a3d3b",
+      "plugins/dsh-pangea-companion/src/live-array-state.js": "a90157cd1f8d65a29881ed3dba3d8d0ceed1af076f4e2a922d6a5b3dc890afca",
+      "plugins/dsh-pangea-companion/src/live-skill-context.js": "3ff03c1d501141f5b15bc649b42f57f7b3fe5a91683e539a6f8d1635860ad084",
+      "plugins/dsh-pangea-companion/src/live-skill-learning.js": "c297814eea4edeb3095b4f38ea46dd54ff2176348d1479af84e1d9d98c1b6fe2",
+      "plugins/dsh-pangea-companion/src/live-skill-materials.js": "2920e5457b270ff7e46c740bded870a0f3b1db46ac927c7def44f9b558d77b87",
+      "plugins/dsh-pangea-companion/src/live-verification-cli.mjs": "85dc4388fd30b92a3fe735b0e178e9f790722333a1b58e2edc7b402bd5231b54",
+      "plugins/dsh-pangea-companion/src/live-verification-mcp.mjs": "7b5dc18eed41e5963d9c8bed6ce9dee503abc7c1bee9c6bcccb6599613669e6f",
+      "plugins/dsh-pangea-companion/src/live-verification-result.js": "ba545438cfd0776794477d43f27d15592ff47d59ca777e20c7a8d3a876306833",
+      "plugins/dsh-pangea-companion/src/live-verification-view.js": "0f3f39153dbd18a91a190e10585ca770149af5e9074d5fce07547a6cabb1f92a",
+      "plugins/dsh-pangea-companion/src/live-verification.js": "64945c58d69e4c41d05de23a3738e23dd0d1f5ce2b74216bd9fdef1da30a1580",
+      "plugins/dsh-pangea-companion/tests/case-verification-dom.mjs": "db58a91b9887aaad80a7d6acb95ef7cb2b632a06538a42b9a7e6002e41d0d44f",
+      "plugins/dsh-pangea-companion/tests/live-case-start.test.mjs": "c36e4ba37947525774cb882ab05d0d7f834429a5c2ec49f2290966939b6fe762",
+      "plugins/dsh-pangea-companion/tests/live-verification-mcp-integration.test.mjs": "3e860e22ae47c9ec8bb3450d0279f964a28c361ade3c1413725345e78bac7a27",
+      "plugins/dsh-pangea-companion/docs/live-execution-agent.md": "d682ff22a866f8ed86f285a1c95a8bc16274234803f763d496cc68cb43a66799",
+      "plugins/dsh-pangea-companion/src/live-business-engine.js": "3b0babd0ea8d9f7da5c7835d652d7daaa7cc712776fd8da133e7855ebcd481b8",
+      "plugins/dsh-pangea-companion/src/live-case-parser.js": "d5b46471d2d2e4016669bad631c44bcddc8745497b2c3c9c7bb4a8daae9725b5",
+      "plugins/dsh-pangea-companion/src/live-case-plan.js": "d5ad6fd051cfcd2bb2eeb0e187c5aa778f8ea65279c7b3eb0f527b33b368df35",
+      "plugins/dsh-pangea-companion/src/live-case-request.js": "9af0c4ac41c874e07840d7e7d926e15b366d9384b9c38aded2c3f92aaec016fa",
+      "plugins/dsh-pangea-companion/src/live-case-semantics.js": "eaa23b9b012e918adb390b5fe1cbdb00d125c54f5f33a21688886231467c0001",
+      "plugins/dsh-pangea-companion/src/live-case-xlsx-xml.js": "07683fe7895f02e1e49f394485b4c52ecb5e15cb8f082d4fdfa34c4d260e571a",
+      "plugins/dsh-pangea-companion/src/live-case-xlsx-zip.js": "1eee71ae30ef847ebdb73dbbad97367041965ec82dd06f4f8042a34d189b49d9",
+      "plugins/dsh-pangea-companion/src/live-case-xlsx.js": "91f97d61872240fb87ed2e2ec58c7e6ec34cd643d462c6b0c9ceafd499d08a19",
+      "plugins/dsh-pangea-companion/src/live-execution-acp.js": "5ca389b25e6b3c3f83d6efd7ab045117c53b1632d3785800a1e700dc55588e88",
+      "plugins/dsh-pangea-companion/src/live-execution-agent.js": "3467de69d1e0cc384d788bc2f4b0faada07be6f79c5bef764bfeb932e98a692c",
+      "plugins/dsh-pangea-companion/src/live-execution-input.js": "eb73b5f81d7c0decc38bc88e66ea807d2219de8c3f3480cf526fabd1e258ce80",
+      "plugins/dsh-pangea-companion/src/live-execution-metrics.js": "569317c7bf15b109c49c7f7c83d44b92dcfe3b5cc1995b157cab685be887f394",
+      "plugins/dsh-pangea-companion/src/live-execution-prompt.js": "b8f730b78bf7be51fc85f9d5b7dc094432b0c4f261199930937e80c02fae1ef9",
+      "plugins/dsh-pangea-companion/src/live-semantic-cache.js": "fc2cd3e3425deded2c334ff58f3b152d5195a65ed075b16ed009f53a449b7b81",
+      "plugins/dsh-pangea-companion/src/live-semantic-provider.js": "cc0ce445a9027b720e4fde75fe6e95ba4947c336349c7786f4b526c664146712",
+      "plugins/dsh-pangea-companion/src/live-skill-library.js": "2752168ce140d0f2a6eea7936352e93e82fdd8752540c07bca6c244d940866e3",
+      "plugins/dsh-pangea-companion/src/live-team-guide.js": "213589566e1f1fda06d9add5ab071940b84309b84254406ef6c56ce2a7b60ea7",
+      "plugins/dsh-pangea-companion/tests/live-business-engine.test.mjs": "0e81f37b58c9eb812890ca97ef972a5a41f664210b506f0a2b45841107818c48",
+      "plugins/dsh-pangea-companion/tests/live-case-parser.test.mjs": "7b0b17b80faca1df4cce30a87d0d9ffce14f0493f2bae68b12ae2671e1d181f9",
+      "plugins/dsh-pangea-companion/tests/live-case-semantics.test.mjs": "ed87f3e1a7ef71249274c997780eac0877e5412de24f341daa1bafed794abaf6",
+      "plugins/dsh-pangea-companion/tests/live-case-xlsx.test.mjs": "0561a18f554c326845c4ee934e9630f11bf2c1b71627d7f56b186c304196a942",
+      "plugins/dsh-pangea-companion/tests/live-execution-agent.test.mjs": "4bcd81622214da48e8f72b254dafabe3eebce720299bf3ea4aced4554a0e4958",
+      "plugins/dsh-pangea-companion/tests/live-execution-input.test.mjs": "e891c82c1dfa8c79c0efd7b792a8d9721e0ba9bd3fed9c6a87398659ee24e2db",
+      "plugins/dsh-pangea-companion/tests/live-execution-settings.test.mjs": "35bb7c9b784485c909e3aacb99af438180a70e76c8dce6ae9d493ab1c2c12407",
+      "plugins/dsh-pangea-companion/tests/live-semantic-cache.test.mjs": "7556330539177168ba1406129254e50d8d093ff82b7e9a7493d7938be7e4eb71",
+      "plugins/dsh-pangea-companion/tests/live-skill-library.test.mjs": "0c02ee109ba3e72ccad98f714c7f0600945c1e13fb52c4f820b6a1f1491c9e38"
+    }
+  },
+  {
+    "repository": "desktop",
+    "base": "853a864273beb4864f56c99966231cab67051323",
+    "patch_sha256": "a3dd03d2bc241ca002185b1252593b461e04e21f8954ece69e831675ee6c10c5",
+    "verified": "applied to original files, byte identical",
+    "files": {
+      "patches/@deepseek-ai+dsh-subagent-acp+0.1.1-rc.2.patch": "f163ba07b608cbd30f09d782a7b52e1e257b097b25f198ecd67d75217444ddb3",
+      "scripts/fixtures/acp-model-agent.mjs": "27c749d5bec1608ccdf32f8a6f1ea89b75e439e49280fb1d856a871a0a56f951",
+      "test/acp-verification-mcp.test.js": "755f2517b26530f506907db5afbafb8a75b6337db6e87ccec7b08cd4f9e95e9c"
+    }
+  },
+  {
+    "repository": "verify",
+    "base": "c28e8c4c1f7780641e22395e40af70181045b8c1",
+    "patch_sha256": "6820f66cbd70d3517984aae19ff3543cabd7ed5a3637f3fb91efd674942bf886",
+    "verified": "applied to original files, byte identical",
+    "files": {
+      "src/harness.js": "f420cd064f44817c6dacd8faf9fdd2cd71857e204a9219a3185441d870533db3",
+      "tests/audit-batch2-verify.test.mjs": "a837ca29503663a5b54957a97b230018a5c82017e20fe38755d8acbdcc8202c8"
+    }
+  }
+]
