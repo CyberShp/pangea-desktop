@@ -1,0 +1,13 @@
+/plugins/dsh-pangea
+/plugins/dsh-pangea-companion
+/plugins/dsh-pangea-asset-catalog
+/plugins/dsh-pangea-acp
+/runtime/
+/node
+/isolation/
+/logs/
+/native/.instances/
+/native/.vendor/
+/native/evidence/
+/native/.buildhome/
+/node_modules

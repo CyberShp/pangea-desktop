@@ -1,0 +1,177 @@
+const assert = require('node:assert/strict')
+const { writeFileSync } = require('node:fs')
+const { join } = require('node:path')
+module.exports = async ({ web, home, step, sleep, until, errors, counts }) => {
+  const run = source => web.executeJavaScript(source)
+  const bySelector = selector => `document.querySelector(${JSON.stringify(selector)})`
+  const press = async expression => {
+    const point = await until(() => run(`(() => {
+      const e = ${expression}
+      if (!e || e.disabled || !e.offsetWidth) return false
+      e.scrollIntoView({ block:'nearest', inline:'nearest', behavior:'instant' })
+      const rect = e.getBoundingClientRect()
+      const x = Math.round(rect.x + rect.width/2), y = Math.round(rect.y + rect.height/2)
+      return e.contains(document.elementFromPoint(x,y)) && {x,y}
+    })()`))
+    web.sendInputEvent({ type:'mouseMove', ...point })
+    for (const type of ['mouseDown','mouseUp']) web.sendInputEvent({ type, ...point, button:'left', clickCount:1 })
+    await sleep(200)
+  }
+  const click = selector => press(bySelector(selector))
+  const screenshot = async name => {
+    await sleep(450)
+    // Slash results include verbatim native commands and skill documentation.
+    // Check the product chrome and management screens, including consent dialogs.
+    const surface = await run(`document.querySelector('[data-pangea-page]') ?
+      document.body.innerText : document.querySelector('[data-pangea-product-nav]')?.innerText`)
+    assert.doesNotMatch(surface,/DeepSeek Harness|(?<![-./])\bDSH\b(?![-./])|深度求索/i)
+    assert.equal(await run("document.querySelectorAll('[data-pangea-product-nav]').length"),1)
+    writeFileSync(join(home, name + '.png'), (await web.capturePage()).toPNG())
+  }
+  const visible = async selector => until(() => run(`!!${bySelector(selector)}?.offsetWidth`))
+  const nav = label => click('[data-pangea-product-nav] [aria-label="' + label + '"]')
+  step('pangea-navigation')
+  const byText = (text, scope = '') => `Array.from(document.querySelectorAll(${JSON.stringify(scope + ' button')})).find(b => b.offsetWidth && b.textContent.trim() === ${JSON.stringify(text)})`
+  const buttonText = (text, scope) => press(byText(text,scope))
+  await visible('[data-pangea-page=workbench]')
+  await sleep(750)
+  assert.doesNotMatch(await run('document.body.innerText'),/预览版说明|DeepSeek Harness/i)
+  const field = async (index, value) => until(() => run(`(() => {
+    const input = document.querySelectorAll('[data-custom-server-page] input')[${index}]
+    if (!input) return false
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)})
+    input.dispatchEvent(new Event('input', { bubbles: true })); return true
+  })()`))
+  step('mcp-open-pangea')
+  await nav('MCP')
+  await visible('[data-pangea-page=mcp] [data-native-extensions=mcp]')
+  await visible('[data-custom-servers]')
+  await screenshot('native-connectors')
+  // Native Connectors follows the browser locale, independent of the
+  // workbench labels. Check the actual rendered label and consent text.
+  const english = await run("!!(" + byText('Add MCP server','[data-native-extensions=mcp]') + ")")
+  const msg = (zh,en) => english ? en : zh
+  const argLabel = index => 'input[aria-label="' + msg('第 ' + index + ' 个参数','Argument ' + index) + '"]'
+  const add = msg('添加 MCP 服务器','Add MCP server')
+  step('connectors-add-' + (english ? 'en' : 'zh'))
+  await buttonText(add, '[data-native-extensions=mcp]')
+  step('connectors-editor')
+  await visible('[data-custom-server-page]')
+  await buttonText(msg('本地命令','Local command'), '[data-custom-server-page]')
+  step('connectors-fill')
+  const marker = join(__dirname, '../node_modules/dsh-pangea-product/tests/marker-mcp.mjs')
+  const node = join(__dirname, '../../node/bin', process.platform==='win32' ? 'node.exe' : 'node')
+  await field(0, 'uimarker')
+  await field(1, node)
+  await buttonText(msg('添加参数','Add argument'), '[data-custom-server-page]')
+  await visible(argLabel(1))
+  await field(2, marker)
+  await buttonText(msg('保存','Save'), '[data-custom-server-page]')
+  step('connectors-approve-local-marker')
+  const approve = async shot => {
+    await screenshot(shot)
+    const prompt = await run("document.querySelector('[role=dialog],[role=alertdialog]')?.innerText")
+    assert.ok(prompt.includes('PANGEA') && prompt.includes(msg('不经过沙箱','outside the sandbox')) && prompt.includes(node))
+    await click('[role=dialog] [role=checkbox], [role=dialog] input[type=checkbox], [role=alertdialog] [role=checkbox], [role=alertdialog] input[type=checkbox]')
+    await buttonText(msg('保存并运行','Save and run'))
+  }
+  await approve('local-confirmation')
+  step('connectors-created')
+  await visible('[data-custom-server=uimarker]')
+  await visible('[data-ext-item=uimarker] [data-ext-action=grant]')
+  await screenshot('native-connected')
+  step('connectors-authorize')
+  await click('[data-ext-item=uimarker] [data-ext-action=grant]')
+  await click('[data-ext-item=uimarker] [data-ext-action=revoke]')
+  await visible('[data-ext-item=uimarker] [data-ext-action=grant]')
+  step('connectors-edit')
+  await click('[data-ext-item=uimarker] [data-ext-action=grant]')
+  await visible('[data-ext-item=uimarker] [data-ext-action=revoke]')
+  await click('[data-custom-server=uimarker] button')
+  await buttonText(msg('添加参数','Add argument'), '[data-custom-server-page]')
+  await visible(argLabel(2))
+  await field(3, '--roundtrip')
+  await buttonText(msg('保存','Save'), '[data-custom-server-page]')
+  await approve('edit-confirmation')
+  await visible('[data-custom-server=uimarker]')
+  await visible('[data-ext-item=uimarker] [data-ext-action=grant]')
+  step('connectors-probe')
+  await click('[data-custom-server=uimarker] button')
+  assert.equal(await run(`${bySelector(argLabel(2))}?.value`), '--roundtrip')
+  await click('[data-custom-server-page=uimarker] [aria-label="' + msg('测试连接','Test connection') + '"]')
+  await until(() => run("document.body.innerText").then(text=>text.includes(msg('连接成功，共 1 个工具','Connected, 1 tools'))))
+  await screenshot('native-probe')
+  step('connectors-delete')
+  await click('[data-custom-server-page=uimarker] [aria-label="' + msg('删除','Delete') + '"]')
+  await click('button[data-modal-autofocus]')
+  await until(() => run("!document.querySelector('[data-custom-server=uimarker],[data-custom-server-page=uimarker]')").then(absent=>absent && run("!!(" + byText(add,'[data-native-extensions=mcp]') + ")")))
+  step('skills-open-pangea')
+  await nav('Skills')
+  await visible('[data-pangea-page=skills] [data-native-extensions=skill]')
+  const name = 'local-ui-' + Date.now().toString()
+  const skillAction = action => `[data-ext-item="${name}"] [data-ext-action="${action}"]`
+  step('skill-install')
+  await run(`(() => {
+    const data = new DataTransfer()
+    data.items.add(new File([${JSON.stringify('---\nname: ' + name + '\ndescription: 本地技能管理核验\n---\nUI_SKILL_MARKER')}], 'SKILL.md', { type: 'text/markdown' }))
+    const input = document.querySelector('[data-native-extensions=skill] input[type=file]')
+    input.files = data.files; input.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+  await click('[data-ext-action=install]')
+  step('skill-grant')
+  await click(skillAction('grant'))
+  await visible(skillAction('revoke'))
+  await screenshot('native-extensions')
+  step('skill-revoke')
+  await click(skillAction('revoke'))
+  await visible(skillAction('grant'))
+  const slashCatalog = async active => {
+    step('slash-' + (active ? 'visible' : 'removed'))
+    await nav('会话')
+    await click('[data-pangea-spaces=sessions] [data-current=true] [data-space-action=open]')
+    step('slash-input-visible')
+    await visible('[contenteditable=true],textarea')
+    await sleep(500)
+    await run(`(() => {const e=Array.from(document.querySelectorAll('[contenteditable=true],textarea')).find(e => e.offsetWidth); e.focus();})()`)
+    const draft = await run("document.activeElement.innerText || document.activeElement.value || ''")
+    if (draft.trim() === '/local') {
+      web.selectAll()
+      web.delete()
+      await sleep(250)
+    } else if (draft.trim()) throw Error('UNEXPECTED_DRAFT')
+    for (const keyCode of '/') for (const type of ['keyDown', 'char', 'keyUp']) web.sendInputEvent({ type, keyCode })
+    step('slash-menu-open')
+    await visible('[data-trigger-menu] [role=listbox] [role=option]')
+    await screenshot(active ? 'slash-menu' : 'slash-removed-menu')
+    for (const keyCode of 'local') {
+      for (const type of ['keyDown','char','keyUp']) web.sendInputEvent({ type, keyCode })
+      await sleep(30)
+    }
+    await sleep(1000)
+    await screenshot(active ? 'slash-active' : 'slash-disabled')
+    if (await run("(document.activeElement.innerText || document.activeElement.value || '').trim()") !== '/local') throw Error('BAD_SLASH_QUERY')
+    const body = await run('document.body.innerText')
+    if (active && !body.includes('本地技能管理核验')) throw Error('SKILL_SLASH_MISSING')
+    if (!active && body.includes('本地技能管理核验')) throw Error('SKILL_SLASH_STALE')
+    web.sendInputEvent({type:'keyDown',keyCode:'Escape'})
+    web.sendInputEvent({type:'keyUp',keyCode:'Escape'})
+    await nav('Skills')
+    await visible('[data-pangea-page=skills] [data-native-extensions=skill]')
+  }
+  await slashCatalog(true)
+  step('skill-disable')
+  await click(skillAction('disable'))
+  await visible(skillAction('enable'))
+  await slashCatalog(false)
+  step('skill-enable')
+  await click(skillAction('enable'))
+  await visible(skillAction('disable'))
+  await visible(skillAction('grant'))
+  await screenshot('skill-reenabled')
+  await nav('工作台')
+  await visible('[data-pangea-page=workbench]')
+  assert.deepEqual(errors, [])
+  assert.equal(counts.requestsBlocked, 0)
+  return { connectorLocale:english?'en':'zh', file: name, skillInstalled: true, slashCatalog: true, analysisGranted: true, analysisRevoked: true, skillDisabled: true,
+    skillReenabled: true, connectorsCreated: true, connectorsEdited: true, mcpAnalysisGranted: true, mcpAnalysisRevoked: true, mcpEditResetGrant: true, probeTools: 1, deleted: true }
+}

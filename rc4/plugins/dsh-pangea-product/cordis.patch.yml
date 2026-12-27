@@ -1,0 +1,42 @@
+- id: llm-deepseek
+  disabled: true
+
+- id: web-search-deepseek
+  disabled: true
+
+- id: tool-web
+  config:
+    search: false
+
+- id: agent-default-model
+  config:
+    provider: ''
+    model: ''
+
+- insert:
+    - id: pangea-update-admission
+      name: dsh-pangea-product/update-admission
+
+- insert:
+    - id: pangea-product-shell
+      name: dsh-pangea-product
+    - id: pangea-acp
+      name: dsh-pangea-acp/product
+    - id: pangea-workbench
+      name: dsh-pangea
+    - id: pangea-companion
+      name: dsh-pangea-companion
+    - id: pangea-report-policy
+      name: dsh-pangea-companion/report-policy
+    - id: pangea-asset-catalog
+      name: dsh-pangea-asset-catalog
+
+# Product appearance only. Keep the native sidebar and settings services loaded.
+- id: ui-brand-official
+  disabled: true
+- id: ui-settings-models
+  config:
+    credentialOnboarding: false
+- id: ui-theme
+  config:
+    preference: light

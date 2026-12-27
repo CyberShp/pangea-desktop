@@ -1,46 +1,17 @@
 # PANGEA Desktop
 
-PANGEA Desktop 是面向 Windows 的便携式 PANGEA 分析产品。一个 ZIP 同时包含 DSH Desktop 外壳、PANGEA 工作台插件、固定版本的 `pangea-agent` Runtime 和内置 Python。
+PANGEA v16 使用 DSH 0.3.0-rc.5 和独立的 dsh-pangea-acp。工作台统一提供分析、讨论、资产、代码打桩、真机核验和环境入口。会话、工作区、MCP 与 Skills 由 DSH 原生管理。外部 Agent 沿用各自的登录和模型配置。
 
-三个实现仓库仍然独立维护。[`pangea.components.json`](./pangea.components.json) 记录来源分支、已确认的准确提交和 Runtime 下载。云端发布会把这些锁定提交放进临时目录，并将它们写入包内清单。升级组件与创建新安装包版本是两个独立操作。
+## Windows x64
 
-当前组件组固定运行 `codetalks-skill 1.2.0` 和 PANGEA Asset Management 2.0。每个 Run 都冻结自己的 Skill 副本、选定资产和启用的方法论，工作台只从持久化 Run 状态展示冻结版本和当前步骤编号。
+解压完整的 PANGEA 目录，运行 PANGEA.exe。数据写入当前用户的独立目录 %LOCALAPPDATA%\PANGEA-v16，普通启动使用 instances\workbench。首次启动不读取旧版目录或登录凭据。后续重开保留本版数据，符合条件的中断任务按原会话恢复。程序不会自动恢复手动停止的任务。
 
-## 在 Windows x64 构建
+PANGEA-Check.exe 在单独的临时实例执行自检。当前包仅供隔离验收，未签名。详见[启动与自检](rc4/windows/README.md)。
 
-准备 Git、Node.js、npm、PowerShell 5.1 或更高版本，并确保构建机能访问代码仓、Python.org 和 PyPI。
+## 开发与组装
 
-```powershell
-git clone ssh://git@ssh.github.com:443/CyberShp/pangea-desktop.git
-cd pangea-desktop
-node .\scripts\generate-update-key.mjs --output .\.pangea-keys\update-private.pem
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-pangea-desktop.ps1 `
-  -UpdatePrivateKeyPath .\.pangea-keys\update-private.pem
-```
+[构建说明](rc4/README.md)介绍 macOS 环境、独立工作目录和锁定版本。开发、预览、命令行和 Windows 打包入口使用同一套宿主。根目录为构建工具，运行依赖由 [宿主清单](rc4/native/package.json) 和对应锁文件管理。仓库内 rc4 是保留的源码目录名，实际版本取自[组件清单](rc4/components.json)。
 
-构建结果：
+分析按每个 Run 冻结的组件、技能、资产和规则执行。新任务默认不启用模型复审，深度分析可显式开启。历史结果按原有证据显示，任务完成不等于质量审核通过。
 
-```text
-dist\pangea-desktop-<version>-windows-x64-portable.zip
-dist\pangea-desktop-<version>-windows-x64-portable.zip.sha256
-dist\pangea-desktop-<version>-from-<base-version>-windows-x64.patch.zip
-dist\pangea-desktop-<version>-from-<base-version>-windows-x64.patch.zip.sha256
-```
-
-把 ZIP 解压到可写目录，直接运行 `PANGEA Desktop.exe`。工作区固定在安装根的 `launch-root`，个人技能固定在 `local-skills`。旧版已经建立的目录联接点继续指向原来的 `pangea-data-<路径哈希>`，备份时要同时保留真实数据。首次 PC 验证见 [Windows 验证说明](./docs/windows-validation.md)。
-
-## DSH 内导包升级
-
-在线更新仅使用内置内网源，无需配置地址；保留离线升级包导入。详见 [内网更新说明](docs/intranet-online-update.md)。
-
-完整 Portable ZIP 和增量 Patch ZIP 都可以作为升级包。把云端构建得到的包搬到内部共享位置；用户下载后，在 DSH 设置区域选择“导入升级包”，应用会自动识别包类型。补丁只接受指定基线版本，校验通过即可重启升级；不满足基线时请改用完整包。PANGEA Desktop 会校验包内置的 Ed25519 签名和逐文件清单。
-
-升级时可以保留以安装目录为工作目录的外部 DSH 和终端。新版程序单独存放，打开原工作区并通过健康检查后才设为默认版本。升级中断时优先双击原入口。详见 [Windows 便携版升级与恢复](./docs/portable-update-recovery.md) 和 [发布说明](./docs/release-runbook.md)。
-
-## 运行目录
-
-- 当前版本的 `resources/pangea-runtime` 存放产品运行时，`resources/pangea-python` 存放内置 Python。首次升级后，当前版本由安装根下的 `.pangea-switch/current.json` 指向 `versions` 中的独立目录。
-- 工作区和个人技能始终从安装根下的 `launch-root` 和 `local-skills` 进入。
-- 待分析仓库：`launch-root\pangea-data\repositories`。
-- Run、资产和报告：`launch-root\pangea-data`。
-- 应用配置、Harness profile 与升级记录：`%APPDATA%\pangea-desktop`。
+[Windows 流水线](.github/workflows/release.yml)在 langgraph 每次推送时构建并验收全新安装包。仅手动选择该分支的 release 才会签名清单、发布验收通过的 ZIP。

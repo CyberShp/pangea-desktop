@@ -3,6 +3,8 @@ import test from 'node:test'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
@@ -11,29 +13,46 @@ import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 // The adapter is a deterministic Graph stand-in; the host, ACP provider, SDK and
 // child process are real. No model or Python Graph claim is made by this test.
 const companionRoot = process.env.PANGEA_TEST_COMPANION_ROOT
-const providerModule = process.env.PANGEA_TEST_ACP_MODULE
-const { apply, Config } = await import(providerModule
+// Resolve the same provider as the selected Companion. A missing standalone
+// installation must fail the test rather than silently use the legacy adapter.
+const standalone = companionRoot && existsSync(path.join(companionRoot, 'src/acp-runtime.js'))
+const serviceName = standalone ? 'pangeaAcp' : 'subagents'
+const providerModule = process.env.PANGEA_TEST_ACP_MODULE || (standalone &&
+  createRequire(path.resolve(companionRoot, 'package.json')).resolve('dsh-pangea-acp'))
+const { apply, Config, createAcpService } = await import(providerModule
   ? pathToFileURL(path.resolve(providerModule)).href : '@deepseek-ai/dsh-subagent-acp')
+
+function fixtureProvider(t, subprocess, config) {
+  if (standalone) {
+    const service = createAcpService({ providers: [config] })
+    t.after(() => service.dispose())
+    return service.getProvider(config.providerName)
+  }
+  let provider
+  apply({ logger: { warn() {} }, subprocess,
+    subagents: { registerProvider(value) { provider = value } } }, Config(config))
+  return provider
+}
 
 for (const providerId of ['pangea-opencode', 'pangea-nga', 'pangea-codeagent']) {
   for (const sameAction of [false, true]) test(`${providerId}: late terminal metadata does not pause or reclaim the worker across three ${sameAction ? 'same-action turns' : 'actions'}`, {
     skip: !companionRoot && 'Set PANGEA_TEST_COMPANION_ROOT to the pinned Companion plugin directory', timeout: 15000,
-  }, async () => {
+  }, async t => {
     const { createSourceFirstAcpRun } = await import(pathToFileURL(path.join(companionRoot, 'src/source-first-acp.js')).href)
     const dataRoot = await mkdtemp(path.join(tmpdir(), 'pangea-companion-terminal-'))
     const context = new Context(), events = [], transport = [], workers = []
-    let provider, taskId, settled = 0, disposed = 0, reclaimed = 0
-    apply({ logger: { warn() {} }, subprocess: new LocalSubprocessRuntime(context),
-      subagents: { registerProvider(value) { provider = value } } }, Config({
+    let taskId, settled = 0, disposed = 0, reclaimed = 0
+    const subprocess = standalone ? undefined : new LocalSubprocessRuntime(context)
+    const provider = fixtureProvider(t, subprocess, {
       providerName: providerId, command: process.execPath,
       args: [path.resolve('scripts/fixtures/acp-diagnostic-agent.mjs')],
       env: { PANGEA_FIXTURE_MODE: 'lifecycle-companion' }, disposeEofGraceMs: 100, disposeGraceMs: 100,
-    }))
+    })
     const run = createSourceFirstAcpRun({ dataRoot, cwd: dataRoot, runId: 'three-actions', providerId,
       parent: { session: { header: { cwd: dataRoot } } }, signal: new AbortController().signal,
       progressPolicy: { readyWarnMs: 3000, readyIdleMs: 10000, warnMs: 3000, idleMs: 10000, cancelMs: 1000, pollMs: 10 },
       onEvent: event => events.push(event),
-      subagents: { start: async (_, request) => {
+      [serviceName]: { start: async (_, request) => {
         const worker = await provider.start({ ...request, onSessionEvent: event => {
           transport.push(event); request.onSessionEvent?.(event)
         } })
@@ -81,20 +100,19 @@ for (const providerId of ['pangea-opencode', 'pangea-nga', 'pangea-codeagent']) 
 
 for (const scenario of ['missing', 'safe', 'near']) test(`context ${scenario}: admission and explicit compact recovery preserve prompt identity`, {
   skip: !companionRoot && 'Requires Companion', timeout: 15000,
-}, async () => {
+}, async t => {
   const { createSourceFirstAcpRun } = await import(pathToFileURL(path.join(companionRoot, 'src/source-first-acp.js')).href)
   const dataRoot = await mkdtemp(path.join(tmpdir(), 'pangea-context-admission-'))
   const context = new Context(), events = [], transport = [], workers = []
-  const subprocess = new LocalSubprocessRuntime(context)
+  const subprocess = standalone ? undefined : new LocalSubprocessRuntime(context)
   let taskId, settled = 0, compacted = false, run
   const options = { dataRoot, cwd:dataRoot, runId:'context',providerId:'pangea-opencode',parent:{session:{header:{cwd:dataRoot}}},signal:new AbortController().signal,
     onEvent:e=>events.push(e),
-    subagents:{start:async(_,request)=>{
-      let provider
-      apply({logger:{warn(){}},subprocess,subagents:{registerProvider:p=>{provider=p}}},Config({
+    [serviceName]:{start:async(_,request)=>{
+      const provider = fixtureProvider(t, subprocess, {
         providerName:'pangea-opencode',command:process.execPath,args:[path.resolve('scripts/fixtures/acp-diagnostic-agent.mjs')],
         env:{PANGEA_FIXTURE_MODE:'lifecycle-companion',PANGEA_FIXTURE_CONTEXT:compacted?'compacted':scenario},disposeEofGraceMs:100,disposeGraceMs:100,
-      }))
+      })
       const worker=await provider.start({...request,onSessionEvent:e=>{transport.push(e);request.onSessionEvent?.(e)}})
       workers.push(worker)
       if(request.resume) assert.equal(worker.readDiagnostics().contextUsage?.used,10000,'session/load must expose compacted usage before dispatch')

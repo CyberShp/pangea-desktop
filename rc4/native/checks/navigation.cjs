@@ -1,0 +1,99 @@
+const assert = require('node:assert/strict')
+const { writeFileSync } = require('node:fs')
+const { join } = require('node:path')
+
+module.exports = async ({web, win, sleep, step, home, until, errors, counts}) => {
+  const js = expression => web.executeJavaScript(expression)
+  const query = q => 'document.querySelector(' + JSON.stringify(q) + ')'
+  const rail = '[data-pangea-product-nav]'
+  const wait = async q => {
+    step('visible '+q)
+    await until(() => js(`[...document.querySelectorAll(${JSON.stringify(q)})].some(e=>e.offsetWidth)`))
+  }
+  const shot = async name => {
+    await sleep(380)
+    writeFileSync(join(home,name + '.png'), (await web.capturePage()).toPNG())
+  }
+  const click = async q => {
+    step('click '+q)
+    const point = await until(() => js(`(() => {
+      const b = ${query(q)}
+      if (!b || b.disabled || b.closest('[inert]') || !b.offsetWidth) return null
+      b.scrollIntoView({block:'nearest', behavior:'instant'})
+      const r=b.getBoundingClientRect()
+      const x=Math.round(r.x+r.width/2),y=Math.round(r.y+r.height/2)
+      return b.contains(document.elementFromPoint(x,y)) && {x,y}
+    })()`))
+    web.sendInputEvent({type:'mouseMove', ...point})
+    for (const type of ['mouseDown','mouseUp']) web.sendInputEvent({type, ...point, button:'left', clickCount:1})
+    await sleep(350)
+  }
+  const nav = label => click(rail + ' button[aria-label="' + label + '"]')
+  const brand = async () => {
+    const text = await js('document.body.innerText')
+    assert.doesNotMatch(text,/DeepSeek Harness|探索未至之境|预览版说明|\bDSH\b(?!-)/i)
+    assert.match(win.getTitle(), /PANGEA/)
+    assert.match(await js('document.title'), /PANGEA/)
+    assert.equal(await js('document.querySelectorAll("[data-pangea-product-nav]").length'), 1)
+  }
+  step('initial-navigation')
+  await wait('[data-pangea-page=workbench]')
+  await sleep(900)
+  await brand()
+  const bounds = await js(`(() => {
+    const nav = document.querySelector('[data-pangea-product-nav]').getBoundingClientRect()
+    const main = document.querySelector('[data-pangea-page]').getBoundingClientRect()
+    return {left:nav.x, width:nav.width, gap:main.x-nav.right}
+  })()`)
+  assert.ok(bounds.left <= 2 && bounds.width < 340 && Math.abs(bounds.gap) <= 2, JSON.stringify(bounds))
+  await shot('single-nav')
+  step('new-session-from-navigation')
+  await nav('新建会话')
+  await wait('[data-pangea-hero]')
+  await wait('textarea, [contenteditable=true]')
+  await brand()
+  assert.doesNotMatch(await js('document.body.innerText'),/预览版/)
+  await shot('chat')
+  for (const id of ['mcp','skills']) {
+    step('settings-to-'+id)
+    await nav('设置')
+    const selector='[data-pangea-native-extensions='+id+']'
+    await wait(selector)
+    await click(selector)
+    await wait('[data-pangea-page='+id+'] [data-native-extensions='+(id==='skills'?'skill':'mcp')+']')
+    await brand()
+  }
+  step('project-switcher')
+  await click('button[data-pangea-project]')
+  await wait('[data-pangea-spaces=workspaces]')
+  await brand()
+  await nav('工作台')
+  step('narrow-workbench')
+  win.setSize(710,780)
+  await wait(rail+'[data-drawer=true]')
+  await sleep(550)
+  const closed = () => js('!!' + query(rail) + '.closest("[inert]")')
+  if (!await closed()) await nav('收起导航')
+  await until(closed)
+  await shot('narrow')
+  for (const [label,view] of [['会话','sessions'], ['工作区','workspaces'], ['MCP','mcp'], ['Skills','skills'], ['工作台','workbench']]) {
+    step('drawer-'+view)
+    await click('[data-pangea-leading]')
+    if(view==='sessions') await shot('drawer')
+    await nav(label)
+    await wait('[data-pangea-page='+view+']')
+    await until(closed)
+    await brand()
+    await shot('narrow-'+view)
+  }
+  step('wide-again')
+  win.setSize(1320,900)
+  await wait(rail+'[data-drawer=false]')
+  await sleep(500)
+  if(await js(query(rail)+'.dataset.pangeaNavCollapsed==="true"')) await nav('展开导航')
+  await wait(rail+'[data-pangea-nav-collapsed=false]')
+  await brand()
+  assert.deepEqual(errors, [])
+  assert.equal(counts.requestsBlocked,0)
+  return {bounds, title:win.getTitle(), chat:true, settingsLinks:2, drawerPages:5}
+}

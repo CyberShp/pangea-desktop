@@ -21,7 +21,6 @@ on:
       - test/update*.test.ts
       - test/online-update-integration.test.ts
       - test/directory-picker.test.ts
-      - scripts/build-pangea-desktop.ps1
       - scripts/resume-portable-update.ps1
       - scripts/verify-portable-*.ps1
       - scripts/verify-explorer-recovery.ps1
@@ -34,9 +33,11 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 24.9.0
+          node-version: '24.24.0'
       - name: Verify Windows PowerShell 5.1 directory locks and rollback rename
         shell: powershell
         run: ./scripts/verify-portable-update-locks.ps1
@@ -70,6 +71,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Verify fixed launcher and interrupted activation
         shell: powershell
         run: ./scripts/verify-portable-launcher.ps1

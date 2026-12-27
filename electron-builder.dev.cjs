@@ -1,18 +1,3 @@
-const packageJson = require('./package.json')
-
-module.exports = {
-  ...packageJson.build,
-  appId: 'io.pangea.desktop.dev',
-  productName: 'PANGEA Desktop Dev',
-  directories: {
-    ...packageJson.build.directories,
-    output: 'dist-dev'
-  },
-  extraMetadata: {
-    name: 'pangea-desktop-dev',
-    productName: 'PANGEA Desktop Dev',
-    dshDesktopChannel: 'development'
-  },
-  artifactName: 'pangea-desktop-dev-${os}-${arch}.${ext}',
-  publish: null
-}
+throw new Error(
+  'The electron-builder development target has been retired. On macOS use npm run package:win -- --out <new-directory> --cache <cache-directory>.'
+)

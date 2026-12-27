@@ -1,0 +1,208 @@
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { lstatSync, mkdirSync, realpathSync, writeFileSync, statSync } from 'node:fs'
+import { join, relative, isAbsolute, dirname } from 'node:path'
+import { createRequire } from 'node:module'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { raiseWindowWithoutStealingFocus } from './window-raise'
+
+const nativeRoot = realpathSync.native(join(import.meta.dirname, '..', '..'))
+const loadCheck = createRequire(import.meta.url)
+type InitialChat = {sessionId:string,workspaceId:string,taskId:string}
+type Launch = { chat?:InitialChat, entry: string, picker: string, product: boolean, inlineScripts: string[] }
+const check = process.argv.includes('--check-ui')
+const home = process.env.HOME || ''
+const instances = process.env.PANGEA_RC4_INSTANCE_ROOT || join(nativeRoot, '.instances')
+const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+const directDirectory = (path: string) => isAbsolute(path) && lstatSync(path).isDirectory() && samePath(realpathSync.native(path), path)
+if (!process.send || !home || !samePath(dirname(home), instances) ||
+    !directDirectory(instances) || !directDirectory(home)) process.exit(1)
+app.setName('PANGEA')
+for(const key of ['userData','sessionData','logs','crashDumps'] as const) {
+  const path=join(home,'electron',key)
+  mkdirSync(path,{recursive:true})
+  app.setPath(key,path)
+}
+app.commandLine.appendSwitch('disable-features','Translate')
+if(check) app.dock?.hide()
+let win: BrowserWindow
+let step='ready'
+const suite = check && process.argv.find(arg=>arg.startsWith('--suite='))?.slice(8)
+const warnings: string[] = []
+const errors: string[] = []
+const redact = (s: unknown)=>String(s).replace(/(token|cookie|authorization)[^\s]*/ig,'[redacted]').slice(0,280)
+const counts={requestsBlocked:0,pickerRequests:0}
+function finish(message: unknown, code: number){
+  if (!process.connected) return app.exit(code)
+  process.send?.(message, undefined, undefined, () => app.exit(code))
+}
+async function start({chat,entry,picker,product,inlineScripts}: Launch) {
+  await app.whenReady()
+  const {origin} = new URL(entry)
+  if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw Error()
+  step='window'
+  win = new BrowserWindow({title:'PANGEA · 测试工作台',show:false,width:1320,height:900,webPreferences:{
+    preload:join(nativeRoot,'out','preload','index.cjs'), contextIsolation:true, nodeIntegration:false,sandbox:true,
+    partition:'pangea-isolated',backgroundThrottling:false,additionalArguments:[...(picker==='native'?['--pangea-origin='+origin]:[]), ...(product?['--pangea-product']:[])],
+  }})
+  if(product) win.on('page-title-updated',(event,title)=>{
+    event.preventDefault()
+    win.setTitle(title.replace(/DeepSeek Harness$/i,'PANGEA') || 'PANGEA')
+  })
+  const web=win.webContents
+  let chatPending = !!chat && product
+  ipcMain.handle('pangea:initial-chat', event=>{
+    if (!chatPending || event.sender !== web || event.senderFrame !== web.mainFrame ||
+        new URL(web.mainFrame.url).origin !== origin) return null
+    chatPending = false
+    return chat
+  })
+  let securityAlerts = 0
+  web.on('console-message',(details)=>{
+    if (/Electron Security Warning|Content Security Policy|EvalError/i.test(details.message)) securityAlerts++
+    if(!check) return
+    if(details.level === 'error' && errors.length < 12) errors.push(redact(details.message))
+    if(details.level === 'warning' && warnings.length < 12) warnings.push(redact(details.message))
+  })
+  web.on('will-attach-webview', event => event.preventDefault())
+  web.setWindowOpenHandler(()=>({action:'deny'}))
+  web.on('will-navigate',(event,url)=>{ if(new URL(url).origin!==origin) event.preventDefault() })
+  web.session.setPermissionRequestHandler((_web,_permission,callback)=>callback(false))
+  if (!Array.isArray(inlineScripts) || !inlineScripts.length || inlineScripts.some(hash => !/^[a-zA-Z0-9+/]{43}=$/.test(hash))) {
+    throw new Error('Invalid bootstrap script digests')
+  }
+  // The host serves a CSP-compatible rc.4 module. Only allow this authenticated
+  // bootstrap's inline scripts and same-origin modules, never string evaluation.
+  const trusted = inlineScripts.map(hash => "'sha256-" + hash + "'").join(' ')
+  const policy = `script-src 'self' ${trusted}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`
+  let policyApplied = false
+  web.session.webRequest.onHeadersReceived((details, done) => {
+    if (details.resourceType !== 'mainFrame' || new URL(details.url).origin !== origin) return done({})
+    const headers = details.responseHeaders ?? {}
+    const key = Object.keys(headers).find(name => name.toLowerCase() === 'content-security-policy') ?? 'Content-Security-Policy'
+    if (details.statusCode === 200) policyApplied = true
+    done({ responseHeaders: {
+      ...headers,
+      [key]: [...(headers[key] ?? []), policy]
+    } })
+  })
+  web.session.webRequest.onBeforeRequest((details,done)=>{
+    const u = new URL(details.url)
+    const allowed = [origin,origin.replace('http:', 'ws:')].includes(u.origin) || ['data:','about:'].includes(u.protocol)
+    if(!allowed) counts.requestsBlocked++
+    done({cancel:!allowed})
+  })
+  let busy=false
+  async function choose(event: IpcMainInvokeEvent,kind: 'openFile' | 'openDirectory',purpose?: string){
+    if (picker!=='native' || event.sender!==web || event.senderFrame!==web.mainFrame || new URL(event.senderFrame.url).origin!==origin || busy) return null
+    const file=kind==='openFile'
+    if(file && (!['coverage','dts-file'].includes(purpose || '') || check)) return null
+    busy=true
+    counts.pickerRequests++
+    try {
+      const work=join(home,'work')
+      if(check) {
+        if (suite==='spaces') return counts.pickerRequests===1?null:join(work,'demo-workspace')
+        return counts.pickerRequests===1 ? null : (suite==='ui' ? join(work,'sample-source') : work)
+      }
+      const answer=await dialog.showOpenDialog(win,{defaultPath:work,properties:[kind]})
+      if(answer.canceled || answer.filePaths.length!==1) return null
+      const path=realpathSync(answer.filePaths[0]!)
+      const rel=relative(realpathSync(work),path)
+      if(rel.startsWith('..')||isAbsolute(rel) || (file ? !statSync(path).isFile() : !statSync(path).isDirectory())) {
+        await dialog.showMessageBox(win,{message:'隔离实例只允许选择本次实验的 work 目录内的文件或文件夹。'})
+        return null
+      }
+      return path
+    } finally {busy=false}
+  }
+  ipcMain.handle('native:pick-directory', event=>choose(event,'openDirectory'))
+  ipcMain.handle('pangea:pick-file', (event,purpose)=>choose(event,'openFile',purpose))
+  step='loading'
+  await win.loadURL(entry)
+  step='renderer'
+  async function until(condition: () => unknown) {
+    const deadline=Date.now()+18000
+    do {
+      const result = await condition()
+      if(result) return result
+      await sleep(150)
+    } while(Date.now()<deadline)
+    throw new Error('TIMEOUT')
+  }
+  const readState = () => web.executeJavaScript(`({
+    cleanURL:location.search === '',
+    backend:window.__DSH_DIRECTORY_PICKER_BACKEND__?.kind,
+    bridge:typeof window.__DSH_DIRECTORY_PICKER__?.pick==='function',
+    files:typeof window.__PANGEA_FILE_PICKER__?.pick==='function',
+    buttons:document.querySelectorAll('button').length,
+    input:!!document.querySelector('textarea,[contenteditable=true]'),
+    workspaceButton:!!document.querySelector('button[aria-label="添加工作区"],button[aria-label="Add workspace" i]'),
+    text:document.body.innerText.length,
+  })`)
+  let result
+  if (suite) {
+    if (!['ui','extensions','inspect','restart','spaces','restoreSpaces','navigation'].includes(suite)) throw Error('INVALID_SUITE')
+    step='suite-'+suite
+    result=await loadCheck(join(nativeRoot, 'checks', suite+'.cjs'))({web,win,home,step:(name: string)=>{step=name},sleep,until,counts,errors})
+  }
+  const state = suite ? await readState() : await until(async()=>{
+    const s=await readState()
+    return s.cleanURL && (product || s.workspaceButton) && s.buttons>8 && s.text>50 && s
+  })
+  if(state.backend!==picker||state.bridge!==(picker==='native')) throw Error()
+  if (product && !suite) {
+    step='pangea'
+    await until(()=>web.executeJavaScript(`!!document.querySelector('[data-pangea-product-nav], [data-pangea-leading]')`))
+    if(check && !chat) await until(()=>web.executeJavaScript(`!!document.querySelector('[data-pangea-page]')`))
+    if(check) await sleep(1500)
+  }
+  if(check && !suite && state.bridge && !product) {
+    step='picker-dismiss'
+    await sleep(800)
+    await web.executeJavaScript(`[...document.querySelectorAll('button')].find(b=>['继续','Continue'].includes(b.innerText.trim()))?.click()`)
+    await sleep(500)
+    const addWorkspace=()=>web.executeJavaScript(`document.querySelector('button[aria-label="添加工作区"],button[aria-label="Add workspace" i]').click()`)
+    step='picker-cancel'
+    await addWorkspace()
+    await until(()=>counts.pickerRequests===1)
+    await sleep(450)
+    step='picker-select'
+    await addWorkspace()
+    await until(()=>counts.pickerRequests===2)
+    await until(()=>web.executeJavaScript(`document.body.innerText.split('\\n').includes('work')`))
+    await sleep(650)
+    if(counts.pickerRequests!==2) throw Error()
+  }
+  if (!check) raiseWindowWithoutStealingFocus(win, process.platform, () => app.isActive())
+  // Observe the native view without sending navigation commands or capturing text.
+  let visibleChat: string | undefined
+  if (chat && product) {
+    const readVisible = () => web.executeJavaScript(`(() => {
+      const shown = node => !!node.offsetWidth && !!node.offsetHeight && !node.closest('[inert]')
+      const visible = selector => [...document.querySelectorAll(selector)].filter(shown)
+      const views=visible('[data-conversation-content][data-conversation-region="chat"][data-conversation-session]')
+      if (views.length!==1 || visible('[data-pangea-page]').length || !visible('textarea,[contenteditable="true"]').length) return
+      return views[0].dataset.conversationSession
+    })()`)
+    // Keep the window usable if a discussion was archived between startup and render.
+    const deadline = Date.now()+18000
+    do {
+      if (await readVisible() === chat.sessionId) { visibleChat=chat.sessionId; break }
+      await sleep(125)
+    } while (Date.now()<deadline)
+  }
+  if(check) writeFileSync(join(home,'workbench.png'),(await web.capturePage()).toPNG())
+  const evidence = {visibleChat,build:'electron-vite-pangea',kind:'rendered',result,errors,warnings,electron:process.versions.electron,...await readState(),...counts,policyApplied,securityAlerts}
+  if (check && (!policyApplied || securityAlerts)) throw new Error('CSP_CHECK_FAILED')
+  if(check) return finish(evidence,0)
+  process.send?.(evidence)
+}
+app.on('window-all-closed',()=>app.quit())
+process.once('disconnect',()=>app.exit())
+process.once('message',(message: Launch)=>start(message).catch(async error=>{
+  if(check && win && !win.isDestroyed()) {
+    try { writeFileSync(join(home,'failed.png'), (await win.webContents.capturePage()).toPNG()) } catch {}
+  }
+  finish({kind:'failed',step,...counts,...(check?{error:redact(error.message),errors,warnings}:{})},1)
+}))
+process.send?.({kind:'request'})

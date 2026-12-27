@@ -1,0 +1,38 @@
+{
+  "name": "pangea-dsh-native",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
+  },
+  "scripts": {
+    "start": "node launcher.mjs --acp --instance=workbench",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-app-boot": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-base": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-launch-environment": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-official-bundles": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-session-format-v0-to-v1": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-web-app": "0.3.0-rc.5",
+    "ws": "8.23.4",
+    "@deepseek-ai/dsh-client-ui-connectors": "0.3.0-rc.5",
+    "yaml": "2.9.1",
+    "koffi": "3.1.1",
+    "ssh2": "1.17.0",
+    "dsh-pangea-acp": "file:../plugins/dsh-pangea-acp",
+    "dsh-pangea": "file:../plugins/dsh-pangea",
+    "dsh-pangea-asset-catalog": "file:../plugins/dsh-pangea-asset-catalog",
+    "dsh-pangea-companion": "file:../plugins/dsh-pangea-companion",
+    "dsh-pangea-product": "file:../plugins/dsh-pangea-product",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-jobs": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-subagent": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-tool-registry-native": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-skill": "0.3.0-rc.5",
+    "@deepseek-ai/schemastery": "3.20.1"
+  }
+}

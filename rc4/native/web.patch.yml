@@ -1,0 +1,31 @@
+- id: web-runtime
+  config:
+    printUrl: false
+    openBrowser: false
+- id: desktop-product-telemetry
+  disabled: true
+- id: session-log-deepseek
+  config:
+    enabled: false
+- id: agent-default-model
+  config:
+    provider: ''
+    model: ''
+- id: llm-deepseek
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true
+- id: web-search-deepseek
+  disabled: true
+- id: skill-filesystem
+  disabled: false
+  config:
+    providerName: pangea-native
+    includeDefaultRoots: false
+    customSkillDirs:
+      - !!js dshHomePath('skills')
+- id: workspace-controller
+  config:
+    documentsDirectory: !!js dshHomePath('documents')
+- id: ui-sidebar-browser
+  disabled: false

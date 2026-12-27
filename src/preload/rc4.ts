@@ -1,0 +1,29 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import { installHistoryNavigationGuard } from './history-navigation'
+
+installHistoryNavigationGuard(window)
+const expected = process.argv.find(arg=>arg.startsWith('--pangea-origin='))?.split('=')[1]
+if (process.isMainFrame && window.location.origin === expected && /^http:\/\/127\.0\.0\.1:\d+$/.test(expected)) {
+  // rc.4 compiles its product name into DocumentTitle. Keep the native session
+  // prefix and localize just the title in this isolated product window.
+  if (process.argv.includes('--pangea-product')) {
+    contextBridge.exposeInMainWorld('__PANGEA_INITIAL_CHAT__', {
+      take: () => ipcRenderer.invoke('pangea:initial-chat'),
+    })
+    window.addEventListener('DOMContentLoaded', () => {
+      const showProduct = () => {
+        const title = document.title.replace(/(^| — )DeepSeek Harness$/i, '$1PANGEA')
+        if (title !== document.title) document.title = title
+      }
+      showProduct()
+      const title = document.head.querySelector('title')
+      if (title) new MutationObserver(showProduct).observe(title, {childList:true, subtree:true, characterData:true})
+    }, {once:true})
+  }
+  contextBridge.exposeInMainWorld('__PANGEA_FILE_PICKER__', {
+    pick: ({purpose}: {purpose?: string} = {}) => ipcRenderer.invoke('pangea:pick-file', purpose),
+  })
+  contextBridge.exposeInMainWorld('__DSH_DIRECTORY_PICKER__', {
+    pick: () => ipcRenderer.invoke('native:pick-directory'),
+  })
+}

@@ -1,0 +1,53 @@
+name: PANGEA entry and runtime lock
+
+on:
+  push:
+    branches: [langgraph]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  entry:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Check default entry and component locks
+        run: npm run check:entry
+      - name: Verify Windows launcher selection with synthetic manifests and no process launch
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $Launcher = Join-Path $PWD 'scripts/start-acp-dev.ps1'
+          $Lock = Get-Content -LiteralPath 'rc4/components.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          $Root = Join-Path $env:RUNNER_TEMP "entry $([guid]::NewGuid())"
+          $Runtime = Join-Path $Root 'rc4/native/node_modules/@deepseek-ai/dsh'
+          [void][IO.Directory]::CreateDirectory($Runtime)
+          [IO.File]::WriteAllBytes((Join-Path $Root 'PANGEA.exe'), [byte[]]@())
+
+          function Test-PangeaPackageSelection([string]$ProfileName, [string]$Declared, [string]$Installed, [string]$ExpectedError) {
+            @{profile=$ProfileName; platform='win32-x64'; dsh=$Declared} | ConvertTo-Json |
+              Set-Content -LiteralPath (Join-Path $Root 'versions.json') -Encoding UTF8
+            @{name='@deepseek-ai/dsh'; version=$Installed} | ConvertTo-Json |
+              Set-Content -LiteralPath (Join-Path $Runtime 'package.json') -Encoding UTF8
+            try {
+              & $Launcher -PackageDirectory $Root -WhatIf
+            } catch {
+              if ($ExpectedError -and $_.Exception.Message.StartsWith($ExpectedError)) { return }
+              throw
+            }
+            if ($ExpectedError) { throw "Unexpected acceptance of $ProfileName / $Declared / $Installed" }
+          }
+
+          Test-PangeaPackageSelection 'fresh' $Lock.dsh $Lock.dsh ''
+          Test-PangeaPackageSelection 'integration' $Lock.dsh $Lock.dsh 'Expected a fresh'
+          Test-PangeaPackageSelection 'fresh' '0.0.0' $Lock.dsh 'Expected a fresh'
+          Test-PangeaPackageSelection 'fresh' $Lock.dsh '0.0.0' 'The packaged DSH runtime'

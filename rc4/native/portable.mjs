@@ -1,0 +1,74 @@
+// The packaged launcher passes just a private data parent and SystemRoot.
+// A normal reopen always selects the same workbench as the first launch.
+import { basename, dirname, join, isAbsolute, resolve, relative } from 'node:path'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { superviseHost } from './launcher.mjs'
+import { openDesktop } from './desktop.mjs'
+
+function directory(path) {
+  if (!path || !isAbsolute(path) || resolve(path) !== path || dirname(path) === path) throw Error('INVALID_PORTABLE_ROOT')
+  if (!lstatSync(path,{throwIfNoEntry:false})) {
+    // Never create data through an existing symlink or junction.
+    if (relative(realpathSync.native(dirname(path)),dirname(path))) throw Error('INVALID_PORTABLE_ROOT')
+    try { mkdirSync(path,{mode:0o700}) } catch(error) { if (error.code!=='EEXIST') throw error }
+  }
+  if (!lstatSync(path).isDirectory() || relative(realpathSync.native(path),path)) throw Error('INVALID_PORTABLE_ROOT')
+  return path
+}
+
+const modes = new Set(['--open','--self-test','--check-dual-start'])
+
+export async function runPortable(base, mode, progress) {
+  if (!modes.has(mode)) throw Error('UNKNOWN_MODE')
+  if (mode === '--self-test') {
+    const {verifyPackage} = await import('./checks/package.mjs')
+    return verifyPackage(base,progress)
+  }
+  const initialTest = mode === '--check-dual-start'
+  const instance = 'workbench'
+  process.env.PANGEA_RC4_INSTANCE_ROOT = join(base,'instances')
+  const home = join(process.env.PANGEA_RC4_INSTANCE_ROOT,instance)
+  const lab = dirname(dirname(base))
+  if (initialTest) {
+    const config = JSON.parse(process.env.PANGEA_ACP_RUNTIME_CONFIG || '{}')
+    if (basename(dirname(base)) !== 'local' || existsSync(join(home,'.seeded')) ||
+        !existsSync(join(home,'work','.dual-probe','armed')) ||
+        config.providers?.['pangea-opencode']?.command !== join(lab,'bin','opencode.cmd')) throw Error('INVALID_DUAL_FIXTURE')
+  }
+  await superviseHost({instance,acp:true},async (host,attempt)=>{
+    const {firstRun,recovery={resumed:[],skipped:[]}} = host.evidence
+    progress({stage:'host',attempt,firstRun,hostPid:host.pid,recovery})
+    if (initialTest && (attempt || !firstRun)) throw Error('INVALID_DUAL_RETRY')
+    // Only seed the first request. A normal reopen cannot invoke the fixture.
+    let initialChat
+    if (initialTest) {
+      const {createCase} = await import('./checks/case/start.mjs')
+      const start = await createCase({host,home,root:lab})
+      initialChat = {taskId:start.task_id,sessionId:start.chat_id,workspaceId:start.workspaceId}
+    }
+    await openDesktop(host,{instance,
+      initialChat,onRendered:meta=>progress({stage:'window',...meta})})
+  })
+  return {closed:true}
+}
+
+if (import.meta.main) {
+  const mode = process.argv[2] ?? '--open'
+  if (process.argv.length>3 || !modes.has(mode)) {
+    console.error('UNKNOWN_MODE')
+    process.exit(2)
+  }
+  const base = directory(process.env.PANGEA_RC4_DATA)
+  const log = join(base, 'status-'+Date.now()+'-'+randomUUID()+'.jsonl')
+  const progress = data => appendFileSync(log,JSON.stringify({at:new Date().toISOString(),...data})+'\n',{mode:0o600})
+  progress({stage:'start',mode,platform:process.platform,arch:process.arch,node:process.version})
+  try {
+    const result = await runPortable(base, mode, progress)
+    progress({stage:'done',ok:true,...result})
+  } catch(error) {
+    const reason = /^[A-Z][A-Z0-9_]{2,80}$/.test(error.message) ? error.message : 'OPERATION_FAILED'
+    progress({stage:'failed',ok:false,reason})
+    process.exitCode = 1
+  }
+}

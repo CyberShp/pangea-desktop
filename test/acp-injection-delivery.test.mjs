@@ -3,12 +3,21 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { apply, Config } from '@deepseek-ai/dsh-subagent-acp'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 
 const companionRoot = process.env.PANGEA_TEST_COMPANION_ROOT
+// Resolve the same provider as the selected Companion. A missing standalone
+// installation must fail the test rather than silently use the legacy adapter.
+const standalone = companionRoot && existsSync(path.join(companionRoot, 'src/acp-runtime.js'))
+const serviceName = standalone ? 'pangeaAcp' : 'subagents'
+const providerModule = process.env.PANGEA_TEST_ACP_MODULE || (standalone &&
+  createRequire(path.resolve(companionRoot, 'package.json')).resolve('dsh-pangea-acp'))
+const { apply, Config, createAcpService } = await import(providerModule
+  ? pathToFileURL(path.resolve(providerModule)).href : '@deepseek-ai/dsh-subagent-acp')
 const companion = companionRoot && await import(pathToFileURL(path.join(companionRoot, 'src/fault-injection-agent.js')).href)
 // Release regression also runs against the previously locked Companion.
 // Keep its original eight checks and add continuation checks on capable builds.
@@ -45,13 +54,20 @@ for (const [mode, error] of [
   await writeFile(path.join(cwd, '.agents/pangea/dsh.md'), '# fixture')
   const context = new Context(), events = [], workers = []
   let provider, worker, telemetry, disposed = 0
-  apply({ logger: { warn() {} }, subprocess: new LocalSubprocessRuntime(context),
-    subagents: { registerProvider(value) { provider = value } } }, Config({
+  const config = {
     providerName: 'pangea-nga', command: process.execPath,
     args: [path.resolve('scripts/fixtures/acp-diagnostic-agent.mjs')],
     env: { PANGEA_FIXTURE_MODE: mode, PANGEA_FIXTURE_OUTPUT: outputPath }, disposeEofGraceMs: 100, disposeGraceMs: 100,
-  }))
-  const runtime = { agents: { get: () => ({ session: { header: { cwd } } }) }, subagents: {
+  }
+  if (standalone) {
+    const service = createAcpService({ providers: [config] })
+    t.after(() => service.dispose())
+    provider = service.getProvider(config.providerName)
+  } else {
+    apply({ logger: { warn() {} }, subprocess: new LocalSubprocessRuntime(context),
+      subagents: { registerProvider(value) { provider = value } } }, Config(config))
+  }
+  const runtime = { agents: { get: () => ({ session: { header: { cwd } } }) }, [serviceName]: {
     start: async (_, request) => {
       worker = await provider.start({ ...request, onSessionEvent: value => { events.push(value); request.onSessionEvent?.(value) } })
       workers.push(worker)
