@@ -1,6 +1,7 @@
 import { constants as fs, openSync, closeSync, fstatSync, renameSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import koffi from 'koffi'
+import knowledgeSettings from './knowledge-env.cjs'
 
 import { mkdirSync, realpathSync, lstatSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs'
 import { join, dirname, resolve, isAbsolute } from 'node:path'
@@ -50,7 +51,11 @@ export function isolatedEnvironment(name, acp = false) {
   }
   if (acp) {
     const work = join(home, 'work')
-    Object.assign(env, {
+    const knowledge = join(home, 'knowledge')
+    ensureDirectory(knowledge)
+    ensureDirectory(join(knowledge, 'tickets'))
+    Object.assign(env, knowledgeSettings(process.env), {
+      PANGEA_KNOWLEDGE_HOME: knowledge,
       PANGEA_PYTHON: windows ? join(installDir, '..', 'runtime', 'python', 'python.exe')
         : join(installDir, '..', 'runtime', 'env', 'bin', 'python'),
       PANGEA_WORKSPACE_ROOT: work, PANGEA_RUNTIME_ROOT: work,

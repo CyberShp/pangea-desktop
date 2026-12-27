@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, realpathSync, writeFileSync, statSync } from 'nod
 import { join, relative, isAbsolute, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { showPrecisionDialog } from './runtime/precision-dialog'
 import { raiseWindowWithoutStealingFocus } from './window-raise'
 
 const nativeRoot = realpathSync.native(join(import.meta.dirname, '..', '..'))
@@ -92,8 +93,20 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
     done({cancel:!allowed})
   })
   let busy=false
+  const canPick = (event: IpcMainInvokeEvent) => picker==='native' && !busy &&
+    event.sender===web && event.senderFrame===web.mainFrame && new URL(event.senderFrame.url).origin===origin
+  ipcMain.handle('pangea:select-precision', async event => {
+    if (!product || !canPick(event) || check) return null
+    busy=true
+    try {
+      const knowledge = join(home, 'knowledge')
+      const work = join(home, 'work')
+      if (![work, knowledge, join(knowledge,'tickets')].every(directDirectory)) throw Error('ISOLATION_PATH')
+      return await showPrecisionDialog(win, knowledge, work)
+    } finally {busy=false}
+  })
   async function choose(event: IpcMainInvokeEvent,kind: 'openFile' | 'openDirectory',purpose?: string){
-    if (picker!=='native' || event.sender!==web || event.senderFrame!==web.mainFrame || new URL(event.senderFrame.url).origin!==origin || busy) return null
+    if (!canPick(event)) return null
     const file=kind==='openFile'
     if(file && (!['coverage','dts-file'].includes(purpose || '') || check)) return null
     busy=true

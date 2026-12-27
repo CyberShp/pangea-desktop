@@ -107,3 +107,26 @@ test('two real DSH processes preserve a workspace, reject bad credentials and en
     assert.equal(rejection.status,401)
   } finally {assert.equal((await second.stop()).code,0)}
 })
+
+test('knowledge belongs to the product instance, including its private ticket directory', async t=>{
+  const instance=id()
+  const root=instanceDir(instance)
+  const keys={PANGEA_KNOWLEDGE_HOME:'/ignored',PANGEA_TEAM_CONNECTION:join(root,'team.json'),
+    PANGEA_PRECISION_MODEL:'local/reader',PANGEA_TEAM_SECRET:'unrelated'}
+  for (const [key,value] of Object.entries(keys)) {
+    const old=process.env[key]
+    t.after(()=>{if(old===undefined) delete process.env[key]; else process.env[key]=old})
+    process.env[key]=value
+  }
+  const product=isolatedEnvironment(instance,true)
+  assert.equal(product.PANGEA_KNOWLEDGE_HOME,join(root,'knowledge'))
+  assert.equal(product.PANGEA_TEAM_CONNECTION,keys.PANGEA_TEAM_CONNECTION)
+  assert.equal(product.PANGEA_PRECISION_MODEL,keys.PANGEA_PRECISION_MODEL)
+  assert.equal(product.PANGEA_TEAM_SECRET,undefined)
+  const plain=isolatedEnvironment(instance,false)
+  for(const key in keys) assert.equal(plain[key],undefined)
+  const alias=id()
+  const other=isolatedEnvironment(alias)
+  symlinkSync(root,join(other.HOME,'knowledge'),'junction')
+  assert.throws(()=>isolatedEnvironment(alias,true),/ISOLATION_PATH/)
+})

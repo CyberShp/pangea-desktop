@@ -167,7 +167,7 @@ def assemble(tmp, tree, args):
         copy(STAGE / 'runtime/agent' / name, agent / name)
     run(DESKTOP, 'node', 'scripts/product-agent-assets.mjs', STAGE / 'runtime/agent', agent)
     install_modules(tmp, native, args.offline)
-    for f in ('acp-settings.mjs','agent-template.mjs','auto-resume.mjs','boot.mjs','csp-entry.mjs','desktop.mjs','host-worker.mjs','isolation.mjs',
+    for f in ('acp-settings.mjs','agent-template.mjs','auto-resume.mjs','boot.mjs','csp-entry.mjs','desktop.mjs','host-worker.mjs','isolation.mjs','knowledge-env.cjs',
               'launcher.mjs','portable.mjs','probe.mjs','windows-host.mjs','package.json','web.patch.yml',
               'out/main/index.js','out/preload/index.cjs','checks/package.mjs','checks/business.mjs','checks/case/start.mjs',
               'tests/windows-host.test.mjs','tests/agent-template.test.mjs'):

@@ -33,7 +33,7 @@ module.exports = async ({web, home, step, sleep, until, counts, errors}) => {
     await sleep(270)
   }
   const seen = {}
-  const content = {injection:'暂无打桩任务',execution:'暂无真机核验记录',environments:'添加设备',assets:'导入资产',analysis:'分析任务',settings:'MCP 与 Skills',workbench:'测试工作台'}
+  const content = {knowledge:'团队知识库',injection:'暂无打桩任务',execution:'暂无真机核验记录',environments:'添加设备',assets:'导入资产',analysis:'分析任务',settings:'MCP 与 Skills',workbench:'测试工作台'}
   const visit = async (label,id) => {
     await click('navigate-'+id, button(label,'[data-pangea-product-nav]'))
     const page = '[data-pangea-page="'+id+'"]'
@@ -87,6 +87,10 @@ module.exports = async ({web, home, step, sleep, until, counts, errors}) => {
   await visit('代码打桩','injection')
   await visit('真机核验','execution')
   await visit('环境管理','environments')
+  await visit('团队知识库','knowledge')
+  await check('knowledge-ready', "!!document.querySelector('[data-testid=knowledge-workspace]')")
+  assert.equal(await js('typeof window.dshDesktopDirectoryPicker?.precision'), 'function')
+  assert.equal(await js('window.dshDesktopDirectoryPicker.precision()'), null)
   await visit('测试资产','assets')
   await visit('PANGEA 分析','analysis')
   assert.doesNotMatch(seen.analysis,/确认创建/)

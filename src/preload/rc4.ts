@@ -7,6 +7,9 @@ if (process.isMainFrame && window.location.origin === expected && /^http:\/\/127
   // rc.4 compiles its product name into DocumentTitle. Keep the native session
   // prefix and localize just the title in this isolated product window.
   if (process.argv.includes('--pangea-product')) {
+    contextBridge.exposeInMainWorld('dshDesktopDirectoryPicker', {
+      precision: () => ipcRenderer.invoke('pangea:select-precision'),
+    })
     contextBridge.exposeInMainWorld('__PANGEA_INITIAL_CHAT__', {
       take: () => ipcRenderer.invoke('pangea:initial-chat'),
     })

@@ -1,0 +1,425 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src 'none'; font-src 'none'; img-src 'self' file: data:; style-src 'sha256-4ee933k3V/RPAUqOxENwBweC6ztCYc7FUDN3CH3JqYU='; script-src 'none'"><meta name="referrer" content="no-referrer"><title>核对接入与故障恢复 · PANGEA 团队知识库</title><style>*{box-sizing:border-box}
+:root{--ink:#153537;--accent:#076b60;--strong:#104a47;--faint:#577071;--stroke:#dbe5e3;--wash:#edf5f3;--sep:#e5eceb;--sun:#81521c;--skin:#f5f8f7;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;color-scheme:light}
+html{scroll-padding:110px}
+body{margin:0;background:var(--skin);color:var(--ink);font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+[hidden]{display:none!important}
+a{text-decoration:none;color:var(--accent);font-weight:600}
+a:hover{text-decoration:underline;text-underline-offset:4px}
+a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible,select:focus-visible{outline:3px solid #c78323;outline-offset:3px}
+button,input,select{font:inherit}
+button,select{color:inherit;background:white;border:1px solid #cddcd9;border-radius:8px;padding:8px 14px;cursor:pointer}
+button:hover{border-color:#7fa7a0;color:#005f53}
+svg{display:block}
+.icon{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.wrap{width:calc(100% - 88px);max-width:1200px;margin:auto}
+header{position:sticky;z-index:20;top:0;background:#fff;border-bottom:1px solid var(--stroke)}
+header>.wrap,.brand,.menu,.entry,.up,.label,.go,.action,.picks{display:flex;align-items:center}
+header>.wrap{min-height:74px;gap:32px}
+.brand{gap:10px;color:#123b3b;white-space:nowrap}
+.brand:hover{text-decoration:none}
+.brand svg{width:33px;height:33px}
+.brand b{font-size:16px;letter-spacing:.1em}
+.brand span{font-weight:600;border-left:1px solid var(--stroke);margin-left:4px;padding-left:16px;font-size:15px}
+.menu{flex:1;gap:clamp(19px,2.3vw,44px);justify-content:center}
+.menu a{display:flex;gap:7px;align-items:center;justify-content:center;padding:2px 3px 0;height:74px;white-space:nowrap;position:relative;font-weight:500;color:#496264}
+.menu a[aria-current],.menu a:hover{color:var(--accent);text-decoration:none;font-weight:650}
+.menu a[aria-current]:after{position:absolute;bottom:-1px;left:0;right:0;content:"";height:3px;background:var(--accent)}
+.label{gap:7px;color:var(--faint);font-size:13px;white-space:nowrap}
+.label i{width:7px;height:7px;border-radius:50%;background:#74aaa0}
+main{padding:46px 0 55px;min-height:calc(100vh - 166px)}
+.page{display:grid;gap:34px}
+.split{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:4vw;align-items:center}
+.hello{position:relative;border:1px solid #cee1dc;border-radius:22px;overflow:hidden;padding:clamp(32px,4vw,58px);background:linear-gradient(107deg,#e9f4f0,#f0f6f3 54%,#deefea)}
+.hello:before{content:"";position:absolute;inset:0 0 0 57%;pointer-events:none;background-image:radial-gradient(#4c8b7c33 1px,transparent 1.1px);background-size:17px 17px;mask-image:linear-gradient(100deg,transparent,#000)}
+.hello>*{position:relative}
+.eyebrow{display:flex;align-items:center;font-size:13px;gap:12px;color:var(--accent);font-weight:660;letter-spacing:.09em}
+.eyebrow:before{content:"";height:2px;width:20px;background:#4d9e8a}
+h1,h2,h3,h4,p,figure{margin:0}
+h1{font-size:clamp(29px,3.1vw,43px);letter-spacing:-.03em;font-weight:680;line-height:1.32;text-wrap:balance}
+.hello h1{margin:14px 0;font-size:clamp(31px,3.3vw,47px)}
+h2{font-size:23px;line-height:1.45;font-weight:660;letter-spacing:-.015em}
+h3{font-size:18px;line-height:1.55;font-weight:640}
+.lead{color:#456262;font-size:16px;line-height:1.87;max-width:47em}
+.lead strong{color:#1d5148}
+.head h1{margin:7px 0 10px}
+.up{gap:14px;justify-content:space-between;margin:0 0 18px;flex-wrap:wrap}
+.up p,.sub,.fine{font-size:14px;color:var(--faint)}
+.fine{font-size:13px}
+.action,.picks{flex-wrap:wrap;gap:12px}
+.hello .action{margin-top:25px}
+.go{display:inline-flex;border-radius:8px;background:var(--accent);padding:11px 19px;min-height:45px;color:#fff;gap:14px;line-height:1.4;font-size:15px;justify-content:center}
+.go:hover{text-decoration:none;background:#005148;color:#fff}
+.go.light{color:#14524c;background:#fff;border:1px solid #c3d9d4}
+.go.light:hover{background:#f1f9f6}
+.preview{display:block;min-width:0;background:white;padding:10px 10px 0;box-shadow:0 14px 32px -18px #25514f56,0 1px 2px #21483d15;border:1px solid #cee1dc;border-radius:13px;color:#254743}
+.preview .topline{display:flex;align-items:center;gap:5px;padding:2px 5px 10px}
+.preview i{width:7px;height:7px;background:#b1cec6;border-radius:50%}
+.preview small{margin-left:auto;padding-right:4px;color:#50706b;font-size:11px;font-weight:550}
+.preview img{width:100%;height:auto;display:block;border:1px solid #dce9e6;border-radius:5px;aspect-ratio:1.92;object-position:top;object-fit:cover}
+.preview span{display:flex;justify-content:space-between;align-items:center;padding:11px 7px 13px;font-size:13px}
+.block{background:#fff;border:1px solid var(--stroke);border-radius:16px;min-width:0}
+.sidepad{padding:26px 30px}
+.grid{display:grid;gap:18px}
+.grid>*{min-width:0}
+.grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.role{padding:23px 24px;display:flex;flex-direction:column;gap:12px}
+.entry{gap:13px}
+.entry .icon{width:23px;height:23px}
+.tile{display:flex;align-items:center;justify-content:center;width:42px;height:42px;background:#e2f2ec;border-radius:11px;color:#056859;flex:none}
+.role:nth-child(2) .tile{background:#e8f0fb;color:#36648b}
+.role:nth-child(3) .tile{background:#fcf1dd;color:#99682c}
+.role p{color:#506a6b;flex:1;font-size:15px;line-height:1.85}
+.role .action{padding-top:3px;gap:15px 20px;font-size:14px}
+.row-link{display:inline-flex;align-items:center;gap:5px}
+.row-link .icon{width:16px;height:16px}
+.note{padding:19px 24px;display:flex;align-items:flex-start;gap:14px;color:#5e441d;background:#fffbf0;border:1px solid #efddbb;border-radius:13px;font-size:14px}
+.note .icon{margin-top:.23em}
+.note p{margin:3px 0 0}
+.note.cool{background:#edf5f2;color:var(--strong);border-color:#cee3dc}
+.bottom{padding:22px 0 30px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;font-size:13px;color:var(--faint);gap:10px;border-top:1px solid var(--stroke)}
+.bottom a{font-weight:540}
+.set{display:grid;gap:18px}
+.stack{display:grid;gap:12px;align-content:start}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:22px 0}
+.kpis>div{padding:0 28px;border-left:1px solid var(--stroke)}
+.kpis>div:first-child{border:0}
+.kpis span{display:block;font-size:14px;color:var(--faint)}
+.kpis b{display:block;color:var(--strong);font:650 clamp(26px,2.4vw,37px)/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:5px 0 3px;font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+.kpis .limited b{color:var(--sun)}
+.kpis small{font-size:13px;color:#607879}
+.download{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;padding:19px 0;gap:22px}
+.download+.download{border-top:1px solid var(--stroke)}
+.download:first-child{padding-top:0}
+.download:last-child{padding-bottom:0}
+.download strong{font-size:17px}
+.download p{color:var(--faint);font-size:14px;line-height:1.65;margin-top:2px}
+.download code,section code{overflow-wrap:anywhere;font-family:var(--mono);font-size:.9em}
+.download code{display:block;font-size:12px;line-height:1.55;margin-top:8px;color:#5d7776}
+.hline{border:0;border-top:1px solid var(--stroke);margin:2px 0}
+.download .action{gap:8px}
+.comfort p{color:#455d60}
+.comfort h3{margin-bottom:5px}
+.stage{padding:22px 26px;display:flex;flex-direction:column;gap:12px}
+.stage h3{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:0}
+.stage output{font-size:14px;font-weight:600;color:var(--accent);white-space:nowrap;font-variant-numeric:tabular-nums}
+.task{display:flex;align-items:flex-start;gap:11px;min-height:55px;color:#334d50;cursor:pointer;line-height:1.62;font-size:14px}
+.task input{margin:3px 0 0;flex:none;accent-color:var(--accent);width:17px;height:17px}
+.task:has(:checked){color:var(--accent)}
+progress{width:100%;height:7px;background:var(--wash);color:var(--accent);border:none;border-radius:12px;overflow:hidden;margin:0 0 6px}
+progress::-webkit-progress-bar{background:var(--wash)}
+progress::-webkit-progress-value{background:var(--accent)}
+progress::-moz-progress-bar{background:var(--accent)}
+.stage>a{margin-top:auto}
+.upload{border:1px dashed #a5c5bf;color:var(--accent);background:#f4faf7;padding:10px 16px}
+.file{position:absolute;left:-200vw}
+.compact{font-size:14px}
+.status{font-size:14px;font-weight:600;color:var(--strong)}
+.status[data-error]{color:#a34525}
+.import{border-top:1px solid var(--stroke);margin-top:22px;padding-top:20px}
+#reconcile{line-height:1.8;background:#f5f8f7;border-radius:10px;padding:16px 18px;overflow-wrap:anywhere}
+#reconcile:empty{display:none}
+#reconcile ul{padding-left:22px;margin:8px 0 0}
+#reconcile strong{display:block;font-size:17px;margin-bottom:5px}
+#progress-msg{min-height:22px}
+.picks{gap:7px}
+.picks button{background:transparent;border-color:transparent;color:var(--faint);padding:7px 15px;font-weight:550}
+.picks button[aria-pressed=true]{background:#e0f0e9;border-color:#cce1da;color:#076155}
+.picks button:hover{border-color:#c8d9d6}
+.scroller{overflow:auto;max-width:100%}
+table{border-collapse:collapse;font-size:14px;width:100%;text-align:left}
+th,td{padding:14px 16px;border-bottom:1px solid var(--sep);vertical-align:top;line-height:1.75}
+th{background:var(--skin);font-weight:600;color:#385a5d}
+tr:last-child td{border-bottom:0}
+.checks td:first-child{min-width:9.5em;font-weight:600}
+.checks td:last-child{min-width:10.2em}
+.checks td:last-child a{white-space:nowrap}
+.checks td:nth-child(2){color:#466163}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}
+.index .entry{border-top:1px solid var(--sep);align-items:flex-start;padding:19px 0;min-width:0}
+.index .entry strong{display:block;color:var(--ink);font-size:16px;margin:0 0 3px}
+.index .entry span:nth-child(2){flex:1;min-width:0}
+.index .entry .icon:last-child{margin-top:9px;width:17px}
+.index .entry small{color:var(--faint);font-size:14px;font-weight:400;display:block}
+.index .entry:hover{text-decoration:none}
+.index .entry:hover strong{color:var(--accent);text-decoration:underline;text-underline-offset:4px}
+.index a[hidden]{display:none}
+.index .tile .icon{margin:0;width:21px}
+.context{display:flex;align-items:center;gap:10px;border:1px solid var(--stroke);background:#fff;border-radius:8px;padding:8px 15px;width:min(100%,365px)}
+.context:focus-within{box-shadow:0 0 0 2px #82bfb3}
+.context input{border:0;min-width:0;width:100%;outline:0;background:transparent}
+.shots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}
+.shot{display:block;min-width:0;overflow:hidden;text-align:left;padding:0;color:var(--ink);border:1px solid var(--stroke);border-radius:12px;font-size:14px}
+.shot img{display:block;width:100%;height:auto;object-fit:cover;object-position:top left;aspect-ratio:1.95;border-bottom:1px solid var(--stroke);background:#ecf2f0}
+.shot .caption{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:12px 16px}
+dialog{background:white;border:1px solid var(--stroke);color:var(--ink);border-radius:16px;padding:10px 18px 18px;max-width:95vw;max-height:96dvh;overflow:auto}
+dialog::backdrop{background:#102526bb}
+dialog img{display:block;max-width:100%;max-height:80dvh;margin:auto;object-fit:contain;border:1px solid var(--stroke)}
+dialog .up{min-width:min(500px,70vw);margin-bottom:10px}
+dialog .action{gap:5px}
+dialog button{padding:6px}
+details summary{cursor:pointer;font-weight:600;color:var(--strong)}
+details[open] summary{margin-bottom:12px}
+.hash{font-size:12px;word-break:break-all}
+.partial{color:var(--sun)}
+.toc{position:sticky;top:106px;max-height:calc(100vh - 128px);overflow:auto;padding:20px 16px}
+.toc strong{display:block;padding:0 9px 12px;font-size:15px}
+.toc a{font-size:14px;display:block;padding:7px 10px;border-radius:7px;font-weight:480;color:#395b59}
+.toc a:hover,.toc a[aria-current]{background:#e2f2ed;text-decoration:none;color:var(--accent)}
+.manual{display:grid;grid-template-columns:minmax(215px,248px) minmax(0,1fr);align-items:start;gap:26px}
+article{padding:34px clamp(23px,4vw,54px);overflow-wrap:anywhere;min-width:0}
+article h1{font-size:30px;line-height:1.5;margin:8px 0 21px}
+article h2{font-size:22px;margin:1.6em 0 .7em;padding-top:.6em;border-top:1px solid var(--stroke)}
+article h3{margin:1.2em 0 .6em}
+article p,article li{color:#344f50;line-height:1.95}
+article li+li{margin-top:6px}
+article ol,article ul{padding-left:1.5em}
+article p+p,article div+p,article pre+p{margin-top:1em}
+article code{font: .9em/1.6 var(--mono);color:#205958;background:#eaf3f0;padding:.08em .29em;border-radius:4px;overflow-wrap:anywhere}
+article pre{position:relative;overflow:auto;padding:18px 21px;background:#133839;color:#dcefe9;border-radius:10px;max-width:100%;font-size:14px}
+article pre code{color:inherit;background:none;padding:0;display:block;white-space:pre-wrap;word-break:break-word}
+article blockquote{margin:1em 0;padding:12px 18px;background:var(--wash);border-radius:8px}
+article th,article td{border:1px solid var(--sep);padding:11px 14px}
+article td:first-child{min-width:7em}
+article tr:last-child td{border-bottom:1px solid var(--sep)}
+article .scroller{margin:17px 0;border-radius:7px}
+article a{text-decoration:underline;text-underline-offset:4px}
+.crumb{display:flex;gap:10px;align-items:center;color:var(--faint);font-size:14px;flex-wrap:wrap}
+.crumb a{text-decoration:none}
+article .action{margin-top:26px;padding-top:21px;border-top:1px solid var(--stroke)}
+article .go{text-decoration:none}
+@media(max-width:1060px){
+.wrap{width:calc(100% - 56px)}
+header>.wrap{gap:20px}
+.menu{gap:20px;justify-content:flex-end}
+.label{display:none}
+.hello{gap:30px;padding:34px}
+.hello h1{font-size:35px}
+.role,.stage{padding:20px}
+.kpis>div{padding:0 20px}
+.hello .action{gap:8px}
+.go{padding:11px 14px;gap:9px}
+.task{min-height:0}
+}
+@media(max-width:850px){
+.wrap{width:calc(100% - 40px)}
+header>.wrap{gap:0;display:grid}
+.brand{min-height:55px}
+.brand svg{width:28px;height:28px}
+.menu{justify-content:space-between;gap:8px}
+.menu a{height:44px;font-size:14px}
+.label{position:absolute;top:17px;right:22px;display:flex}
+main{padding:30px 0}
+.split{grid-template-columns:1fr}
+.preview{display:none}
+.hello{padding:32px}
+.grid.three,.grid.two{grid-template-columns:1fr}
+.role{gap:8px}
+.entry .tile{width:36px;height:36px}
+.role .action{gap:23px}
+.kpis{grid-template-columns:repeat(2,1fr);gap:20px 0}
+.kpis>div:nth-child(3){border:0}
+.kpis b{font-size:29px}
+.shots{grid-template-columns:repeat(2,minmax(0,1fr))}
+.manual{grid-template-columns:1fr;gap:15px}
+.toc{display:flex;position:static;flex-wrap:wrap;padding:11px;gap:4px;max-height:none}
+.toc strong{width:100%;padding:2px 9px}
+.toc a{padding:4px 9px;background:var(--skin)}
+html{scroll-padding:115px}
+}
+@media(max-width:600px){
+body{font-size:15px}
+.wrap{width:calc(100% - 30px)}
+main{padding:22px 0}
+.page{gap:25px}
+header .wrap{width:calc(100% - 26px)}
+.brand b{font-size:14px}
+.brand span{font-size:14px;padding-left:10px;margin:0}
+.label{font-size:12px;right:14px;gap:5px}
+.menu{gap:3px}
+.menu a{font-size:13px;letter-spacing:0;padding-left:0;padding-right:0}
+.hello{padding:24px 19px;border-radius:16px}
+.hello h1{font-size:29px;line-height:1.45;margin:11px 0}
+.hello .action{margin-top:18px}
+.hello .go{font-size:14px;min-height:42px;padding:9px 11px}
+.lead{font-size:15px}
+.page h2{font-size:20px}
+.sidepad{padding:18px}
+.pair{grid-template-columns:1fr}
+.up{gap:8px;margin-bottom:12px}
+.kpis>div{padding:0 15px}
+.kpis b{font-size:26px}
+.download{gap:10px;grid-template-columns:minmax(0,1fr) auto}
+.download>.tile{display:none}
+.download .go{padding:8px 12px;font-size:14px}
+.download code{font-size:11px}
+.download strong{font-size:15px}
+.note{padding:15px;gap:8px}
+.sub{font-size:14px}
+.action{gap:10px}
+.picks{gap:4px}
+.picks button{padding:6px 9px;font-size:14px}
+.checks th{display:none}
+.checks,.checks tr,.checks td,.checks tbody{display:block}
+.checks tr+tr{border-top:1px solid var(--stroke)}
+.checks td{border:0;padding:0 0 7px}
+.checks td:first-child{padding-top:15px}
+.checks td:last-child{padding-bottom:15px}
+.shots{gap:9px}
+.shot img{aspect-ratio:1.45}
+.shot .caption{font-size:12px;padding:8px}
+.shot .caption svg{width:14px}
+dialog{padding:10px}
+dialog .up{min-width:min(255px,77vw)}
+dialog p{font-size:14px}
+article{padding:21px 18px}
+article h1{font-size:24px}
+article h2{font-size:20px}
+article h3{font-size:17px}
+article pre{padding:15px;font-size:13px}
+article th,article td{padding:10px 8px}
+article .scroller{border:1px solid var(--stroke)}
+.toc{gap:3px}
+.toc a{font-size:13px}
+.bottom{font-size:12px}
+}
+@media(max-width:369px){.label{display:none}.menu a{font-size:12px}.hello .action>.go{width:100%}.shot .caption svg{display:none}.stage{padding:15px}.brand span{font-size:13px}.role .action{gap:13px}.kpis>div{padding:0 11px}}
+@media print{
+header,footer,.action,.preview,.picks,.shots,dialog,.toc,.file,.upload,.bottom,button{display:none!important}
+.wrap{width:100%}
+body,main{background:#fff;font-size:12px}
+.block,article{border:0;padding:0}
+.manual,.grid,.split{display:block}
+.page{gap:17px}
+.stage,.role,.note{break-inside:avoid;padding:10px}
+.scroller{overflow:visible}
+.stage h3{margin:10px 0}
+.task{min-height:0;margin-bottom:8px}
+}
+
+
+.headed{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.way{margin:12px 0 23px;list-style:none;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.way li{padding:1px 0 14px;display:flex;align-items:center;gap:12px;font-weight:620;border-bottom:3px solid #dce6e4;color:var(--faint)}
+.way b{display:flex;align-items:center;justify-content:center;background:#e4edeb;border-radius:50%;width:30px;height:30px;flex-shrink:0}
+.way [aria-current]{color:var(--accent);border-color:var(--accent)}
+.way [aria-current] b{color:white;background:var(--accent)}
+.way .past{border-color:#71b3a6;color:var(--accent)}
+.initialSplit{display:grid;grid-template-columns:minmax(0,1.48fr) minmax(0,1fr);gap:26px;align-items:start}
+.initialSplit p,.initialSplit code,.initialSplit h3{overflow-wrap:anywhere}
+.initialSplit pre{background:#123838;color:#ebfffa;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.62 var(--mono);border-radius:9px;padding:16px 18px;margin:4px 0;max-width:100%;user-select:all}
+.initialSplit .stack{min-width:0;grid-template-columns:minmax(0,1fr)}
+.initialSplit .stack>*{min-width:0}
+.setupField{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;font-size:14px;font-weight:600}
+.setupField input{color:var(--ink);line-height:1.4;font-family:inherit;font-size:15px;font-weight:450;border:1px solid #becfca;border-radius:8px;width:100%;min-width:0;padding:8px 12px;min-height:44px}
+.setupField input::placeholder{color:#697d7a;font-weight:400}
+.setupFields{gap:14px 20px;margin:2px 0 16px}
+#setup .fine{margin:7px 0 4px}
+#setup .action,.setupNext{margin-top:19px}
+#setup .problem:empty,.initialSplit p:empty{display:none}
+.problem{color:#a63621;font-weight:620}
+.setup-side{gap:17px}
+.endpoints .entry{align-items:start;padding:18px 0;border-bottom:1px solid var(--sep);gap:16px}
+.endpoints code{display:block;font:14px/1.6 var(--mono);color:#3c605b;margin-top:4px}
+.endpoints .entry>div{min-width:0}
+.endpoints p{margin-top:16px}
+.endpoints .entry:nth-child(3) .tile{background:#e9f1f9;color:#316489}
+.plan-list>div{display:grid;grid-template-columns:minmax(120px,.75fr) 1fr auto;gap:12px;align-items:center;border-top:1px solid var(--sep);padding:12px 0;color:#476261;font-size:14px}
+.plan-list code{color:var(--ink);font-size:14px}
+.plan-list .go{font-size:14px;padding:6px 12px;min-height:38px}
+.plan-list span:last-child{grid-column:2/-1}
+.accept{display:flex;align-items:start;gap:11px;font-weight:600;cursor:pointer}
+.accept input{margin:4px 0;width:18px;height:18px;accent-color:var(--accent);flex-shrink:0}
+.roles-tally{display:flex;gap:12px;flex-wrap:wrap;justify-content:space-around;background:var(--wash);border-radius:10px;padding:20px 12px}
+.roles-tally b{display:block;font-size:20px}
+#approval{padding-top:16px;border-top:1px solid var(--stroke)}
+#warnings{color:var(--sun)}
+@media(max-width:950px){.initialSplit{grid-template-columns:minmax(0,1fr);gap:18px}.endpoints .entry{padding:12px 0}}
+@media(max-width:665px){.headed h1{font-size:29px}.way{gap:6px}.way li{gap:5px;font-size:13px;padding-bottom:10px}.way b{width:21px;height:21px;font-size:12px}.plan-list>div{grid-template-columns:minmax(0,1fr) auto;gap:3px 10px}.plan-list span,.plan-list span:last-child{grid-column:1}.plan-list .go{grid-row:1/3;grid-column:2}.setupFields{gap:12px}.initialSplit .up{flex-wrap:wrap}}
+@media(max-width:400px){.way li{flex-direction:column;align-items:flex-start;font-size:12px}.plan-list>div{grid-template-columns:minmax(0,1fr)}.plan-list .go{grid-row:auto;grid-column:1;justify-self:start;margin-top:7px}}
+
+</style></head>
+<body><header><div class="wrap"><a class="brand" href="../00-试用与验收.html#home" aria-label="PANGEA 团队知识库首页"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+<rect width="40" height="40" rx="12" fill="#0e665f"/>
+<path d="M8 10.5 20 15l12-4.5v17L20 32 8 27.5z" fill="#d6f6e6"/>
+<path d="m20 15 12-4.5v17L20 32z" fill="#78d9bb"/>
+<path d="M8 17.2 20 22l12-4.8M20 22v10" stroke="#0e665f" stroke-width="2.5"/>
+<path d="m12 8 8-3 8 3-8 3z" fill="#fff"/></svg>
+<b>PANGEA</b><span>团队知识库</span></a><nav class="menu" aria-label="主导航"><a href="../00-试用与验收.html#home" data-nav="home">试用入口</a><a href="../00-试用与验收.html#field" data-nav="field">现场接入</a><a href="../00-试用与验收.html#proof" data-nav="proof">实测结果</a><a href="../00-试用与验收.html#learning" data-nav="learning">学习边界</a><a href="../00-试用与验收.html#library" data-nav="library" aria-current="page">使用手册</a></nav><span class="label"><i></i>离线试用</span></div></header>
+<main class="wrap"><div class="manual"><aside class="block toc"><strong>本页内容</strong><a href="#part-1">运行方式</a><a href="#part-2">一件事判定接入</a><a href="#part-3">服务崩溃后有写锁</a><a href="#part-4">本机复验</a></aside>
+  <article class="block"><div class="crumb"><a class="row-link" href="../00-试用与验收.html#library">全部手册<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a><span>核对接入与故障恢复</span></div><h1>百人团队接入核对与故障恢复</h1>
+<p>与本批 <a href="协作.html">Pilot 试用包</a> 一起使用，保持 Pilot、Portal、Continuity 三个目录并列。普通读者先看 <a href="阅读.html">内网阅读</a>，工作台成员先走 <a href="协作.html">个人接入</a>，管理员先看 <a href="运维.html">服务和证书</a>。以下示例在 <code>Continuity</code> 目录运行，用现场绝对路径代替示例值。试点前应由内网管理员核对所用发布物和摘要。</p>
+<h2 id="part-1">运行方式</h2>
+<p>推荐 <a href="开组.html">统一启动</a>。它先核对停止状态下的库与审计，再在同一进程中打开协作、阅读两个 HTTPS 端口。独立启动命令不具有相同的整体启动检查。阅读端会隐藏存在未决停用申请的具体版本，即使原目录尚未更新也不展示正文、搜索片段或核对回执。多笔申请各自核对，不能一笔拒绝解除其他申请。所有已经下载、截图或导出的内容都无法远程收回。</p>
+<h2 id="part-2">一件事判定接入</h2>
+<p>挑一篇所有成员都能读的现行指南，例如《第一次使用团队知识库》。每位同事在轻量工作台或内网阅读入口打开指定版本，再主动交回一份接入回执。管理员查看谁缺资料、哪台电脑没连通、谁打开了其他版本。无需问每个人索取截图、配置文件或私钥。只适用于受管服务。</p>
+<h3>维护者选定版本</h3>
+<p>由能读取服务配置、状态目录、库和名册的管理员执行。先检索，再以完整的正文版本摘要创建批次。生成文件必须放在库和状态目录以外。</p>
+<pre><code class="language-sh">node rollout.mjs list /srv/kb/service.json 团队上手
+node rollout.mjs create /srv/kb/service.json 选定的完整摘要 /srv/rollout/join.json
+</code></pre>
+<p>只用浏览器的同事可通过 <a href="阅读.html">内网阅读入口</a> 在指定文章中直接下载回执，无需接收核对文件。管理员按阅读手册用带 <code>join.json</code> 绝对路径的命令启动统一进程。工作台用户仍按下面步骤操作。两个入口使用完全相同的回执格式，管理员不能从回执判断个人使用了哪种入口。</p>
+<p>对工作台成员，把 <code>join.json</code> 连同指定标题和版本通过团队可信渠道交给本人。它含本批编号、团队编号、指南标题与版本摘要、目录序号、名册摘要，没有地址、账号列表或密钥。脚本不发送文件。换名册、改角色、轮换成员证书或更新指定指南后，应新建批次。新批次使用全新回执目录。其他无关文章有更新时仍可继续。</p>
+<h3>成员操作</h3>
+<ol>
+<li>从 <code>Pilot/02-打开团队知识库</code> 进入轻量工作台。同步后查找管理员指定的标题、版本与部署形态，打开正文。</li>
+<li>在 <code>Continuity</code> 中双击 <code>03-核对团队接入</code>。Mac 用 .command，Windows 用 .cmd。粘贴管理员给的 <code>join.json</code> 文件绝对路径并核对标题。只有输入 Y 才开始读取本机连接和近期记录，可取消。</li>
+<li>结果只写到个人目录。按提示把新生成的单个 <code>seat-……json</code> 文件交给管理员。<strong>不要发送个人目录、密钥或连接配置。</strong> 处理异常后可以重新生成。提示未接入或文件缺失时，先用 01 核对个人配置。</li>
+</ol>
+<p>非交互方式为 <code>node rollout.mjs seat /用户目录/join.json</code>。末尾可加一个已存在的本地结果目录。使用和轻量工作台相同的用户与环境。默认路径为 Windows 的 <code>%LOCALAPPDATA%\PANGEA-Team</code> 或 Mac 的 <code>~/.pangea-team</code>。没有在本机完成接入或证书无法读取时可能无法生成文件。</p>
+<h3>管理员看结果</h3>
+<p>把收到的回执放入本批专用目录。输出使用尚不存在的目录，不覆盖上一份报告。</p>
+<pre><code class="language-sh">node rollout.mjs collect /srv/kb/service.json /srv/rollout/join.json /srv/rollout/incoming /srv/rollout/report-01
+</code></pre>
+<p>打开新目录的 <code>index.html</code>。首屏按异常、待打开、未交回执排序，可按账号、身份查找或翻页。<code>summary.json</code> 供管理员核查。两者均含本团队账号，保存在受控目录，仅管理员查阅。退出码 2 表示仍有成员或文件需要跟进，1 表示检查未完成，0 表示当前名册均有打开记录且无异常文件。</p>
+<div class="scroller" tabindex="0"><table>
+<thead>
+<tr>
+<th>结果</th>
+<th>已知事实与跟进</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>已打开</td>
+<td>工作台最近 30 次中出现该版本，或浏览器对该版本发起回执请求。两者都要重新核对名册与正文。工作台记录可能早于本批，无法证明本人是否已看懂</td>
+</tr>
+<tr>
+<td>待打开</td>
+<td>能读取该版本，但近期没有在该工作台打开的记录。完整 Desktop 和演练页不共用该记录</td>
+</tr>
+<tr>
+<td>未交回执</td>
+<td>接入情况未知。先核对是否已经收到个人资料和核对文件</td>
+</tr>
+<tr>
+<td>连接或身份异常</td>
+<td>核对时间、网络、服务、个人证书、密钥文件和当前名册</td>
+</tr>
+<tr>
+<td>版本、正文或本机异常</td>
+<td>核对是否停用、是否有更新。维护者执行 <code>team.mjs check</code> 与 <code>admin.mjs doctor</code>，成员核对本机工作区读取权限</td>
+</tr>
+</tbody></table></div>
+<p>相同回执重复提交只计一个人。按本机 UTC 时间保留最近一份，同一时间结果冲突会标注。检查系统时间差，超过 5 分钟的未来时间和过早记录可能被拒绝。坏文件、错批次和无法匹配的回执另计。更新名册和指定稿件变化会阻止旧批次继续结算，先核查再新建批次。</p>
+<p>回执包含格式、批次、指定版本摘要、批次内的账号代号、单项状态、时间和内容校验值。不包含其他阅读条目、正文、路径、IP、证书或私钥。管理员可关联代号和名册。服务访问使用现有双向 TLS，<strong>本地回执没有签名</strong>，只能辅助排查。不可用于权限、考核、审计证明或自动放行真机。没有后台采集，不自动上传。</p>
+<h2 id="part-3">服务崩溃后有写锁</h2>
+<p>正常备份还原使用 <code>Pilot/team.mjs backup</code> 与 <code>restore</code>。以下流程适用于<strong>受管单写服务异常停止、原始数据仍在</strong>时的独立副本核查。没有服务器高可用、跨机仲裁、断电后存储持久性保证或自动切换能力。</p>
+<ol>
+<li>管理员停止写入，确认所有实例已经退出，阻止其他人和重启策略再次写入。完整保留原始库、状态目录、轮换前后的审计、配置与名册，另存受控副本。不要删除锁。工具不判断一个进程是否仍然存在。</li>
+<li>盘点原库。在 <code>Continuity</code> 下执行 <code>node recovery.mjs plan /srv/kb/service.json</code>。连续读取两次，核对团队身份、目录版本链、每份已发布正文、附件、待审稿及当前 <code>operations.jsonl</code>。保留 <code>planDigest</code> 及结果。</li>
+<li>核对 <code>activeLog.unanswered</code>。这里列出没有完成回执的请求与相应对象当前可见状态。已发布或退回的决定应先核对后再处理。尚未落盘的提交可由原作者在恢复完成后使用原草稿重试。<strong>有未确认且当前目录尚未停用的请求时会阻止复制</strong>。保持服务隔离，按内部事故流程核实需要停用的版本。</li>
+<li>使用新的目录执行 <code>node recovery.mjs copy /srv/kb/service.json 核对过的planDigest /srv/recovery/incident-01</code>。工具只创建隔离副本，绝不解锁、改写原库、改名册或启动服务。任何步骤中断、退出非零、没有 <code>incident.json</code> 或摘要不一致，保留现场，不能使用该目录。</li>
+<li>核对 <code>incident.json</code> 的团队编号、目录序号、审核和停用记录、旧备份与成员最近已见版本。只在确认一致之后，从 <code>Pilot</code> 下运行下列命令，使用该文件的 <code>checksum</code>。不要直接让服务指向隔离目录。</li>
+</ol>
+<pre><code class="language-sh">node team.mjs restore /srv/recovery/incident-01/snapshot /srv/kb/recovered-01 复核过的checksum
+node team.mjs check /srv/kb/recovered-01
+</code></pre>
+<ol start="6">
+<li>将新配置指向恢复副本及新的独立状态目录。沿用已核准的证书、团队编号、最新名册和分人审核要求。完成 <code>admin.mjs doctor</code> 后，在受控范围由原账号核对已发、待审、退回和停用内容，验证一轮新投稿、审核与读取。确认无回退且服务只有一个写入方后，再按组织流程切换。旧日志与事故记录单独保留。</li>
+</ol>
+<p><code>tempFiles</code> 和 <code>orphans</code> 分别统计暂存文件等及目录没有引用的对象。它们留在原处，不会作为已批准版本拷入新库。<code>withoutOriginal</code> 是缺少原始投稿的历史发布数，旧导入库可能只有已批准的正文，应核对来源。已记录为成功的投稿缺少原件、活动日志损坏、正文与摘要不符、未知目录项等会拒绝复制。退稿和未签名审计不能单独证明真实性。<code>activeLog.missing</code> 表示当前日志不存在，须核实历史档案；旧轮换日志不参与自动核对。</p>
+<h2 id="part-4">本机复验</h2>
+<p>试验使用 Mac、Node 25.9.0、OpenSSL、本地临时目录与模拟证书，测试目录在 <code>/private/tmp</code>。不需要原工程、个人配置或内网设备。可在隔离环境执行 <code>node tests/damaged.mjs</code> 和 <code>node tests/interruption.mjs</code>。后一项在测试进程的文件写入前后暂停，再由测试父进程强制结束自己启动的服务。所有故障注入只用于该测试。</p>
+<p>实际页面验收另需已安装的 Playwright 和 Chrome。将 <code>PLAYWRIGHT_ENTRY</code> 指向 Playwright 的 <code>index.mjs</code> 绝对路径。可用 <code>CHROME_BIN</code> 指定浏览器。执行 <code>node tests/rollout100.mjs rehearsal</code>，再用 <code>node tests/page.mjs 第一行输出的临时根目录</code> 检查生成的报告。测试目录内有短期试验密钥，不要打包外发。以上不构成 Windows 真机验收。</p>
+
+  <div class="action"><a class="go light" href="../00-试用与验收.html#library">查阅其他手册<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a><a class="row-link" href="../试用目录/Continuity/接入核对与故障恢复.md">查看 Markdown 原文<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h16v-6M14 4h6v6M9 15 20 4"/></svg></a></div></article></div></main><footer class="wrap bottom"><span>内部试点版　·　页面在本机运行，无需联网</span><a href="../00-试用与验收.html#library">查阅使用手册</a></footer></body></html>

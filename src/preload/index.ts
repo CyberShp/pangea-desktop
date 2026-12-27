@@ -90,6 +90,7 @@ const domObserver = new MutationObserver(() => {
 })
 
 contextBridge.exposeInMainWorld('dshDesktopDirectoryPicker', {
+  precision: () => ipcRenderer.invoke('directory-picker:open', { purpose: 'precision' }),
   pick: (options?: { purpose?: 'workspace' | 'repository' | 'coverage' }): Promise<string | null> =>
     ipcRenderer.invoke('directory-picker:open', options)
 })
