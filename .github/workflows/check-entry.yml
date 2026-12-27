@@ -28,14 +28,25 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $Launcher = Join-Path $PWD 'scripts/start-acp-dev.ps1'
           $Lock = Get-Content -LiteralPath 'rc4/components.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          $Version = (Get-Content -LiteralPath 'package.json' -Raw -Encoding UTF8 | ConvertFrom-Json).version
+          $Id = "$Version-0123456789ab"
           $Root = Join-Path $env:RUNNER_TEMP "entry $([guid]::NewGuid())"
-          $Runtime = Join-Path $Root 'rc4/native/node_modules/@deepseek-ai/dsh'
+          $Payload = Join-Path $Root "versions/$Id"
+          $Runtime = Join-Path $Payload 'rc4/native/node_modules/@deepseek-ai/dsh'
           [void][IO.Directory]::CreateDirectory($Runtime)
           [IO.File]::WriteAllBytes((Join-Path $Root 'PANGEA.exe'), [byte[]]@())
+          [IO.File]::WriteAllText((Join-Path $Payload '.pangea-version'), $Id)
+          $State = Join-Path $Root 'current.json'
+          @{active=''; pending=$Id; previous=''; trying=$false} | ConvertTo-Json | Set-Content -LiteralPath $State -Encoding UTF8
 
           function Test-PangeaPackageSelection([string]$ProfileName, [string]$Declared, [string]$Installed, [string]$ExpectedError) {
-            @{profile=$ProfileName; platform='win32-x64'; dsh=$Declared} | ConvertTo-Json |
-              Set-Content -LiteralPath (Join-Path $Root 'versions.json') -Encoding UTF8
+            $Manifest = @{
+              profile=$ProfileName; version=$Version; platform='win32-x64'; dsh=$Declared
+              desktop=$Lock.desktop; dshPangea=$Lock.dshPangea
+              pangeaAgent=$Lock.pangeaAgent; pangeaVerify=$Lock.pangeaVerify
+              inputSha256=$Lock.inputSha256
+            }
+            $Manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Payload 'versions.json') -Encoding UTF8
             @{name='@deepseek-ai/dsh'; version=$Installed} | ConvertTo-Json |
               Set-Content -LiteralPath (Join-Path $Runtime 'package.json') -Encoding UTF8
             try {
@@ -47,7 +58,10 @@ jobs:
             if ($ExpectedError) { throw "Unexpected acceptance of $ProfileName / $Declared / $Installed" }
           }
 
-          Test-PangeaPackageSelection 'fresh' $Lock.dsh $Lock.dsh ''
-          Test-PangeaPackageSelection 'integration' $Lock.dsh $Lock.dsh 'Expected a fresh'
-          Test-PangeaPackageSelection 'fresh' '0.0.0' $Lock.dsh 'Expected a fresh'
-          Test-PangeaPackageSelection 'fresh' $Lock.dsh '0.0.0' 'The packaged DSH runtime'
+          Test-PangeaPackageSelection 'installed' $Lock.dsh $Lock.dsh ''
+          Test-PangeaPackageSelection 'fresh' $Lock.dsh $Lock.dsh 'Installed release does not match'
+          Test-PangeaPackageSelection 'integration' $Lock.dsh $Lock.dsh 'Installed release does not match'
+          Test-PangeaPackageSelection 'installed' '0.0.0' $Lock.dsh 'Installed release does not match'
+          Test-PangeaPackageSelection 'installed' $Lock.dsh '0.0.0' 'The packaged DSH runtime'
+          @{active=$Id; pending=''; previous=''; trying=$false} | ConvertTo-Json | Set-Content -LiteralPath $State -Encoding UTF8
+          Test-PangeaPackageSelection 'installed' $Lock.dsh $Lock.dsh ''
