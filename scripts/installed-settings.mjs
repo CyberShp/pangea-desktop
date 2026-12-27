@@ -8,7 +8,7 @@ export function installSettings(plugin, version) {
   const file = join(plugin, 'lib/client.js')
   let client = readFileSync(file, 'utf8')
   if (createHash('sha256').update(client).digest('hex') !==
-      'e785f782554783b588abd30f3a40faa733653d932148884913748f5c12836648') {
+      '23eb2bfe87baa63c47e1304194a4cdad49e77f12b1c4df1a09e8f392904bfaaa') {
     throw Error('Review Desktop settings against the new dsh-pangea client before packaging.')
   }
   function replace(start,end,body='') {

@@ -47,6 +47,16 @@ module.exports = async ({web, win, sleep, step, home, until, errors, counts}) =>
   })()`)
   assert.ok(bounds.left <= 2 && bounds.width < 340 && Math.abs(bounds.gap) <= 2, JSON.stringify(bounds))
   await shot('single-nav')
+  // Exercise both integrated pages in the actual installed Windows payload.
+  // Never pick local files or connect to an array during the self-test.
+  await nav('真机核验')
+  await wait('[data-pangea-page=execution]')
+  await nav('团队知识库')
+  await wait('[data-pangea-page=knowledge] [data-testid=knowledge-workspace]')
+  assert.equal(await js('typeof window.dshDesktopDirectoryPicker?.precision'), 'function')
+  assert.equal(await js('window.dshDesktopDirectoryPicker.precision()'), null)
+  await nav('工作台')
+  await wait('[data-pangea-page=workbench]')
   step('new-session-from-navigation')
   await nav('新建会话')
   await wait('[data-pangea-hero]')
