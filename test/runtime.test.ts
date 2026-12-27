@@ -5,6 +5,7 @@ import {
   buildHarnessArguments,
   buildHarnessSpawnOptions,
   buildNodeArguments,
+  configureKnowledgeEnvironment,
   extractDshEntryFailureCause,
   extractDuplicateLoaderEntryId,
   extractFailureCause,
@@ -27,6 +28,30 @@ import {
 } from '../src/main/window-navigation'
 
 describe('Harness launch contract', () => {
+  it('accepts a pinned team and release policy only from the Desktop process', () => {
+    const desktop = { PANGEA_TEAM_CONNECTION: 'settings.json', PANGEA_TEAM_KNOWLEDGE_ID: 'team-id', PANGEA_REQUIRE_TERMINAL_PROOF: '1', PANGEA_REQUIRE_VERIFIED_GUIDES: '1' }
+    const env: NodeJS.ProcessEnv = { PANGEA_TEAM_KNOWLEDGE_ID: 'parent' }
+    configureKnowledgeEnvironment(env, 'profile', true, desktop)
+    expect(env).toEqual({ ...desktop, PANGEA_KNOWLEDGE_HOME: join('profile', 'knowledge') })
+    configureKnowledgeEnvironment(env, 'profile', false, desktop)
+    expect(env).toEqual({})
+  })
+
+  it('isolates knowledge by profile and discards shell-supplied roots and roles', () => {
+    const environment: NodeJS.ProcessEnv = {
+      PANGEA_KNOWLEDGE_HOME: 'wrong', PANGEA_TEAM_KNOWLEDGE_DIR: 'other',
+      PANGEA_TEAM_KNOWLEDGE_ROLE: 'maintainer'
+    }
+    configureKnowledgeEnvironment(environment, 'profile-a', true, { PANGEA_TEAM_KNOWLEDGE_DIR: ' team ' })
+    expect(environment).toEqual({
+      PANGEA_KNOWLEDGE_HOME: join('profile-a', 'knowledge'), PANGEA_TEAM_KNOWLEDGE_DIR: 'team'
+    })
+    configureKnowledgeEnvironment(environment, 'profile-b', true, {})
+    expect(environment).toEqual({ PANGEA_KNOWLEDGE_HOME: join('profile-b', 'knowledge') })
+    configureKnowledgeEnvironment(environment, 'profile-b', false, { PANGEA_TEAM_KNOWLEDGE_ROLE: 'reader' })
+    expect(environment).toEqual({})
+  })
+
   it('does not treat a briefly reachable port as a completed Harness startup', () => {
     const firstProbe = updateReadyStability(undefined, true, 1_000)
     expect(firstProbe).toEqual({ readySince: 1_000, ready: false })
