@@ -1,12 +1,12 @@
 # PANGEA Desktop
 
-PANGEA v16 使用 DSH 0.3.0-rc.5 和独立的 dsh-pangea-acp。工作台统一提供分析、讨论、资产、代码打桩、真机核验和环境入口。会话、工作区、MCP 与 Skills 由 DSH 原生管理。外部 Agent 沿用各自的登录和模型配置。
+PANGEA Desktop 5.0.0 使用 DSH 0.3.0-rc.5 和独立的 dsh-pangea-acp。工作台统一提供分析、讨论、资产、代码打桩、真机核验和环境入口。会话、工作区、MCP 与 Skills 由 DSH 原生管理。外部 Agent 沿用各自的登录和模型配置。
 
 ## Windows x64
 
-解压完整的 PANGEA 目录，运行 PANGEA.exe。数据写入当前用户的独立目录 %LOCALAPPDATA%\PANGEA-v16，普通启动使用 instances\workbench。首次启动不读取旧版目录或登录凭据。后续重开保留本版数据，符合条件的中断任务按原会话恢复。程序不会自动恢复手动停止的任务。
+双击 `PANGEA-Desktop-Setup-5.0.0-x64.exe` 为当前用户安装。通过桌面或开始菜单打开工作台。首次安装创建独立数据目录 `%LOCALAPPDATA%\PANGEA-Data`，不接管便携版数据。安装版升级和卸载后重装会保留原工作区。
 
-PANGEA-Check.exe 在单独的临时实例执行自检。当前包仅供隔离验收，未签名。详见[启动与自检](rc4/windows/README.md)。
+可从“设置 → 版本与升级”检查内网共享目录中的更新，或离线运行新版安装程序。详见[安装、升级和自检](rc4/windows/README.md)。
 
 ## 开发与组装
 
@@ -14,4 +14,4 @@ PANGEA-Check.exe 在单独的临时实例执行自检。当前包仅供隔离验
 
 分析按每个 Run 冻结的组件、技能、资产和规则执行。新任务默认不启用模型复审，深度分析可显式开启。历史结果按原有证据显示，任务完成不等于质量审核通过。
 
-[Windows 流水线](.github/workflows/release.yml)在 langgraph 每次推送时构建并验收全新安装包。仅手动选择该分支的 release 才会签名清单、发布验收通过的 ZIP。
+[Windows 流水线](.github/workflows/release.yml)在 langgraph 每次推送时构建并验收全新安装包。仅手动选择该分支的 release 才会签名清单、发布验收通过的安装程序。

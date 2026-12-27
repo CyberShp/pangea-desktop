@@ -1,4 +1,4 @@
-# PANGEA v16 全新安装与构建
+# PANGEA Desktop 5.0.0 全新安装与构建
 
 DSH 0.3.0-rc.5 和独立 ACP 是唯一产品组合。目录名 rc4 和旧脚本别名继续可用，所有入口使用同一份宿主锁。Windows 成品不包含旧版导入器。工作台只在首次启动创建数据，以后打开同一工作目录。测试实例与日常工作台分开。
 
@@ -24,13 +24,13 @@ npm run dev 会先构建。npm start、npm run preview 及[工作台启动脚本
 
 ## Windows x64 验收包
 
-准备 Go 工具链、Python 3 和 pip。以下命令同时生成 win-unpacked、未签名 ZIP 与 SHA256SUMS，输出目录必须在源码仓外且预先不存在。指定已验证的缓存后可加 --offline。
+准备 Go 工具链、NSIS 3、Python 3 和 pip。以下命令同时生成 win-unpacked、未签名 Setup.exe 与 SHA256SUMS，输出目录必须在源码仓外且预先不存在。指定已验证的缓存后可加 --offline。
 
 ~~~sh
 npm run package:win -- --cache "$PWD/../artifacts/downloads" --out "$PWD/../artifacts/check-$(date +%s)"
 ~~~
 
-组装前逐项校验实际 Agent 模板、组件指纹和 Electron 构建摘要。旧模板存放在 runtime 的单独暂存目录，不会进入成品。Windows 端请运行 [PANGEA.exe 或 PANGEA-Check.exe](windows/README.md)。源码构建与签名发布分开，当前工作流不发布旧包，也不自动投递未签名包。
+组装前逐项校验实际 Agent 模板、组件指纹和 Electron 构建摘要。旧模板存放在 runtime 的单独暂存目录，不会进入成品。Windows 端请使用 [Setup.exe 安装后启动](windows/README.md)。源码构建与签名发布分开，当前工作流不发布旧包，也不自动投递未签名包。
 
 ## 范围
 
@@ -38,8 +38,8 @@ npm run package:win -- --cache "$PWD/../artifacts/downloads" --out "$PWD/../arti
 
 ## Windows 构建和发布
 
-推送到 langgraph 会触发 [GitHub Actions](../.github/workflows/release.yml)。Ubuntu 按提交号检出三个组件，验证源码与依赖版本后打包。Windows 2025 在独立目录解压并启动成品，检查宿主、界面安全策略、分析结果和原任务恢复。可下载 fresh-windows-x64 和 fresh-windows-receipt 核对同一份 ZIP 的 SHA-256。普通推送和手动 test 只产出 CI 文件。
+推送到 langgraph 会触发 [GitHub Actions](../.github/workflows/release.yml)。Ubuntu 按提交号检出三个组件，验证源码与依赖版本后打包。Windows 2025 在一次性环境安装并启动成品，验证同版本修复失败回退和卸载重装，检查宿主、界面安全策略、分析结果和原任务恢复。可下载 windows-setup-x64 和 windows-setup-receipt 核对同一份 Setup.exe 的 SHA-256。普通推送和手动 test 只产出 CI 文件。
 
-正式发布时，在 Actions 选择对应工作流和 langgraph 分支，手动选择 release，填写未使用的 x.y.z 版本。验收通过后，发布作业复查分支与成品摘要，使用仓库密钥 PANGEA_UPDATE_PRIVATE_KEY_B64 和 PANGEA_UPDATE_KEY_PASSPHRASE 为清单生成 Ed25519 签名。独立验签使用 [固定公钥](../build/pangea-update-public-key.pem)。此签名只认证下载清单，不是 Windows 可执行文件的 Authenticode 签名。
+正式发布时，在 Actions 选择对应工作流和 langgraph 分支，手动选择 release，填写与 package.json 一致且未发布的 x.y.z 版本。验收通过后，发布作业复查分支与成品摘要，使用仓库密钥 PANGEA_UPDATE_PRIVATE_KEY_B64 和 PANGEA_UPDATE_KEY_PASSPHRASE 为清单生成 Ed25519 签名。独立验签使用 [固定公钥](../build/pangea-update-public-key.pem)。此签名只认证下载清单，不是 Windows 可执行文件的 Authenticode 签名。
 
-新建草稿的四个远端文件摘要均须与本地相同，随后才公开。发生失败时先核对运行日志中的草稿 ID、标签与分支提交，流水线不会覆盖已有版本。该流程只提供全新安装包。
+新建草稿的四个远端文件摘要均须与本地相同，随后才公开。发生失败时先核对运行日志中的草稿 ID、标签与分支提交，流水线不会覆盖已有版本。每版只发布一个安装程序，附带校验值、清单与签名。

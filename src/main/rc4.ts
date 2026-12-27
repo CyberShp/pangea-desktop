@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, realpathSync, writeFileSync, statSync } from 'nod
 import { join, relative, isAbsolute, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { installUpdateMenu } from './installed-update-menu'
 import { raiseWindowWithoutStealingFocus } from './window-raise'
 
 const nativeRoot = realpathSync.native(join(import.meta.dirname, '..', '..'))
@@ -195,6 +196,14 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
   const evidence = {visibleChat,build:'electron-vite-pangea',kind:'rendered',result,errors,warnings,electron:process.versions.electron,...await readState(),...counts,policyApplied,securityAlerts}
   if (check && (!policyApplied || securityAlerts)) throw new Error('CSP_CHECK_FAILED')
   if(check) return finish(evidence,0)
+  if (product && !check) {
+    const update = installUpdateMenu(win,nativeRoot,home)
+    if (update) ipcMain.handle('pangea:check-installed', (event,choose) => {
+      if (event.sender!==web || event.senderFrame!==web.mainFrame ||
+          new URL(web.mainFrame.url).origin!==origin || typeof choose!=='boolean') return
+      return update(choose)
+    })
+  }
   process.send?.(evidence)
 }
 app.on('window-all-closed',()=>app.quit())

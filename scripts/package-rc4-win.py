@@ -1,5 +1,6 @@
-"""Build an isolated, unsigned Windows x64 unpacked tree and portable zip from macOS."""
+"""Build the Windows x64 application and a single per-user NSIS installer."""
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ SRC = STAGE / 'native'
 WIN = STAGE / 'windows'
 read = lambda path: json.loads(path.read_text(encoding='utf-8'))
 versions = read(STAGE / 'components.json')
+version = read(DESKTOP / 'package.json')['version']
 components = read(DESKTOP / 'pangea.components.json')
 assets = {**read(WIN / 'runtime-lock.json'), 'python': components['python']}
 plugins = [p for p in read(SRC / 'package.json')['dependencies'] if p.startswith('dsh-pangea')]
@@ -167,7 +169,8 @@ def assemble(tmp, tree, args):
         copy(STAGE / 'runtime/agent' / name, agent / name)
     run(DESKTOP, 'node', 'scripts/product-agent-assets.mjs', STAGE / 'runtime/agent', agent)
     install_modules(tmp, native, args.offline)
-    for f in ('acp-settings.mjs','agent-template.mjs','auto-resume.mjs','boot.mjs','csp-entry.mjs','desktop.mjs','host-worker.mjs','isolation.mjs',
+    copy(DESKTOP / 'build/pangea-update-public-key.pem', native / 'update-public-key.pem')
+    for f in ('installed-update.mjs','acp-settings.mjs','agent-template.mjs','auto-resume.mjs','boot.mjs','csp-entry.mjs','desktop.mjs','host-worker.mjs','isolation.mjs',
               'launcher.mjs','portable.mjs','probe.mjs','windows-host.mjs','package.json','web.patch.yml',
               'out/main/index.js','out/preload/index.cjs','checks/package.mjs','checks/business.mjs','checks/case/start.mjs',
               'tests/windows-host.test.mjs','tests/agent-template.test.mjs'):
@@ -180,7 +183,7 @@ def assemble(tmp, tree, args):
     copy(tree / 'PANGEA.exe', tree / 'PANGEA-Check.exe')
     copy(WIN / 'README.md', tree / 'README.md')
     copy(DESKTOP / 'LICENSE', tree / 'LICENSE')
-    (tree / 'versions.json').write_text(json.dumps(dict(versions, platform='win32-x64', assets=assets,
+    (tree / 'versions.json').write_text(json.dumps(dict(versions, version=version, profile='installed', platform='win32-x64', assets=assets,
         signed=False, wheels=count, source='isolated working trees'),indent=2)+'\n')
     # Run the package's own resolution checks via the build Node. Never load a
     # Windows native addon on the build machine.
@@ -198,7 +201,7 @@ def assemble(tmp, tree, args):
 
 
 def verify(tree):
-    required = ['PANGEA.exe','PANGEA-Check.exe','rc4/node/bin/node.exe','rc4/runtime/python/python.exe','rc4/runtime/git/cmd/git.exe',
+    required = ['rc4/native/update-public-key.pem','rc4/native/installed-update.mjs','PANGEA.exe','PANGEA-Check.exe','rc4/node/bin/node.exe','rc4/runtime/python/python.exe','rc4/runtime/git/cmd/git.exe',
         'rc4/native/.vendor/electron/electron.exe','rc4/native/.vendor/electron/resources/default_app.asar',
         'rc4/runtime/agent/src/pangea_agent/cli/main.py','rc4/native/node_modules/@vscode/ripgrep-win32-x64/bin/rg.exe',
         'rc4/native/node_modules/dsh-pangea-companion/vendor/pangea-verify/bin/cli.mjs',
@@ -240,6 +243,37 @@ def verify(tree):
     return hashes
 
 
+def installer(tree, hashes, output):
+    check(re.fullmatch(r'(?:0|[1-9][0-9]{0,4})(?:[.](?:0|[1-9][0-9]{0,4})){2}', version)
+          and all(int(field) <= 65535 for field in version.split('.')), 'Invalid Windows version')
+    name = f'PANGEA-Desktop-Setup-{version}-x64.exe'
+    target = output / name
+    # Only Setup.exe goes to users. Keep the internal archive private and
+    # bind its digest and the trusted release key into the native manager.
+    with tempfile.TemporaryDirectory(dir=output) as scratch:
+        archive = Path(scratch) / 'payload.zip'
+        manager = Path(scratch) / 'manager.exe'
+        with zipfile.ZipFile(archive,'x',zipfile.ZIP_DEFLATED,compresslevel=3) as out:
+            for item in ['SHA256SUMS',*hashes]:
+                out.write(tree/item,'PANGEA/'+item)
+        with zipfile.ZipFile(archive) as packed:
+            check(len(packed.infolist())==1+len(hashes),'Archive count mismatch')
+            for item,digest in hashes.items():
+                check(hashlib.sha256(packed.read('PANGEA/'+item)).hexdigest()==digest,'Archive hash mismatch: '+item)
+        key = base64.b64encode((DESKTOP / 'build/pangea-update-public-key.pem').read_bytes()).decode('ascii')
+        flags = (f'-s -w -H=windowsgui -X main.setupVersion={version} '
+                 f'-X main.payloadHash={sha(archive)} -X main.trustedKey={key}')
+        run(WIN/'manager','go','build','-buildvcs=false','-trimpath','-ldflags='+flags,'-o',manager,'.',
+            GO111MODULE='off', GOOS='windows', GOARCH='amd64', CGO_ENABLED='0', GOPROXY='off', GOTOOLCHAIN='local')
+        run(WIN,'makensis','-WX','-DVERSION='+version,'-DOUTPUT='+str(target),
+            '-DICON='+str(DESKTOP/'build/icon.ico'),'-DMANAGER='+str(manager),
+            '-DPAYLOAD='+str(archive),'setup.nsi')
+        check(archive.stat().st_size < target.stat().st_size < 2**31, 'Unexpected installer size')
+    receipt = sha(target)+'  '+name+'\n'
+    (output/'SHA256SUMS').write_text(receipt)
+    print(receipt,flush=True)
+
+
 def main():
     os.umask(0o077)
     parser=argparse.ArgumentParser()
@@ -263,17 +297,7 @@ def main():
         assemble(Path(tmp),tree,args)
     hashes=verify(tree)
     (tree/'SHA256SUMS').write_text(''.join(digest+'  '+name+'\n' for name,digest in hashes.items()))
-    archive=args.out/'PANGEA-windows-x64-unsigned.zip'
-    with zipfile.ZipFile(archive,'x',zipfile.ZIP_DEFLATED,compresslevel=3) as out:
-        for name in ['SHA256SUMS',*hashes]:
-            out.write(tree/name,'PANGEA/'+name)
-    with zipfile.ZipFile(archive) as output:
-        check(len(output.infolist())==1+len(hashes),'Archive count mismatch')
-        for name,digest in hashes.items():
-            check(hashlib.sha256(output.read('PANGEA/'+name)).hexdigest()==digest,'Archive hash mismatch: '+name)
-    receipt=sha(archive)+'  '+archive.name+'\n'
-    (args.out/'SHA256SUMS').write_text(receipt)
-    print(receipt,flush=True)
+    installer(tree, hashes, args.out)
 
 
 if __name__=='__main__':

@@ -1,4 +1,4 @@
-name: PANGEA fresh Windows release
+name: PANGEA Windows installer
 run-name: "PANGEA ${{ inputs.channel || 'test' }} ${{ inputs.version || github.sha }}"
 on:
   push:
@@ -6,13 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Test only uploads workflow artifacts. Release signs and publishes the Windows-tested ZIP.
+        description: Test only uploads workflow artifacts. Release signs the manifest and publishes the Windows-tested installer.
         type: choice
         options: [test, release]
         required: true
         default: test
       version:
-        description: Exact unused release version (x.y.z). Ignored for a test build.
+        description: Exact unused package.json version (x.y.z). Ignored for a test build.
         type: string
         required: false
 permissions:
@@ -29,6 +29,7 @@ jobs:
     timeout-minutes: 35
     outputs:
       digest: ${{ steps.package.outputs.digest }}
+      installer: ${{ steps.version.outputs.installer }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,25 +46,39 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
+      - name: Resolve the installer name from the checked-out version
+        id: version
+        run: |
+          version="$(node -p "require('./desktop/package.json').version")"
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "installer=PANGEA-Desktop-Setup-$version-x64.exe" >> "$GITHUB_OUTPUT"
       - name: Reject a stale ref or a version already in use
         if: inputs.channel == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_VERSION: ${{ inputs.version }}
+          BUILD_VERSION: ${{ steps.version.outputs.version }}
         run: |
           test "$GITHUB_REF" = refs/heads/langgraph
+          test "$REQUESTED_VERSION" = "$BUILD_VERSION"
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/langgraph" --jq .commit.sha)" = "$PANGEA_DESKTOP_SHA"
           node desktop/scripts/assert-release-version-available.mjs
-      - name: Build the pinned Windows application
+      - name: Install NSIS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis
+          makensis -VERSION
+      - name: Build the pinned Windows installer
         id: package
         run: |
           bash desktop/scripts/build-fresh-ci.sh
           echo "digest=$(cut -d' ' -f1 release-output/SHA256SUMS)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: fresh-windows-x64
+          name: windows-setup-x64
           path: |
-            release-output/PANGEA-windows-x64-unsigned.zip
+            release-output/${{ steps.version.outputs.installer }}
             release-output/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
@@ -79,16 +94,16 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: fresh-windows-x64
+          name: windows-setup-x64
           path: acceptance
-      - name: Open the product, verify the native host, resume and read back
+      - name: Install Setup.exe, verify the native host, resume and read back
         shell: pwsh
         env:
           EXPECTED: ${{ needs.build.outputs.digest }}
         run: ./desktop/scripts/check-fresh-win.ps1 -PackageDirectory ./acceptance -ExpectedSha256 $env:EXPECTED -Receipt ./windows.json
       - uses: actions/upload-artifact@v4
         with:
-          name: fresh-windows-receipt
+          name: windows-setup-receipt
           path: windows.json
           if-no-files-found: error
   publish:
@@ -112,17 +127,20 @@ jobs:
           node-version: 24.24.0
       - uses: actions/download-artifact@v4
         with:
-          name: fresh-windows-x64
+          name: windows-setup-x64
           path: package
       - uses: actions/download-artifact@v4
         with:
-          name: fresh-windows-receipt
+          name: windows-setup-receipt
           path: receipt
       - name: Bind release to the exact accepted bytes
+        env:
+          INSTALLER: ${{ needs.build.outputs.installer }}
         run: |
           node -e "const r=require('./receipt/windows.json'); if(r.passed!==true || r.sha256!==process.env.EXPECTED || r.desktop!==process.env.PANGEA_DESKTOP_SHA)process.exit(1)"
-          echo "$EXPECTED  package/PANGEA-windows-x64-unsigned.zip" | sha256sum --check -
-      - name: Sign the fresh installation manifest in memory
+          test "$INSTALLER" = "PANGEA-Desktop-Setup-$REQUESTED_VERSION-x64.exe"
+          echo "$EXPECTED  package/$INSTALLER" | sha256sum --check -
+      - name: Sign the installer manifest in memory
         env:
           PANGEA_UPDATE_PRIVATE_KEY_B64: ${{ secrets.PANGEA_UPDATE_PRIVATE_KEY_B64 }}
           PANGEA_UPDATE_KEY_PASSPHRASE: ${{ secrets.PANGEA_UPDATE_KEY_PASSPHRASE }}

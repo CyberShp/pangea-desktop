@@ -1,4 +1,4 @@
-// Sign the exact archive that passed Windows acceptance. Never repack it or
+// Sign the exact installer that passed Windows acceptance. Never repack it or
 // use a key supplied by the candidate as the trust anchor.
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
@@ -6,8 +6,7 @@ import { copyFile, lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:f
 import { join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '..')
-const unsigned = 'PANGEA-windows-x64-unsigned.zip'
-const manifest = 'pangea-desktop-release.json'
+const manifest = 'release.json'
 const signature = manifest + '.sig'
 const sha1 = /^[0-9a-f]{40}$/
 const sha256 = /^[0-9a-f]{64}$/
@@ -74,14 +73,14 @@ async function metadata(version, desktopSHA) {
   // components.desktop records the upstream baseline, desktop_sha the build commit.
   return {
     schema_version: 1, product: 'PANGEA Desktop', version, channel: 'stable',
-    platform: 'win32', arch: 'x64', profile: 'fresh', dsh: components.dsh,
+    platform: 'win32', arch: 'x64', profile: 'installed', dsh: components.dsh,
     desktop_sha: desktopSHA, components,
   }
 }
 
 async function describe(directory, name) {
   const file = join(directory, name)
-  await regularFile(file)
+  await regularFile(file, 2 ** 31 - 1)
   const digest = createHash('sha256')
   let size = 0
   for await (const chunk of createReadStream(file)) {
@@ -92,24 +91,24 @@ async function describe(directory, name) {
 }
 
 const checksum = (digest, name) => Buffer.from(`${digest}  ${name}\n`)
-const document = (meta, archive) => Buffer.from(JSON.stringify({ ...meta, package: archive }, null, 2) + '\n')
+const document = (meta, installer) => Buffer.from(JSON.stringify({ ...meta, package: installer }, null, 2) + '\n')
 
 async function prepare(source, out, name, meta, trusted) {
   check((await lstat(source)).isDirectory(), 'Expected a package directory.')
-  await regularFile(join(source, unsigned))
+  await regularFile(join(source, name))
   const receipt = await smallFile(join(source, 'SHA256SUMS'))
   // Reserve an entirely new destination. Never clean or overwrite a previous release.
   await mkdir(out)
   try {
-    await copyFile(join(source, unsigned), join(out, name), constants.COPYFILE_EXCL)
-    const archive = await describe(out, name)
-    check(receipt.equals(checksum(archive.sha256, unsigned)), 'Candidate archive checksum mismatch.')
-    const bytes = document(meta, archive)
+    await copyFile(join(source, name), join(out, name), constants.COPYFILE_EXCL)
+    const installer = await describe(out, name)
+    check(receipt.equals(checksum(installer.sha256, name)), 'Candidate installer checksum mismatch.')
+    const bytes = document(meta, installer)
     const signed = signManifest(bytes, trusted)
-    await writeFile(join(out, name + '.sha256'), checksum(archive.sha256, name), { flag: 'wx' })
+    await writeFile(join(out, name + '.sha256'), checksum(installer.sha256, name), { flag: 'wx' })
     await writeFile(join(out, manifest), bytes, { flag: 'wx' })
     await writeFile(join(out, signature), signed, { flag: 'wx' })
-    return archive
+    return installer
   } catch (error) {
     await rm(out, { recursive: true, force: true })
     throw error
@@ -125,11 +124,11 @@ async function verifyRelease(out, name, meta, trusted) {
   const encoded = (await smallFile(join(out, signature))).toString('utf8')
   check(/^[A-Za-z0-9+/]{86}==\n$/.test(encoded) && verify(null, bytes, trusted, Buffer.from(encoded, 'base64')),
     'Release manifest signature verification failed.')
-  const archive = await describe(out, name)
-  check(document(meta, archive).equals(bytes), 'Signed metadata or archive does not match this release.')
-  check((await smallFile(join(out, name + '.sha256'))).equals(checksum(archive.sha256, name)),
+  const installer = await describe(out, name)
+  check(document(meta, installer).equals(bytes), 'Signed metadata or installer does not match this release.')
+  check((await smallFile(join(out, name + '.sha256'))).equals(checksum(installer.sha256, name)),
     'Release checksum sidecar mismatch.')
-  return archive
+  return installer
 }
 
 async function main(args) {
@@ -137,13 +136,17 @@ async function main(args) {
   check((action === 'prepare' && args.length === 5) || (action === 'verify' && args.length === 4),
     'Usage: release-fresh.mjs prepare <version> <desktopSHA> <packageDir> <freshOutputDir> or verify <version> <desktopSHA> <freshOutputDir>')
   check(semver.test(version) && sha1.test(desktopSHA), 'Expected a stable x.y.z version and a full lowercase Desktop commit SHA.')
-  const name = `pangea-desktop-${version}-windows-x64-portable.zip`
+  const parts = version.split('.').map(Number)
+  check(parts[0] >= 5 && parts.every(value => value <= 65535), 'Invalid Windows installer version.')
+  const product = JSON.parse(await smallFile(join(root, 'package.json')))
+  check(product.version === version, 'Release version must match package.json exactly.')
+  const name = `PANGEA-Desktop-Setup-${product.version}-x64.exe`
   const meta = await metadata(version, desktopSHA)
   const trusted = await trustedKey()
-  const archive = action === 'prepare'
+  const installer = action === 'prepare'
     ? await prepare(resolve(directory), resolve(destination), name, meta, trusted)
     : await verifyRelease(resolve(directory), name, meta, trusted)
-  console.log(JSON.stringify({ action, ...archive }))
+  console.log(JSON.stringify({ action, ...installer }))
 }
 
 main(process.argv.slice(2)).catch(error => {

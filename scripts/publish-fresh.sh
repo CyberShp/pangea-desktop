@@ -13,7 +13,7 @@ node scripts/assert-release-version-available.mjs
 tag="v$REQUESTED_VERSION"
 files=("$dir"/*)
 test "${#files[@]}" = 4
-echo "$EXPECTED  $dir/pangea-desktop-$REQUESTED_VERSION-windows-x64-portable.zip" | sha256sum --check -
+echo "$EXPECTED  $dir/PANGEA-Desktop-Setup-$REQUESTED_VERSION-x64.exe" | sha256sum --check -
 # Create a new draft by ID. Never update or reuse a pre-existing release.
 id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f name="PANGEA Desktop $REQUESTED_VERSION" \
   -f target_commitish="$PANGEA_DESKTOP_SHA" -F draft=true -F prerelease=false -F generate_release_notes=true --jq .id)

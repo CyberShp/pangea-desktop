@@ -1,18 +1,29 @@
 import { boot } from './boot.mjs'
+import { reserveUpdate } from './installed-update.mjs'
 if (!process.send) throw new Error('HOST_NEEDS_PRIVATE_IPC')
 
-let running
+let running, reservation
 let closing = false
-async function close() {
+async function close(updateId) {
   if (closing) return
   closing = true
   if (running) {
+    const approved = updateId && reservation?.id===updateId && reservation.commit()
+    if (!approved) reservation?.cancel()
     await running.stop()
-    process.send?.({kind:'stopped'}, () => process.disconnect?.())
+    process.send?.({kind:'stopped',updateId:approved ? updateId : undefined}, () => process.disconnect?.())
   }
 }
 process.on('disconnect', () => { void close() })
-process.on('message', message => { if (message?.kind === 'stop') void close() })
+process.on('message', message => {
+  if (message?.kind === 'stop') return void close(message.updateId)
+  if (message?.kind !== 'install-update') return
+  const allowed = !closing && running && process.argv[2]==='workbench' &&
+    process.argv[3]==='acp' && message.deadline >= Date.now()
+  const result = allowed ? reserveUpdate(running.ctx.pangeaUpdateAdmission,process.env.HOME,message.version) : {status:'failed'}
+  if (result.status==='scheduled') reservation={id:message.id,...result}
+  process.send?.({kind:'update-result',id:message.id,status:result.status},error=>{if (error) result.cancel?.()})
+})
 
 try {
   running = await boot({instance:process.argv[2], acp:process.argv[3] === 'acp'})
