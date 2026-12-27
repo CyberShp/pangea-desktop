@@ -1,0 +1,5 @@
+member,role,cert
+lead01,maintainer,lead01.pem
+lead02,maintainer,lead02.pem
+author01,contributor,author01.pem
+reader01,reader,reader01.pem

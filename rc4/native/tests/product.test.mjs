@@ -30,7 +30,9 @@ test('real Remote and HTTP work stop at the upgrade gate, resume after release a
   const home = instanceDir(instance)
   const host = await startHost({instance,acp:true})
   const proof = {instance}
-  let sessionId
+  let sessionId, draftId
+  const knowledge='/api/pangea-companion/knowledge'
+  const draft={action:'save',topic:'回读测试',title:'工作区切换',body:'重新启动后检查这份本机草稿。'}
   const path = '/api/pangea-companion/repositories'
   try {
     const {work,control,request,rpc,origin,cookie,args}=await connect(host)
@@ -39,6 +41,15 @@ test('real Remote and HTTP work stop at the upgrade gate, resume after release a
     assert.equal((await request(path+args,null,{})).status,401)
     assert.equal((await request(path+args,null,{cookie,origin:'https://example.invalid'})).status,403)
     assert.equal((await control('status',undefined,{origin})).status,403)
+    assert.equal((await request(knowledge,null,{})).status,401)
+    assert.equal((await request(knowledge,draft,{cookie,origin:'https://example.invalid'})).status,403)
+    const overview=await (await request(knowledge+'?compact=1')).json()
+    assert.equal(overview.status,'ok',overview.error)
+    assert.deepEqual(overview.drafts,[])
+    const saved=await (await request(knowledge,draft)).json()
+    assert.equal(saved.status,'ok',saved.error)
+    draftId=saved.data.id
+    assert.ok(draftId)
     const before=await (await request(path+args)).json()
     assert.equal(before.onboarding_required,true)
     const source = join(work.path,'source')
@@ -49,6 +60,8 @@ test('real Remote and HTTP work stop at the upgrade gate, resume after release a
     const freeze = await control('freeze',token)
     assert.equal((await freeze.json()).frozen,true)
     assert.equal((await control('release',randomUUID())).status,400)
+    const denied=await request(knowledge,draft)
+    assert.ok(denied.status===400 || denied.status===503)
     const blocked=await request(path+args,payload)
     assert.equal(blocked.status,503)
     assert.equal((await blocked.json()).code,'PANGEA_UPDATE_FROZEN')
@@ -70,6 +83,12 @@ test('real Remote and HTTP work stop at the upgrade gate, resume after release a
   const second=await startHost({instance,acp:true})
   try {
     const {request,args,work}=await connect(second)
+    const reopenedKnowledge=await (await request(knowledge)).json()
+    assert.equal(reopenedKnowledge.status,'ok',reopenedKnowledge.error)
+    assert.equal(reopenedKnowledge.drafts.length,1)
+    assert.equal(reopenedKnowledge.drafts[0].id,draftId)
+    assert.equal(reopenedKnowledge.drafts[0].title,draft.title)
+    proof.knowledge={saved:true,frozenWrite: true,reopened:true}
     assert.ok(work.sessionIds.includes(sessionId))
     assert.equal(work.sessionIds.length,2)
     const restored=await (await request(path+args)).json()
@@ -85,4 +104,34 @@ test('real Remote and HTTP work stop at the upgrade gate, resume after release a
   } finally { proof.secondExit=await second.stop() }
   await mkdir(join(installDir,'evidence'),{recursive:true})
   await writeFile(join(installDir,'evidence','product.json'),JSON.stringify(proof,null,2)+'\n')
+})
+
+test('precision only grants selected inputs from work and rejects linked external references', async()=>{
+  const { checkedWorkInput, selectPrecisionInputs } = await import('../../../src/main/runtime/precision-selection.ts')
+  const { isolatedEnvironment } = await import('../isolation.mjs')
+  const { symlink, readdir } = await import('node:fs/promises')
+  const {HOME, PANGEA_KNOWLEDGE_HOME:home, PANGEA_WORKSPACE_ROOT:work} = isolatedEnvironment('select-'+randomUUID(),true)
+  const project=join(work,'automation')
+  const scripts=join(project,'scripts')
+  await mkdir(scripts,{recursive:true})
+  const topo=join(work,'topo.data')
+  await writeFile(topo,'{}')
+  const select=(...paths)=>async (_title,file)=>{
+    const name=paths.shift()
+    return name && checkedWorkInput(work,name,file)
+  }
+  const out=join(HOME,'outside')
+  await mkdir(out)
+  await writeFile(join(out,'external.json'),'{}')
+  await symlink(out,join(work,'link'),'junction')
+  await assert.rejects(selectPrecisionInputs(home,select(project,scripts,topo,join(work,'link','external.json'))),/工作目录/)
+  assert.equal(await selectPrecisionInputs(home,select(project,scripts,topo),async()=>null),null)
+  assert.deepEqual(await readdir(join(home,'tickets')),[])
+  const choice=await selectPrecisionInputs(home,select(project,scripts,topo),async()=>false)
+  assert.equal(choice.project,'automation')
+  const ticket=JSON.parse(await readFile(join(home,'tickets',choice.ticket+'.json'),'utf8'))
+  assert.equal(ticket.project,project)
+  assert.equal(ticket.scripts,'scripts')
+  assert.equal(ticket.topo,topo)
+  assert.equal(ticket.trustedComparison,false)
 })

@@ -8,6 +8,24 @@ import type { RuntimePhase, RuntimeSnapshot } from '../../shared/contracts'
 import { extensionRoot } from './extension-settings'
 import { withAcpRuntimeEnvironment } from './acp-runtime-settings'
 
+// The shell may inject its own environment. Team access is a host decision
+// and the reader cache always belongs to this particular desktop profile.
+export function configureKnowledgeEnvironment(
+  environment: NodeJS.ProcessEnv,
+  profileRoot: string,
+  isWeb: boolean,
+  desktop: NodeJS.ProcessEnv = process.env
+) {
+  if (isWeb) environment.PANGEA_KNOWLEDGE_HOME = join(profileRoot, 'knowledge')
+  else delete environment.PANGEA_KNOWLEDGE_HOME
+  for (const key of ['PANGEA_TEAM_CONNECTION', 'PANGEA_TEAM_KNOWLEDGE_DIR', 'PANGEA_TEAM_KNOWLEDGE_ROLE', 'PANGEA_TEAM_KNOWLEDGE_ID',
+    'PANGEA_REQUIRE_TERMINAL_PROOF', 'PANGEA_REQUIRE_VERIFIED_GUIDES', 'PANGEA_PRECISION_MODEL', 'PANGEA_PRECISION_OPENCODE']) {
+    const value = desktop[key]?.trim()
+    if (isWeb && value) environment[key] = value
+    else delete environment[key]
+  }
+}
+
 export interface HarnessRuntimeOptions {
   dshEntryPath: string
   nodeExecutablePath: string
@@ -390,6 +408,7 @@ export class HarnessRuntime {
       // Do not inherit an alternate extensions directory from the login shell.
       if (profile === 'web') environment.PANGEA_EXTENSIONS_ROOT = extensionRoot(dirname(this.options.dshHome))
       else delete environment.PANGEA_EXTENSIONS_ROOT
+      configureKnowledgeEnvironment(environment, dirname(this.options.dshHome), profile === 'web')
       child = this.options.launchProcess(
         this.options.nodeExecutablePath,
         args,

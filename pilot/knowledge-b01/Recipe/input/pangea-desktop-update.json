@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "product": "PANGEA Desktop",
+  "version": "3.0.41",
+  "channel": "stable",
+  "platform": "win32",
+  "arch": "x64",
+  "minimum_source_version": "3.0.30",
+  "components": {
+    "desktop": {
+      "commit": "1a05015cb82f7332df24796ee30581dbef468e55",
+      "upstream_branch": "main",
+      "upstream_base": "bbc668d84843ac4f4e0c81acf00f73d6bc943a66"
+    },
+    "dsh_pangea": {
+      "branch": "langgraph",
+      "commit": "88add0a4849f4db806f4865f177fcb5155200638"
+    },
+    "pangea_agent": {
+      "branch": "langgraph",
+      "commit": "5c09d8a2a14ac84d0040a533cfc78381eda2862d"
+    },
+    "pangea_verify": {
+      "branch": "main",
+      "commit": "c28e8c4c1f7780641e22395e40af70181045b8c1"
+    },
+    "python": {
+      "version": "3.12.10",
+      "sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+      "requirements_sha256": "5fb2daaa90aa71fce02aa92422b25d55b708ba02813aa385bfe56233e4e95e09"
+    }
+  },
+  "package": {
+    "name": "pangea-desktop-3.0.41-windows-x64-portable.zip",
+    "size": 327223184,
+    "sha256": "709b93ac3c5f566ceec7f3d169be1589ea0e400ba6bce48e382420f418097504"
+  }
+}

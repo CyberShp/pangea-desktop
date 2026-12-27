@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { showPrecisionDialog } from './runtime/precision-dialog'
 import { join } from 'node:path'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { parse } from 'yaml'
@@ -1584,6 +1585,9 @@ async function bootstrap(): Promise<void> {
     const purpose = options && typeof options === 'object' && 'purpose' in options
       ? (options as { purpose?: unknown }).purpose
       : undefined
+    if (purpose === 'precision') {
+      return showPrecisionDialog(mainWindow, join(app.getPath('userData'), 'knowledge'))
+    }
     const coveragePicker = purpose === 'coverage'
     const dtsFilePicker = purpose === 'dts-file'
     const repositoryPicker = purpose === 'repository'

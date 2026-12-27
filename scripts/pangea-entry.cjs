@@ -22,6 +22,7 @@ function main() {
   const home = join(native, '.buildhome')
   const env = { HOME:home, PATH:bin+':/usr/bin:/bin', LANG:'en_US.UTF-8', GIT_LFS_SKIP_SMUDGE:'1' }
   if (!check && process.env.PANGEA_ACP_RUNTIME_CONFIG) env.PANGEA_ACP_RUNTIME_CONFIG = process.env.PANGEA_ACP_RUNTIME_CONFIG
+  if (!check) Object.assign(env, require('../rc4/native/knowledge-env.cjs')(process.env))
   const flags = check ? ['--check-ui','--instance=check-'+randomUUID()] : ['--instance=workbench']
   const child = spawn(join(bin,'node'), [join(native,'launcher.mjs'),'--acp',...flags], {
     cwd:native, env, stdio:'inherit',

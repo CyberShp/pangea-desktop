@@ -1,0 +1,27 @@
+[
+  {
+    "name": "ssh2",
+    "version": "1.17.0",
+    "license": "app/node_modules/ssh2/LICENSE"
+  },
+  {
+    "name": "asn1",
+    "version": "0.2.6",
+    "license": "app/node_modules/asn1/LICENSE"
+  },
+  {
+    "name": "safer-buffer",
+    "version": "2.1.2",
+    "license": "app/node_modules/safer-buffer/LICENSE"
+  },
+  {
+    "name": "bcrypt-pbkdf",
+    "version": "1.0.2",
+    "license": "app/node_modules/bcrypt-pbkdf/LICENSE"
+  },
+  {
+    "name": "tweetnacl",
+    "version": "0.14.5",
+    "license": "app/node_modules/tweetnacl/LICENSE"
+  }
+]

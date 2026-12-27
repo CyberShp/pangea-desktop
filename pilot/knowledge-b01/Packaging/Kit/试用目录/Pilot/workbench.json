@@ -1,0 +1,21 @@
+{
+  "esbuild": "0.25.12",
+  "modules": [
+    {
+      "name": "react",
+      "version": "18.3.1",
+      "license": "licenses/react.txt"
+    },
+    {
+      "name": "react-dom",
+      "version": "18.3.1",
+      "license": "licenses/react-dom.txt"
+    },
+    {
+      "name": "scheduler",
+      "version": "0.23.2",
+      "license": "licenses/scheduler.txt"
+    }
+  ],
+  "js": "c86da406e11786ebb05b6c9cba1ce35510719d352c067ca33a906a08454b6649"
+}

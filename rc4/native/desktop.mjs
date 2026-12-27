@@ -10,6 +10,10 @@ export async function openDesktop(host,{instance,check=false,suite,onRendered,in
   const resumed = host.evidence.recovery?.resumed
   const chat = initialChat ?? (resumed?.length === 1 ? resumed[0].chat : undefined)
   const env = isolatedEnvironment(instance,false)
+  // Display the same model in the native consent dialog. Team access stays on the host.
+  if (!check && host.evidence.acpProviders && process.env.PANGEA_PRECISION_MODEL?.trim()) {
+    env.PANGEA_PRECISION_MODEL = process.env.PANGEA_PRECISION_MODEL.trim()
+  }
   const electron = process.platform === 'win32'
     ? join(installDir,'.vendor','electron','electron.exe')
     : join(installDir,'.vendor','electron','Electron.app','Contents','MacOS','Electron')

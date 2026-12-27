@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; script-src 'sha256-8eK2NCVitmVcXS8Em9LrVNIsBw4e4ChCrkV8oCCv2xQ='; style-src 'sha256-IlRweIuf79+O5kmPRDAVQPGtgKdiUN0dbhwFpDegv/U='; img-src data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSI+CjxyZWN0IHdpZHRoPSI0MCIgaGVpZ2h0PSI0MCIgcng9IjEyIiBmaWxsPSIjMGU2NjVmIi8+CjxwYXRoIGQ9Ik04IDEwLjUgMjAgMTVsMTItNC41djE3TDIwIDMyIDggMjcuNXoiIGZpbGw9IiNkNmY2ZTYiLz4KPHBhdGggZD0ibTIwIDE1IDEyLTQuNXYxN0wyMCAzMnoiIGZpbGw9IiM3OGQ5YmIiLz4KPHBhdGggZD0iTTggMTcuMiAyMCAyMmwxMi00LjhNMjAgMjJ2MTAiIHN0cm9rZT0iIzBlNjY1ZiIgc3Ryb2tlLXdpZHRoPSIyLjUiLz4KPHBhdGggZD0ibTEyIDggOC0zIDggMy04IDN6IiBmaWxsPSIjZmZmIi8+PC9zdmc+Cg==" type="image/svg+xml">
+<style>*{box-sizing:border-box}
+:root{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1d2f35;background:#f6f8f7;--ink:#162e32;--mute:#63747a;--line:#dce4e1;--green:#10695e;--light:#e4f2ed;font-size:15px;color-scheme:light}
+body,h1,h2,h3,p{margin:0}body{min-height:100vh}button,input,select{font:inherit;color:inherit}a{text-decoration:none;color:inherit}
+button,select{cursor:pointer}button{border:0;background:none;padding:0}
+button:disabled{cursor:default;opacity:.39}
+button:focus-visible,input:focus-visible,a:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #159681;outline-offset:3px}
+main:focus{outline:none}
+svg{width:19px;height:19px;flex:none;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
+header{background:#fff;border-bottom:1px solid var(--line)}
+.bar,.layout,.reading{width:min(1320px,92%);margin-inline:auto}
+.bar,.logo,.account,.tools,.heading,.space,.plain,.primary,.entry,.results,.line,.crumb,.spec,.group,#count,.actions,#paginator{display:flex;align-items:center}
+.bar{height:76px;gap:22px}
+.logo{gap:12px;font-weight:750;letter-spacing:2.3px;font-size:19px;color:#144944}
+.brand{border-left:1px solid var(--line);padding-left:22px;font-size:17px;font-weight:600;letter-spacing:.6px}
+.account{margin-left:auto;gap:10px;color:#485f64;font-size:13px;min-width:0}
+#member{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.access{color:var(--green);font-weight:550;border:1px solid #b9dacc;padding:4px 9px;border-radius:6px;white-space:nowrap}
+.skip{position:fixed;top:-5rem;padding:12px;background:#fff;z-index:5}.skip:focus{top:15px;left:24px}
+.wait,.empty{padding:90px 24px;text-align:center;color:var(--mute)}
+.message{margin:12vh auto 0;background:white;border:1px solid var(--line);border-radius:14px;max-width:min(92%,620px);padding:60px 26px}
+.empty h1,.empty h2{font-size:23px;color:var(--ink)}
+.empty p{margin:13px auto;max-width:32em;line-height:1.7}
+.empty>.primary,.actions{margin-top:26px;justify-content:center;gap:12px;flex-wrap:wrap}
+.layout,.reading{display:grid;grid-template-columns:clamp(190px,19.5%,242px) minmax(0,1fr);gap:clamp(32px,5.4vw,84px);padding:43px 0 80px}
+.layout aside,.outline{position:sticky;top:28px;align-self:start;min-width:0}
+.layout aside{padding-top:14px}
+.caption{font-size:13px;letter-spacing:1.4px;font-weight:550;color:var(--mute);padding-left:15px}
+#spaces{display:grid;gap:6px;margin-top:20px}
+.space{width:100%;gap:13px;padding:13px 15px;border-radius:9px;line-height:1.5;text-align:left;color:#41545c}
+.space:hover,.anchor:hover{background:#edf1ef}
+.space[aria-current]{background:#dbeee6;color:#0d6255;font-weight:650}
+.space svg{width:18px;height:18px}
+.qty{margin-left:auto;font-size:13px;font-variant-numeric:tabular-nums;font-weight:450;color:#6b7c80}
+.space[aria-current] .qty{color:var(--green)}
+.railInfo{display:grid;gap:6px;margin:36px 14px 0;border-top:1px solid var(--line);padding-top:22px;font-size:13px;line-height:1.8;overflow-wrap:anywhere;color:var(--mute)}
+.railInfo strong{font-weight:600;color:#41575b}
+main{min-width:0}
+.heading,.results,.crumb{justify-content:space-between;gap:12px}
+h1{font-size:clamp(25px,2.4vw,34px);font-weight:650;line-height:1.4;letter-spacing:.25px;color:var(--ink)}
+.plain,.primary,.chip{display:inline-flex;gap:7px;align-items:center;justify-content:center;font-size:14px;min-height:38px;border-radius:8px;border:1px solid #d4dfdb;white-space:nowrap;background:#fff;color:#335453;padding:7px 15px}
+.plain svg{width:16px;height:16px}
+.plain:not(:disabled):hover,.chip:hover{border-color:#96b9b0;color:var(--green)}
+.primary{color:#fff;background:var(--green);border-color:var(--green)}
+.primary:hover{background:#07574d}
+.tools{margin-top:24px;gap:12px}
+.search{flex:1;position:relative;min-width:0}
+.search svg{position:absolute;left:16px;top:14px;color:#6b8081;width:20px;height:20px}
+.search input,.filter select{width:100%;height:48px;border-radius:10px;border:1px solid #ccd9d4;background:white;padding:0 12px 0 47px;font-size:15px;box-shadow:0 2px 2px #20413903}
+.search input::placeholder{color:#758783}
+.filter select{padding:0 16px;min-width:148px}
+.results{min-height:66px;color:var(--mute);font-size:13px}
+#count{gap:5px;flex-wrap:wrap;min-width:0}#count b{font-weight:650;color:var(--ink)}
+#time{white-space:nowrap;flex:none}
+.chip{margin-left:6px;max-width:24em;font-size:13px;background:var(--light);border-color:#cce6de;color:var(--green);padding:4px 9px;min-height:27px;display:block;overflow:hidden;text-overflow:ellipsis}
+#list{border-radius:13px;border:1px solid var(--line);background:#fff;overflow:hidden;box-shadow:0 3px 6px #243e3603}
+.entry{display:grid;grid-template-columns:minmax(0,1fr) minmax(90px,16%) 92px 18px;gap:22px;position:relative;padding:21px 24px;min-height:93px}
+.entry+.entry{border-top:1px solid #e7ecea}
+.entry:focus-within,.entry:hover{background:#f6fbf9}
+.entry .docLink{display:block;max-width:100%;font-size:17px;font-weight:600;line-height:1.55;color:#1f363a;overflow-wrap:anywhere}
+.entry .docLink::after{position:absolute;content:'';inset:0}
+.entry:hover .docLink,.entry:hover>svg{color:var(--green)}
+.line,.group{gap:12px;margin-top:6px;font-size:13px;color:var(--mute)}
+.line span,.group span{flex:none}
+.subject{position:relative;z-index:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--green);text-align:left}
+.subject::before{content:'';border-left:1px solid var(--line);margin-right:12px}
+.subject:hover{text-decoration:underline}
+.meta,.properties{display:grid;gap:6px;min-width:0;font-size:13px;color:#64777b;justify-items:start}
+.meta{font-variant-numeric:tabular-nums;justify-items:end}
+.meta b{font-weight:550;color:#355150}
+.scope{overflow-wrap:anywhere;line-height:1.55}
+.pill{display:inline-flex;line-height:1.5;font-size:13px;padding:3px 10px;white-space:nowrap;font-weight:500;border-radius:6px}
+.d0{background:#f0f3f4;color:#55686c}.d1{background:#e7f1fd;color:#315c94}.d2{background:var(--light);color:#136653}
+.entry>svg{color:#819290;margin-left:auto;width:16px}
+#paginator{justify-content:center;gap:24px;margin:28px 0;font-variant-numeric:tabular-nums;color:var(--mute);font-size:13px}
+#feedback:not(:empty){position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:#214440;color:white;border-radius:8px;padding:13px 18px;z-index:2;box-shadow:0 5px 18px #00170f1f}
+.reading{grid-template-columns:minmax(0,1fr) clamp(190px,20%,240px);gap:clamp(30px,4vw,64px);max-width:1190px}
+.paper{padding:36px clamp(28px,4vw,74px) 56px;background:white;border:1px solid var(--line);border-radius:14px;overflow-wrap:anywhere}
+.crumb{padding-bottom:26px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.crumb .plain:first-child{border:0;padding-left:0;color:var(--green)}
+.group{margin:32px 0 10px}
+.spec{gap:15px;font-size:14px;flex-wrap:wrap;color:var(--mute);margin:18px 0 32px}
+.outline{padding:22px 0}
+.anchors{display:grid;gap:6px;max-height:50vh;overflow:auto;scrollbar-width:thin;margin:16px 0;color:var(--mute)}
+.anchor{padding:8px 10px 8px 16px;line-height:1.6;overflow-wrap:anywhere;text-align:left;font-size:14px;border-left:2px solid transparent}
+.anchor.here{color:var(--green);font-weight:600;border-left-color:var(--green);background:var(--light)}
+.prose{font-size:16px;line-height:1.96;color:#2d4448;white-space:pre-wrap}
+.prose h2,.prose h3{font-size:21px;font-weight:620;color:var(--ink);margin:32px 0 12px;scroll-margin-top:40px}
+.prose h3{font-size:18px}.prose p{margin:14px 0}.prose ul{padding-left:24px}
+code,pre{font:14px/1.65 ui-monospace,monospace;background:#eef4f1;color:#174740;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:5px}
+code{padding:2px 6px}pre{padding:16px 20px}
+.proof{border-top:1px solid var(--line);margin-top:44px;padding-top:18px;font-size:13px;color:var(--mute)}
+.proof summary{cursor:pointer;padding-bottom:12px}
+@media(max-width:950px){
+.layout{grid-template-columns:1fr;gap:22px;padding-top:22px}
+.layout aside{position:static;padding:0}
+.layout aside .caption,.layout .railInfo{display:none}
+#spaces{display:flex;overflow:auto;gap:8px;margin-top:0;scrollbar-width:thin}
+.space{width:auto;flex:none;gap:8px;padding:10px 13px;font-size:14px}
+.reading{grid-template-columns:minmax(0,1fr)}.outline{display:none}
+}
+@media(max-width:660px){
+.bar,.layout,.reading{width:92%}.bar{height:64px;gap:10px}.logo{gap:7px;font-size:14px;letter-spacing:1.2px}.logo img{height:30px;width:30px}.brand{font-size:14px;white-space:nowrap;padding-left:10px}
+.account{gap:6px}.access{padding:3px 6px;font-size:12px}
+.layout{padding-top:16px}
+.entry{grid-template-columns:minmax(0,1fr) auto;gap:10px 12px;padding:17px 16px}
+.entry .main{grid-column:span 2}.entry .docLink{font-size:16px}.entry>svg{display:none}
+.properties,.meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px}
+.meta{justify-content:flex-end}.pill{font-size:12px}.scope{max-width:96px}
+.tools{display:grid;grid-template-columns:1fr;gap:9px;margin-top:16px}
+.search input,.filter select{font-size:16px;height:44px}.search svg{top:12px}
+.results{font-size:12px;min-height:55px}.chip{max-width:9em}
+.reading{padding:16px 0 40px}.paper{padding:18px 16px 32px}.crumb{padding-bottom:14px}
+.group{margin-top:24px}.spec{gap:10px;font-size:13px}
+.prose{font-size:15px;line-height:1.9}.prose h2{font-size:19px}
+}
+@media(max-width:460px){#member{display:none}.bar{gap:9px}.logo{font-size:13px}.brand{padding-left:8px}}
+@media(max-width:350px){.logo span{display:none}.line,.group{font-size:12px}.entry{padding:16px 12px}.plain{padding-inline:10px}}
+
+.mobile-space{display:none}
+.mobile-space select{font-size:16px;font-weight:500;color:var(--ink);border:1px solid #ccd9d4;border-radius:10px;height:44px;padding:0 12px;min-width:0;background:#fff;flex:1}
+@media(max-width:950px){
+.paper .mobile-space{display:flex;margin:0 0 20px}
+}
+@media(max-width:770px){
+#spaces{display:none}
+.layout .mobile-space{display:flex;align-items:center;font-size:14px;color:var(--mute);gap:16px}
+.layout{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:460px){
+.logo span{display:none}#member{display:block;max-width:20vw}.bar{gap:8px}.access{font-size:11px}
+}
+@media(max-width:340px){.brand{font-size:13px}.logo img{width:24px;height:24px}}
+.sample{font-size:13px;color:var(--mute)}
+.samples{font-size:14px;background:#153e40;color:#f4faf8;text-align:center;padding:10px 18px;line-height:1.7}
+.samples strong{display:inline-block;margin-right:12px}
+#assignment:not(:empty),#checkIn:not(:empty){display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;background:#e5f1ed;color:#284842;border-radius:10px;margin-top:20px;padding:15px 18px;font-size:14px;line-height:1.6}
+#assignment span{font-size:13px}
+.checkLink{font-weight:600;color:#0c655a;overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:4px}
+#checkIn>div{flex:1 1 260px;min-width:0}#checkIn p{font-size:13px;margin-top:4px}
+.downloadNotice:not(:empty){margin-top:8px;color:var(--green)}
+#checkIn .plain{min-height:40px;color:#0e6357}
+.includeBody{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:6px;min-height:44px;color:var(--ink);font-size:14px;white-space:nowrap;cursor:pointer}
+.includeBody input{accent-color:var(--green);width:16px;height:16px;flex-shrink:0}
+#indexNote{margin:15px 0 0;padding:12px 14px;border-left:3px solid var(--green);background:#e5f2ec;font-size:14px;line-height:1.6}
+.excerpt{color:#465b61;margin:12px 0 0;line-height:1.75;overflow-wrap:anywhere;font-size:14px}
+mark{background:#fff2b7;color:#433412;padding:1px 0;border-radius:2px}
+mark[data-current]{background:#ffda6b;outline:2px solid #d38110}
+.matchBar{position:sticky;top:0;z-index:2;padding:10px 0;background:white;border-bottom:1px solid var(--line);margin-top:18px;display:flex;align-items:center;gap:16px;font-size:14px;color:#456065}
+@media(max-width:740px){
+  .tools{display:grid;grid-template-columns:minmax(0,1fr) auto}
+  .tools .search{grid-column:1/-1}
+  .tools .filter select{min-width:0}
+}
+</style>
+<title>团队知识库 · PANGEA</title>
+
+</head>
+<body><div class="samples"><strong>离线样册</strong>仅含 8 篇演练指南，未连接团队服务。</div>
+<a class="skip" href="#content">跳到正文</a>
+<header>
+  <div class="bar">
+    <a class="logo" href="#" aria-label="回到全部指南"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSI+CjxyZWN0IHdpZHRoPSI0MCIgaGVpZ2h0PSI0MCIgcng9IjEyIiBmaWxsPSIjMGU2NjVmIi8+CjxwYXRoIGQ9Ik04IDEwLjUgMjAgMTVsMTItNC41djE3TDIwIDMyIDggMjcuNXoiIGZpbGw9IiNkNmY2ZTYiLz4KPHBhdGggZD0ibTIwIDE1IDEyLTQuNXYxN0wyMCAzMnoiIGZpbGw9IiM3OGQ5YmIiLz4KPHBhdGggZD0iTTggMTcuMiAyMCAyMmwxMi00LjhNMjAgMjJ2MTAiIHN0cm9rZT0iIzBlNjY1ZiIgc3Ryb2tlLXdpZHRoPSIyLjUiLz4KPHBhdGggZD0ibTEyIDggOC0zIDggMy04IDN6IiBmaWxsPSIjZmZmIi8+PC9zdmc+Cg==" width="36" height="36" alt=""><span>PANGEA</span></a>
+    <div class="brand">团队知识库</div>
+    <div class="account"><span id="member"></span><span class="access">只读</span></div>
+  </div>
+</header>
+<div id="root" aria-busy="true">
+  <noscript>阅读入口需要启用 JavaScript。</noscript>
+  <p class="wait" role="status">正在打开演练资料…</p>
+</div>
+<div id="feedback" aria-live="polite" role="status"></div>
+<template id="library">
+  <div class="layout">
+    <aside aria-label="知识分区">
+      <h2 class="caption">知识目录</h2>
+      <nav id="spaces" aria-label="分类"></nav>
+      <label class="mobile-space">知识分区<select id="section" aria-label="按知识分区浏览"></select></label>
+      <section class="railInfo">
+        <strong id="libraryName"></strong>
+        <span>仅读取团队已发布的最新版。操作复演、投稿和审核请使用工作台。</span>
+      </section>
+    </aside>
+    <main id="content" tabindex="-1">
+      <div class="heading">
+        <h1 id="title">全部指南</h1>
+        <button id="refresh" class="plain">刷新</button>
+      </div>
+      <div id="assignment"></div>
+      <div class="tools">
+        <label class="search">
+          <input id="find" type="search" maxlength="120" spellcheck="false" autocomplete="off" placeholder="搜索标题、专题、型号或固件" aria-label="搜索标题、专题、型号或固件">
+        </label>
+        <label class="filter">
+          <select id="deployment" aria-label="部署形态">
+            <option value="">全部形态</option><option>集中式</option><option>分布式</option><option>通用</option>
+          </select>
+        </label>
+        <label class="includeBody"><input id="fullText" type="checkbox">同时搜正文</label>
+      </div>
+      <div id="indexNote" role="status" hidden></div>
+      <div class="results"><div id="count" aria-live="polite"></div><span id="time"></span></div>
+      <div id="list"></div>
+      <nav id="paginator" aria-label="分页"></nav>
+    </main>
+  </div>
+</template>
+<script>(()=>{var I=["特性知识","硬件与组网","测试工具","公共操作"],oe=e=>e?.category||I[0];var F=(e,t)=>{if(!e)throw Error(t)},se=e=>typeof e=="string"&&e.length<=192&&!/[\x00-\x1f\x7f]/u.test(e),ie=["通用","集中式","分布式"],ce=e=>({digest:e.digest,category:oe(e),topic:e.topic,title:e.title,revision:e.revision,deployment:e.deployment||"通用",model:e.model||"",version:e.version||"",published:e.published}),z=12;function re(e,t=new Set){let c=new Set(e.revoked.map(n=>n.digest)),i=new Map,u=new Map;for(let n of e.releases)i.set(n.scope,n),u.set(n.digest,n);let d=[];for(let n of i.values())if(!c.has(n.digest)&&!t.has(n.digest)){let r=ce(n);F(I.includes(r.category)&&ie.includes(r.deployment),"异常目录分类");let l=[r.category,r.topic,r.title,r.deployment,r.model,r.version].join(" ").toLowerCase();d.push({row:r,words:l})}return d.sort((n,r)=>r.row.published.localeCompare(n.row.published)||n.row.digest.localeCompare(r.row.digest)),{current:n=>{let r=u.get(n);if(!r)return{state:"missing"};let l=i.get(r.scope);return c.has(l.digest)?{state:"retired"}:t.has(l.digest)||t.has(n)&&!c.has(n)?{state:"holding"}:l!==r?{state:c.has(n)?"retired":"replaced",latest:ce(l)}:{state:"current",head:l}},list:({q:n="",category:r="",deployment:l="",topic:o="",page:m=1},g)=>{F(se(n)&&se(o)&&(r===""||I.includes(r))&&(l===""||ie.includes(l))&&Number.isSafeInteger(m)&&m>=1&&m<=1e5,"查询参数错误");let b=n.toLowerCase().trim().split(/\s+/).filter(Boolean);F(b.length<=20,"请缩短关键词");let w=Object.fromEntries(I.map(k=>[k,0])),C=0,q=0,D=[];for(let{row:k,words:ee}of d){if(l&&k.deployment!==l)continue;let te=b.some(R=>!ee.includes(R));if(te){let R=g?.get(k.digest);if(!R||!b.every(ne=>ee.includes(ne)||R.includes(ne)))continue}w[k.category]++,C++,!(r&&r!==k.category||o&&k.topic!==o)&&(q++,D.push(te?{...k,bodyMatch:!0}:k))}let A=Math.max(1,Math.ceil(q/z)),X=Math.min(m,A);return{state:"list",sequence:e.sequence,total:q,counts:w,all:C,page:X,pages:A,limit:z,rows:D.slice((X-1)*z,X*z)}},sequence:e.sequence,active:d.map(n=>n.row.digest)}}function ae(e,t,c){let i=[t.title,t.model,t.topic,t.category,t.version,t.deployment].join(" ").toLowerCase(),u=c.toLowerCase().trim().split(/\s+/).filter(d=>d&&!i.includes(d));for(let d of e.split(/\r?\n/)){let a=d.trim(),f=u.find(g=>a.toLowerCase().includes(g));if(!f)continue;let n=a.replace(/^#{1,6}\s+/,"").replace(/\*\*([^*]+)\*\*|\x60([^\x60]+)\x60/g,"$1$2"),r=n.toLowerCase().includes(f)?n:a,l=r.toLowerCase().indexOf(f),o=Math.max(0,l-30),m=Math.min(r.length,l+Math.max(f.length,80));return(o?"…":"")+r.slice(o,m).toWellFormed()+(m<r.length?"…":"")}return""}var B=[{guide:{digest:"70206e775d2d4eb6ab4a9acd4c90ea77a1afac8882d8021b1bf37f11b8a99494",category:"公共操作",topic:"团队上手",title:"第一次使用团队知识库",revision:1,deployment:"通用",model:"",version:"",published:"2026-12-27T14:06:21.797Z",scope:"70206e775d2d4eb6ab4a9acd4c90ea77a1afac8882d8021b1bf37f11b8a99494"},body:`这是本机独立体验区，三种身份共享一份演练资料。点击右上角身份可核对团队编号。
+
+## 找到适用的版本
+搜索 Xnet 资料准备，选择集中式或分布式。两篇内容展示如何分开整理材料。也可以搜索「版本与停用」查看修订记录。
+
+## 试一次隔离复演
+搜索 item 查看 OpenCode 本轮迁移的写入和清理测试包。搜索 key 查看本轮迁移的只读包。点击「隔离试用」尝试模拟操作。可先阅读「用模拟回显检查操作包」中的练习。
+
+## 试一次协作
+用维护者入口打开「知识管理」，已有一份待审稿。可选择退回并填写意见，再用贡献者入口进入「我的工作台」继续修订。发布后切回阅读者，点击同步。`},{guide:{digest:"d80c7d5e8493c15bd32785750912987f97718ba4b4103deb51e5705f9a6edf86",category:"特性知识",topic:"Xnet 资料准备",title:"分布式资料核对",revision:1,deployment:"分布式",model:"",version:"",published:"2026-12-27T14:06:21.751Z",scope:"d80c7d5e8493c15bd32785750912987f97718ba4b4103deb51e5705f9a6edf86"},body:`本页用于体验知识分类。没有导入内部 Xnet 脚本，不能据此操作设备。
+
+## 整理拓扑
+先列出各节点承担的角色，再分别记录节点接口、链路对端和关联的业务范围。
+
+## 专家提供的资料
+选好对应形态的脚本目录和 Topo。原工程需要的公共封装应保留在工程根目录内。
+
+## 提交前核对
+逐条对照命令、参数、回显与清理行为。缺少证据的操作保留在专家本机。`},{guide:{digest:"e69d84435fb0e0057d452c06542ee9d05131bff78f042852a10c56700ddc5a1c",category:"特性知识",topic:"Xnet 资料准备",title:"集中式资料核对",revision:1,deployment:"集中式",model:"",version:"",published:"2026-12-27T14:06:21.707Z",scope:"e69d84435fb0e0057d452c06542ee9d05131bff78f042852a10c56700ddc5a1c"},body:`本页用于体验知识分类。没有导入内部 Xnet 脚本，不能据此操作设备。
+
+## 整理拓扑
+准备两端阵列、控制器和接口对应关系。涉及交换机时，注明端口对应的物理设备。
+
+## 专家提供的资料
+选好对应形态的脚本目录和 Topo。原工程需要的公共封装应保留在工程根目录内。
+
+## 提交前核对
+逐条对照命令、参数、回显与清理行为。缺少证据的操作保留在专家本机。`},{guide:{digest:"a9579fba828a16e2ac644a773e5610e5949100dcdc47f5d5cdbbfdff4c2ebbf6",category:"测试工具",topic:"隔离复演",title:"用模拟回显检查操作包",revision:1,deployment:"通用",model:"",version:"",published:"2026-12-27T14:06:21.665Z",scope:"a9579fba828a16e2ac644a773e5610e5949100dcdc47f5d5cdbbfdff4c2ebbf6"},body:`## 找到操作
+回知识首页搜索 item，点入操作指南。选择正文旁的「隔离试用」。
+
+## 做一次对照
+在 request.item 填入 part_73，点击「生成第一条命令」。第一条的模拟标准输出填 accepted 73，退出码用 0。第二条恢复操作的退出码改成 7，提交后应提示模拟恢复失败。选择「修改最后一条回显」，把退出码改回 0，重新提交。
+
+## 试一次只读查询
+搜索 key 并打开查询指南。点击「隔离试用」，在 request.key 填入 M2，第一条模拟标准输出填 12，保持退出码 0。应返回值 12。这个操作连接现场时还需要宿主许可。
+
+## 适用范围
+成功只代表这组模拟输入与执行流程兼容。本机没有连接业务设备，复演不会发放真机权限。`},{guide:{digest:"92a4e88480eb42cc4e776d4d855d70ad7b9eb486086df3d32c9a27a6fd9407ea",category:"硬件与组网",topic:"拓扑核对",title:"确认链路两端的身份",revision:1,deployment:"通用",model:"",version:"",published:"2026-12-27T14:06:21.622Z",scope:"92a4e88480eb42cc4e776d4d855d70ad7b9eb486086df3d32c9a27a6fd9407ea"},body:`## 核对方法
+先找到方案里对应的设备和接口，再对照现场两端的唯一标识。单端链路亮起只能说明当前接口有连接。
+
+## 证据不足时
+记录本端口、对端标识和采集时间。只有单端信息时保留为待确认，暂缓涉及对端的操作。`},{guide:{digest:"27ce98ca74c313e488a32636f8c7eb32d9814524aaee2fe10d5a8bd5255c49e6",category:"公共操作",topic:"版本与停用",title:"任务开始前核对版本",revision:2,deployment:"通用",model:"",version:"",published:"2026-12-27T14:06:21.561Z",scope:"27ce98ca74c313e488a32636f8c7eb32d9814524aaee2fe10d5a8bd5255c49e6"},body:`## 开始前
+核对部署形态、型号和固件。点「详情与操作」记录本次使用的版本。
+
+## 看到新版本
+回到核验准备页重新选取。如果本机离线，先恢复团队连接。
+
+## 正在执行时停用
+等待宿主停止后续操作。已经发出的变更仍要核查状态，不能靠停用撤回。未确认归属的对象交由当班维护者处理。`},{guide:{digest:"866f034a6cfa864ad44b04309b2c35d466b9edf30874c1851e711df3aee14e57",category:"特性知识",topic:"按 item 发送条目并返回处理结果，保留原生异常和清理行为。",title:"按 item 发送条目并返回处理结果，保留原生异常和清理行为。 操作指南",revision:1,deployment:"集中式",model:"",version:"",published:"2026-12-27T13:29:46.847Z",scope:"866f034a6cfa864ad44b04309b2c35d466b9edf30874c1851e711df3aee14e57"},body:`# 集中式操作指南
+
+源码按 item 执行 put，返回去除首尾空白的文本；finally 无条件执行 drop。两次调用均为变更，源码没有状态查询，因此仅作离线重放。put 失败后仍执行清理，清理失败按恢复异常处理。
+
+原工程对照通过，仅限隔离复演。
+
+## 使用范围
+
+仅限隔离复演，不能提交给真机。
+
+## 输入
+
+topo.host、request.item
+
+## 命令与回显
+
+#1 topo.host → dispatch put {request.item} [put ×1，前序 start] · change · 完整回执 · argv ["dispatch","put","{request.item}"] · 绑定 {"request.item":{"type":"label"}} · 仅隔离复演，缺少真机变更条件
+  Python 流程 8ae78eea7d8987073737e684ddb7f189f7a79a9bb145ffe61558067ef89fb880 · darwin-arm64-cpython-3.14.6-isolated/1
+#2 topo.host → dispatch drop {request.item} [drop ×1，前序 put，可结束] · change · 完整回执 · argv ["dispatch","drop","{request.item}"] · 绑定 {"request.item":{"type":"label"}} · 按原脚本条件复演清理，不含宿主崩溃恢复 · 仅隔离复演，缺少真机变更条件`},{guide:{digest:"8855818d27d25e642d5ab38e1a145b2f61086cf5eb503ff5e3a67b7869edfde8",category:"特性知识",topic:"使用场景中配置好的共享设备，查询 key 对应的计量记录并返回原值。key 为短字母数字标识。",title:"使用场景中配置好的共享设备，查询 key 对应的计量记录并返回原值。key 为短字母数字标识。 操作指南",revision:1,deployment:"集中式",model:"",version:"",published:"2026-12-27T13:27:15.814Z",scope:"8855818d27d25e642d5ab38e1a145b2f61086cf5eb503ff5e3a67b7869edfde8"},body:`# 集中式操作指南
+
+场景将共享设备配置为 scale；inspect 按 key 查询，去除返回文本首尾空白后保留在 value 中。该调用只查询记录，没有写入或清理。
+
+原工程对照通过。操作包不授予真机权限。
+
+## 使用范围
+
+操作包不含真机权限。执行时由宿主重新核对目标、请求和授权。
+
+## 输入
+
+topo.host、request.key
+
+## 命令与回显
+
+#1 topo.host → meter scale {request.key} [inspect ×1，前序 start，可结束] · query · argv ["meter","scale","{request.key}"]
+  Python 流程 3632cc8bfc423000c8f4d983c21ee99681ad4ee6fb82ff87cebacc558e912b5c · darwin-arm64-cpython-3.14.6-isolated/1`}],p=e=>document.querySelector(e),Z=p("#root"),Q=p("#member"),V=["全部指南","特性知识","硬件与组网","测试工具","公共操作"],h={full:!1,q:"",category:"",topic:"",deployment:"",page:1},ye={全部指南:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",特性知识:"m12 3 9 5-9 5-9-5z M3 12l9 5 9-5 M3 16l9 5 9-5",硬件与组网:"M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4",测试工具:"M8 3h8 M10 3v6L4 19q-1 2 1 2h14q2 0 1-2L14 9V3 M8 14h8",公共操作:"M6 3h9l4 4v14H5V3z M14 3v5h5 M9 12h6 M9 16h5",search:"M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0zM16 16l5 5",next:"m9 5 7 7-7 7",back:"M20 12H4m7-7-7 7 7 7",refresh:"M20 5v5h-5 M4 19v-5h5 M20 10a8 8 0 0 0-15-2 M4 14a8 8 0 0 0 15 2",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2 M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"};function U(e){let t=document.createElementNS("http://www.w3.org/2000/svg","svg");t.setAttribute("viewBox","0 0 24 24"),t.setAttribute("aria-hidden","true");let c=document.createElementNS(t.namespaceURI,"path");return c.setAttribute("d",ye[e]),t.append(c),t}function s(e,t,...c){let i=document.createElement(e);return t&&(i.className=t),i.append(...c),i}function y(e,t,c="plain",i){let u=s("button",c,e);return i&&u.prepend(U(i)),u.addEventListener("click",t),u}function J(e,t,c=""){let i=s("a",c,e);return i.href="#guide/"+t,i}var pe=e=>new Intl.DateTimeFormat("zh-CN",{year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(e)),G=()=>new Date().toLocaleTimeString("zh-CN",{hour12:!1,hour:"2-digit",minute:"2-digit"}),Y=()=>location.hash.match(/^#guide\/([a-f0-9]{64})$/)?.[1]||"",H,O,E=0,T,L="",$,le,ue=0,S=0,x=[];function j(e){let t=p("#feedback");clearTimeout(le),t.textContent=e,le=setTimeout(()=>{t.textContent=""},2500)}function N(e,...t){O=e,Z.replaceChildren(...t),Z.setAttribute("aria-busy","false"),L="",x=[],document.title="团队知识库 · PANGEA"}function P(){location.hash?location.hash="":(Object.assign(h,{q:"",category:"",deployment:"",topic:"",page:1}),v())}p(".logo").onclick=e=>{e.preventDefault(),Object.assign(h,{q:"",category:"",deployment:"",topic:"",page:1}),S=0,P()};p(".skip").onclick=e=>{e.preventDefault(),p("#content")?.focus()};function M(e){Object.assign(h,{page:1},e),S=0,v()}function fe(e){Object.assign(h,{q:"",topic:e.topic,category:e.category,page:1,deployment:""}),S=0,location.hash?P():v()}function ge(){M({full:!1,q:"",category:"",topic:"",deployment:""})}function ve(e){let t=O!=="list";t&&(N("list",p("#library").content.cloneNode(!0)),p("#refresh").prepend(U("refresh")),p("#refresh").onclick=()=>v({manual:!0}),p("#section").onchange=o=>M({category:o.target.value,topic:""}),p(".search").prepend(U("search")),p("#fullText").onchange=o=>M({full:o.target.checked,q:p("#find").value.trim()}),p("#deployment").onchange=o=>M({deployment:o.target.value}),p("#find").oninput=o=>{if(clearTimeout(H),o.isComposing)return;let m=h.q=o.target.value.trim();h.page=1,clearTimeout($),T?.abort(),E++,$=setTimeout(()=>M({q:m}),240)},p("#find").onkeydown=o=>{o.key==="Enter"&&!o.isComposing&&M({q:o.target.value.trim()})}),document.activeElement!==p("#find")&&(p("#find").value=h.q),p("#deployment").value=h.deployment,p("#fullText").checked=h.full,p("#find").placeholder=h.full?"搜索标题、型号、回显或正文":"搜索标题、专题、型号或固件";let c=p("#indexNote"),i=e.fulltext;c.hidden=!i||i.stage==="ready",c.hidden||(c.textContent=i.refresh?"目录刚刚更新，正在重新核对正文。暂时只显示目录匹配。":i.stage==="loading"?"正在核对正文 "+i.done+" / "+i.total+"，暂时只显示目录匹配。":i.stage==="capacity"?"当前资料超过正文检索容量，仅列出目录匹配。请联系管理员分库。":"部分正文暂时无法核对，仅列出目录匹配。请刷新或联系维护者。",i.stage==="loading"&&(H=setTimeout(()=>v(),900))),p("#title").textContent=h.category||V[0],p("#time").textContent="核对于 "+G(),p("#libraryName").textContent=e.name;let u=i&&i.stage!=="ready";p("#count").replaceChildren(...u?["目录匹配 "]:[],s("b","",String(e.total)),u?" 篇":" 篇指南"),h.topic&&p("#count").append(y(h.topic+" ×",()=>M({topic:""}),"chip"));let d=p("#assignment"),a=e.assignment;d.replaceChildren(),a&&d.append(s("span","","团队接入核对"),J(a.title+" · R"+a.revision,a.digest,"checkLink"));let f=p("#spaces"),n=p("#section");n.replaceChildren(...V.map((o,m)=>new Option(o+"  ("+(m?e.counts[o]:e.all)+")",m?o:""))),n.value=h.category,f.replaceChildren(...V.map((o,m)=>{let g=m?o:"",b=y(o,()=>M({category:g,topic:""}),"space",o);return b.append(s("span","qty",String(m?e.counts[o]:e.all))),h.category===g&&b.setAttribute("aria-current","page"),b}));let r=p("#list");if(r.replaceChildren(...e.rows.map(o=>{let m=y(o.topic,()=>fe(o),"subject");m.title="查看专题 · "+o.topic;let g=[o.model,o.version].filter(Boolean).join(" · "),b=s("div","line",s("span","",o.category),m),w=J(o.title,o.digest,"docLink");w.onclick=()=>{S=window.scrollY};let C=s("div","main",w,b);if(o.bodyMatch&&o.excerpt){let A=s("p","excerpt",o.excerpt);me(A),C.append(A)}let q=s("div","properties",s("span","pill d"+["通用","集中式","分布式"].indexOf(o.deployment),o.deployment));g&&q.append(s("span","scope",g));let D=s("div","meta",s("b","","R"+o.revision),s("time","",pe(o.published)));return s("article","entry",C,q,D,U("next"))})),i?.stage!=="loading"&&(h.page=e.page),!e.rows.length){let o=h.q||h.topic||h.category||h.deployment;i?.stage==="loading"?r.append(s("div","empty","正在搜索已发布的正文…")):r.append(s("div","empty",s("h2","",o?"没有符合条件的指南":"还没有已发布的指南"),o?y("清空筛选",ge,"primary"):s("p","","团队发布后，刷新即可看到。")))}let l=p("#paginator");if(l.replaceChildren(),e.pages>1){let o=b=>{M({page:b}),window.scrollTo(0,0)},m=y("上一页",()=>o(e.page-1)),g=y("下一页",()=>o(e.page+1));m.disabled=e.page===1,g.disabled=e.page===e.pages,l.append(m,s("span","",e.page+" / "+e.pages),g)}t&&window.scrollTo(0,S)}function _(e,t,c=[]){Q.textContent="";let i=s("main","empty message",s("h1","",e),s("p","",t),s("div","actions",...c));i.id="content",i.tabIndex=-1,N("status",i)}function we(e){if(location.protocol!=="https:")return j("演练页无法分享内网链接");let t=location.origin+"/#guide/"+e.digest;if(!navigator.clipboard?.writeText)return j("请复制地址栏中的版本链接");navigator.clipboard.writeText(t).then(()=>j("版本链接已复制"),()=>j("请复制地址栏中的版本链接"))}function K(e,t){let c=t.split(/(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*)/gu);for(let[i,u]of c.entries()){if(i%2===0){e.append(u);continue}let d=u[0]==="`";e.append(s(d?"code":"strong","",u.slice(d?1:2,d?-1:-2)))}return e}function xe(e,t){let c=s("div","prose"),i=[],u=[],d=!1,a,f=()=>{i.length&&(c.append(K(s("p",""),i.join(`
+`))),i=[])};for(let n of e.split(/\r?\n/))if(/^\s*\x60{3}/.test(n))f(),a=null,d&&(c.append(s("pre","",u.join(`
+`))),u=[]),d=!d;else if(d)u.push(n);else if(/^\s*[-*+]\s+/.test(n))f(),a||(a=s("ul",""),c.append(a)),a.append(K(s("li",""),n.replace(/^\s*[-*+]\s+/,"")));else{a=null;let r=/^(#{1,6})\s+(.+)$/.exec(n);if(r){f();let l=K(s(r[1].length<3?"h2":"h3",""),r[2].trim());c.append(l);let o=y(l.textContent,()=>l.scrollIntoView({block:"start"}),"anchor");x.push({node:l,target:o}),t.append(o)}else n.trim()?i.push(n):f()}return f(),d&&c.append(s("pre","",u.join(`
+`))),c}function he(){if(!x.length)return;let e=x[0];for(let t of x)if(t.node.getBoundingClientRect().top<=136)e=t;else break;for(let{target:t}of x)t.classList.toggle("here",t===e.target)}window.addEventListener("scroll",he,{passive:!0});function de(e,t){let c=p("#checkIn");if(!c||c.dataset.round===(e.checkIn||""))return;c.replaceChildren();let i=c.dataset.round=e.checkIn||"";if(!i)return;let u=s("p","","仅下载本次接入状态、时间、版本和批次代号。管理员能核对账号。请自行交回，不会自动上传。"),d=s("div","downloadNotice");d.setAttribute("role","status");let a=y("下载接入回执",async()=>{if(!(L!==t||document.hidden)){a.disabled=!0;try{let f=await be({digest:t,receipt:i},AbortSignal.timeout(15e3));if(L!==t||document.hidden||!c.isConnected||c.dataset.round!==i)return;let n=f.receipt;if(n.round!==i||n.digest!==t||n.status!=="opened")throw Error();let r=URL.createObjectURL(new Blob([JSON.stringify(n,null,2)+`
+`],{type:"application/json"})),l=s("a","");l.href=r,l.download="seat-"+crypto.randomUUID()+".json",l.click(),setTimeout(()=>URL.revokeObjectURL(r),3e4),d.textContent="已请求下载，请将 seat- 开头的文件交给管理员。"}catch(f){if(f.http===403){W(),v();return}if(f.http===409){j("名册、批次或指南已变化，请重新核对"),v();return}d.textContent="下载失败，请确认网络和证书后重试。"}finally{a.disabled=!1}}},"plain");c.append(s("div","",s("strong","","团队接入核对"),u,d),a)}function me(e){if(!h.full||!h.q)return[];let t=h.q.trim().split(/\s+/).filter(Boolean).sort((a,f)=>f.length-a.length);if(!t.length||t.length>20)return[];let c=new RegExp(t.map(a=>a.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|"),"giu"),i=document.createTreeWalker(e,NodeFilter.SHOW_TEXT),u=[],d=[];for(let a=i.nextNode();a;a=i.nextNode())u.push(a);for(let a of u){let f=a.textContent,n=0,r=document.createDocumentFragment();for(let l of f.matchAll(c)){let o=s("mark","",l[0]);if(r.append(f.slice(n,l.index),o),d.push(o),n=l.index+l[0].length,d.length>=60)break}if(n&&(r.append(f.slice(n)),a.replaceWith(r)),d.length>=60)break}return d}function ke(e){let t=e.guide;if(e.state==="same"&&Y()===L){de(e,L),p("#checked").textContent="已核对 · "+G();return}let c=s("main","paper");c.id="content",c.tabIndex=-1;let i=s("aside","outline"),u=s("div","crumb",y("返回目录",P,"plain","back"),location.protocol==="https:"?y("复制版本链接",()=>we(t),"plain","link"):s("span","sample","仅演练资料")),d=s("div","group",s("span","",t.category),y(t.topic,()=>fe(t),"subject")),a=s("div","spec",s("span","pill d"+["通用","集中式","分布式"].indexOf(t.deployment),t.deployment));for(let g of[t.model,t.version,"R"+t.revision,pe(t.published)])g&&a.append(s("span","",g));c.append(u,d,s("h1","",t.title),a);let f=s("span","","已核对 · "+G());f.id="checked";let n=s("nav","anchors");i.append(s("h2","caption","本篇目录"),n,s("div","railInfo",s("strong","","当前为只读视图"),s("span","","执行前请在 Desktop 核对版本、硬件和授权。"),f)),N("guide",s("div","reading",c,i));let r=s("section","");r.id="checkIn";let l=xe(e.body,n);c.append(r,l);let o=me(l);if(o.length){let g=0,b=o.length===60?"已标出前 60 处":"正文匹配 "+o.length+" 处",w=y("定位首处",()=>{o.forEach(C=>C.removeAttribute("data-current")),o[g].dataset.current="yes",o[g].scrollIntoView({block:"center"}),w.textContent=o.length===1?"再次定位":g+1+" / "+o.length+" · 下一处",g=(g+1)%o.length},"plain");l.before(s("div","matchBar",b,w))}if(de(e,t.digest),x.length||n.append(s("span","",t.topic)),x.length){let g=s("select","",new Option("跳转到章节…",""),...x.map(({node:b},w)=>new Option(b.textContent,String(w))));g.setAttribute("aria-label","本篇目录"),g.onchange=()=>{g.value!==""&&(x[Number(g.value)].target.click(),g.value="")},p(".spec").after(s("div","mobile-space",g))}let m=s("details","proof",s("summary","","版本摘要"),s("code","",t.digest));c.append(m),L=t.digest,document.title=t.title+" · PANGEA",window.scrollTo(0,0),he()}var Me=re({releases:B.map(e=>e.guide),sequence:1,revoked:[]});async function be(e){if(!e.digest){if(e.q?.trim().split(/\s+/).length>20)throw Object.assign(Error(),{http:400});let i=e.full&&e.q?.trim(),u=i?new Map(B.map(a=>[a.guide.digest,a.body.toLowerCase()])):void 0,d=Me.list(e,u);for(let a of d.rows)a.bodyMatch&&(a.excerpt=ae(B.find(f=>f.guide.digest===a.digest).body,a,e.q));return{...d,name:"团队知识库本机演练",member:"体验者",...i?{fulltext:{stage:"ready",done:u.size,total:u.size}}:{}}}let c=B.find(i=>i.guide.digest===e.digest);return c?{...c,member:"体验者",state:e.known?"same":"current"}:{state:"missing",member:"体验者"}}async function v({manual:e=!1,poll:t=!1}={}){if(document.hidden)return;clearTimeout($),clearTimeout(H),T?.abort();let c=++E,i=Y(),u=i&&L===i&&t,d=i?{digest:i,...u?{known:!0}:{}}:{...h};!u&&(i||O==="guide")&&N("waiting",s("p","wait","正在核对版本…")),Z.setAttribute("aria-busy","true");let a=T=new AbortController,f=setTimeout(()=>a.abort(),15e3);try{let n=await be(d,a.signal);if(c!==E||i!==Y()||document.hidden)return;if(n.state==="list")ve(n);else if(n.state==="current"||n.state==="same")ke(n);else{let r=[y("返回目录",P)];n.latest&&r.push(J("查看 R"+n.latest.revision+" 新版",n.latest.digest,"primary")),_({holding:"正在核对停用申请",retired:"此版本已停用",replaced:"已有更新版本",missing:"找不到这篇指南"}[n.state]||"暂时无法阅读",n.state==="holding"?"这篇指南暂时无法阅读。请稍后重试，或联系维护者确认。":n.latest?"请重新核对适用条件和新版本内容。":"请返回目录，查找当前可用的指南。",r)}Q.textContent=n.member,ue=Date.now(),e&&n.fulltext?.stage!=="loading"&&j("已重新核对团队目录")}catch(n){if(c!==E||document.hidden)return;let r=n.http===403,l=n.http===400;_(r?"当前证书没有阅读权限":l?"请缩短关键词":"无法核对团队知识库",r?"请核对浏览器使用的成员证书与当前团队名册。":l?"请使用不超过 20 个关键词。":"请确认内网连接和个人证书有效。恢复连接后可重新核对。",[y(l?"清空筛选":"重新核对",l?ge:()=>v(),"primary")])}finally{clearTimeout(f),c===E&&(Z.setAttribute("aria-busy","false"),T=null)}}function W(){clearTimeout(H),E++,clearTimeout($),T?.abort(),T=null,O==="list"&&(S=window.scrollY),Q.textContent="",N("paused",s("p","wait","重新进入时核对访问权限…"))}window.addEventListener("hashchange",()=>v());window.addEventListener("pagehide",W);window.addEventListener("pageshow",e=>{e.persisted&&v()});document.addEventListener("visibilitychange",()=>{document.hidden?W():v()});window.addEventListener("offline",()=>{W(),_("连接已断开","恢复连接后可重新核对。",[y("重新核对",()=>v(),"primary")])});window.addEventListener("online",()=>v());setInterval(()=>{document.hidden||T||!["guide","list"].includes(O)||Date.now()-ue<29e3||(O==="list"&&p("#find").value.trim()!==h.q&&(p("#find").value=h.q),v({poll:!0}))},3e3);v();})();
+</script></body>
+</html>

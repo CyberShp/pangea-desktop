@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="book.svg" type="image/svg+xml">
+<link rel="stylesheet" href="reader.css">
+<title>团队知识库 · PANGEA</title>
+<script src="reader.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#content">跳到正文</a>
+<header>
+  <div class="bar">
+    <a class="logo" href="#" aria-label="回到全部指南"><img src="book.svg" width="36" height="36" alt=""><span>PANGEA</span></a>
+    <div class="brand">团队知识库</div>
+    <div class="account"><span id="member"></span><span class="access">只读</span></div>
+  </div>
+</header>
+<div id="root" aria-busy="true">
+  <noscript>阅读入口需要启用 JavaScript。</noscript>
+  <p class="wait" role="status">正在核对成员证书与团队目录…</p>
+</div>
+<div id="feedback" aria-live="polite" role="status"></div>
+<template id="library">
+  <div class="layout">
+    <aside aria-label="知识分区">
+      <h2 class="caption">知识目录</h2>
+      <nav id="spaces" aria-label="分类"></nav>
+      <label class="mobile-space">知识分区<select id="section" aria-label="按知识分区浏览"></select></label>
+      <section class="railInfo">
+        <strong id="libraryName"></strong>
+        <span>仅读取团队已发布的最新版。操作复演、投稿和审核请使用工作台。</span>
+      </section>
+    </aside>
+    <main id="content" tabindex="-1">
+      <div class="heading">
+        <h1 id="title">全部指南</h1>
+        <button id="refresh" class="plain">刷新</button>
+      </div>
+      <div id="assignment"></div>
+      <div class="tools">
+        <label class="search">
+          <input id="find" type="search" maxlength="120" spellcheck="false" autocomplete="off" placeholder="搜索标题、专题、型号或固件" aria-label="搜索标题、专题、型号或固件">
+        </label>
+        <label class="filter">
+          <select id="deployment" aria-label="部署形态">
+            <option value="">全部形态</option><option>集中式</option><option>分布式</option><option>通用</option>
+          </select>
+        </label>
+        <label class="includeBody"><input id="fullText" type="checkbox">同时搜正文</label>
+      </div>
+      <div id="indexNote" role="status" hidden></div>
+      <div class="results"><div id="count" aria-live="polite"></div><span id="time"></span></div>
+      <div id="list"></div>
+      <nav id="paginator" aria-label="分页"></nav>
+    </main>
+  </div>
+</template>
+</body>
+</html>
