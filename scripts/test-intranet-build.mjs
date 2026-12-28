@@ -1,0 +1,198 @@
+// Real, isolated DSH processes and authenticated Companion routes. Only the
+// pushed record and CI platform are fixtures. Never borrow the workbench.
+import { randomUUID, createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import assert from 'node:assert/strict'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { boot } from '../rc4/native/boot.mjs'
+import { isolatedEnvironment } from '../rc4/native/isolation.mjs'
+import { browserCookie } from '../rc4/native/probe.mjs'
+
+const kit = resolve(import.meta.dirname, '../examples/intranet-build')
+const [, , phase, instance] = process.argv
+const scope = { run_id: 'analysis-one', task_id: 'injection-A', build_id: 'bundle-one' }
+const other = { ...scope, run_id: 'analysis-two', task_id: 'injection-B' }
+const scopeRows = [scope, other]
+const testInstance = /^build-demo-[a-f0-9-]{36}$/
+if (!phase) {
+  const name = 'build-demo-' + randomUUID()
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'build-jobs-')))
+  try {
+    process.env.PANGEA_RC4_INSTANCE_ROOT = root
+    for (const step of ['skill', 'restart', 'mcp-restart', 'agent']) {
+      const child = spawnSync(process.execPath, [import.meta.filename, step, name], { stdio: 'inherit', timeout: 65000 })
+      assert.equal(child.status, 0, step)
+    }
+    console.log('Build integration passed', name)
+  } finally { rmSync(root, { recursive:true, force:true, maxRetries:3 }) }
+} else {
+  assert.match(instance, testInstance)
+  const env = isolatedEnvironment(instance, true)
+  const base = join(env.PANGEA_DATA_ROOT, '.pangea')
+  const mcpState = join(env.HOME, 'demo-mcp')
+  if (phase === 'skill') {
+    cpSync(join(kit, 'skill/company-build'), join(env.DSH_HOME, 'skills/company-build'), { recursive: true, errorOnExist: true, force: false })
+    const date = new Date().toISOString()
+    const put = (dir, name, value) => {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, name), JSON.stringify(value), { flag: 'wx' })
+    }
+    for (const { run_id, task_id } of scopeRows) {
+      put(join(base, 'fault-injection', run_id, task_id), 'task.json', {
+        run_id, id: task_id, name: '演示打桩 ' + task_id, created_at: date, updated_at: date,
+        status: 'pushed', case_keys: ['sample'], cases: [{ case_key: 'sample', title: '演示用例' }],
+        repositories: [], verification: [], result_saved: true,
+      })
+    }
+    put(join(base, 'fault-injection-builds', scope.build_id), 'build.json', {
+      id: scope.build_id, status: 'pushed', created_at: date, updated_at: date,
+      items: scopeRows.map(({run_id, task_id}) => ({run_id, task_id})),
+      repositories: [{ repo_id: 'demo', remote_branch: 'qa/demo', commit: '1'.repeat(40), pushed: true }],
+    })
+  }
+  function nextDelivery(buildId, single = false) {
+    const b = JSON.parse(readFileSync(join(base, 'fault-injection-builds', 'bundle-one', 'build.json'), 'utf8'))
+    b.id = buildId
+    b.created_at = b.updated_at = new Date().toISOString()
+    if (single) b.items = b.items.slice(0, 1)
+    const dest = join(base, 'fault-injection-builds', b.id)
+    mkdirSync(dest)
+    writeFileSync(join(dest, 'build.json'), JSON.stringify(b), { flag: 'wx' })
+  }
+  if (phase === 'agent') nextDelivery('bundle-agent', true)
+  const host = await boot({ instance, acp: true })
+  try {
+    if (phase === 'mcp-restart' || phase === 'agent') {
+      for (const row of scopeRows) row.build_id = 'bundle-two'
+    }
+    const origin = new URL(host.entry).origin
+    const cookie = await browserCookie(host.entry)
+    const ctx = host.ctx
+    assert.ok(ctx.tools.get('pangea_intranet_build'))
+    const api = async (query, selected = scope) => {
+      const url = new URL('/api/pangea-companion/fault-injection', origin)
+      const args = { data_root: env.PANGEA_DATA_ROOT, ...selected, ...query }
+      if (!args.action) url.search = new URLSearchParams(args)
+      const res = await fetch(url, { method: args.action ? 'POST' : 'GET',
+        headers: { cookie, origin, 'content-type': 'application/json' },
+        body: args.action ? JSON.stringify(args) : undefined, signal: AbortSignal.timeout(15000) })
+      const data = await res.json()
+      assert.equal(res.status, 200, data.error)
+      return data
+    }
+    async function config(kind) {
+      for (let n = 0; n < 50; n++) {
+        const cfg = await api({ view: 'pipeline-config' })
+        const descriptor = cfg.providers.find(row => row.kind === kind)
+        if (descriptor) return { descriptor, ...cfg }
+        await sleep(150)
+      }
+      throw new Error('Missing provider ' + kind)
+    }
+    async function bind(kind) {
+      const { descriptor, revision } = await config(kind)
+      const tools = Object.fromEntries(['start','status','artifacts','cancel'].map(k => [k, kind === 'mcp' ? 'build_' + k : k]))
+      const binding = { provider_id: descriptor.id, tools, poll_seconds: 5, timeout_minutes: 5, allow_agent: false }
+      assert.ok((await api({ action: 'pipeline-check', binding, revision })).compatible)
+      return (await api({ action: 'pipeline-bind', binding, revision })).revision
+    }
+    const history = async () => (await api({ view: 'pipeline-jobs' })).jobs
+    const start = async (revision, request_id = '') => {
+      const { job } = await api({ action: 'pipeline-start', request_id, revision })
+      assert.equal(job.state, 'queued', job.message)
+      assert.ok(job.job_id.startsWith('demo-'))
+      return job
+    }
+    async function restored(kind) {
+      const { binding, descriptor } = await config(kind)
+      assert.equal(binding.provider_id, descriptor.id)
+      for (let i = 0; i < 42; i++) {
+        const [job] = await history()
+        if (job.state === 'succeeded') {
+          assert.equal(job.registered, true)
+          for (const selected of scopeRows) {
+            const { detail } = await api({ view: 'pipeline' }, selected)
+            assert.equal(detail.auto_job_id, job.job_id)
+            assert.equal(detail.package_id, job.artifacts[0].package_id)
+            const dir = kind === 'mcp' ? mcpState : join(env.DSH_HOME, 'pangea-build-state', 'company-build')
+            const bytes = readFileSync(join(dir, job.artifacts[0].artifact_ref))
+            assert.equal(detail.package_sha256, createHash('sha256').update(bytes).digest('hex'))
+          }
+          console.log(kind, 'background recovery, both Runs and actual package digest verified')
+          return job
+        }
+        assert.ok(['running','queued'].includes(job.state), job.message)
+        await sleep(500)
+      }
+      throw new Error('No background recovery for ' + kind)
+    }
+    if (phase === 'skill') {
+      await start(await bind('skill'))
+      console.log('Skill submitted, stopping host before first poll')
+    } else if (phase === 'restart') {
+      const job = await restored('skill')
+      let saved
+      for await (const value of ctx.connectors.watchServers(AbortSignal.timeout(5000))) { saved = value; break }
+      await ctx.connectors.saveServer({ name: 'company-ci', transport: 'stdio', command: env.PANGEA_PYTHON,
+        args: ['-I', '-B', join(kit, 'mcp/server.py'), '--state-dir', mcpState],
+        env: [], cwd: '', headers: [], url: '', auth: 'none', token: '', clientId: '', scope: '' }, saved.revision)
+      nextDelivery('bundle-two')
+      for (const row of scopeRows) row.build_id = 'bundle-two'
+      await start(await bind('mcp'))
+      console.log('MCP submitted, stopping host before first poll')
+    } else if (phase === 'mcp-restart') {
+      const job = await restored('mcp')
+      const { revision } = await config('mcp')
+      const again = await start(revision, job.request_id)
+      const result = await api({ action: 'pipeline-cancel', request_id: again.request_id })
+      assert.equal(result.job.state, 'cancelled')
+      assert.deepEqual((await history()).map(j => j.state), ['cancelled','succeeded'])
+      assert.equal((await api({view:'pipeline'})).detail.auto_job_id, job.job_id)
+      console.log('Cancelled new attempt without losing previous package or history')
+      const workspace = (await ctx.workspaceController.create({ path: env.PANGEA_WORKSPACE_ROOT })).workspace
+      const sessionId = workspace.sessionIds[0]
+      assert.ok(sessionId)
+      // Synthetic task ownership, actual native tool registry and DSH session.
+      writeFileSync(join(env.DSH_HOME, 'dsh-pangea-companion', 'tasks-v1.json'), JSON.stringify({
+        version:1, tasks: { demo: { run_id:scope.run_id, workspace:env.PANGEA_WORKSPACE_ROOT,
+          data_root:env.PANGEA_DATA_ROOT, conversations:[{ session_id:sessionId, kind:'assistant' }] } }
+      }), { flag:'wx' })
+    } else {
+      const { binding, revision } = await config('mcp')
+      const workspace = (await ctx.workspaceController.create({ path: env.PANGEA_WORKSPACE_ROOT })).workspace
+      const agent = ctx.agents.get(workspace.sessionIds[0]) ?? (await ctx.agents.resume({ resumeSessionId: workspace.sessionIds[0] })).agent
+      assert.ok(agent)
+      const execute = async (action, build_id = 'bundle-agent') => (await ctx.tools.execute({
+        agent, signal:AbortSignal.timeout(10000), calls:[{ type:'tool-call', id:randomUUID(),
+          name:'pangea_intranet_build', arguments:JSON.stringify({ action, build_id }) }],
+      })).results[0].result
+      assert.equal((await execute('start')).isError, true)
+      await api({ action:'pipeline-bind', revision, binding:{...binding,allow_agent:true} })
+      assert.equal((await execute('start', scope.build_id)).isError, true)
+      assert.ok((await execute('list')).value.builds.some(item => item.build_id === 'bundle-agent'))
+      assert.equal((await execute('status')).value.state, 'not_started')
+      const first = await execute('start')
+      assert.equal(first.value?.state, 'queued', first.error?.message)
+      assert.equal((await execute('start')).value.job_id, first.value.job_id)
+      assert.equal((await execute('status')).value.job_id, first.value.job_id)
+      const single = {...scope, build_id:'bundle-agent'}
+      const [queued] = (await api({view:'pipeline-jobs'},single)).jobs
+      for (let i=0; i<2; i++) await api({ action:'pipeline-refresh', request_id:queued.request_id }, single)
+      assert.equal((await execute('status')).value.registered, true)
+      nextDelivery('bundle-skill-agent', true)
+      await bind('skill')
+      const skill = await config('skill')
+      await api({ action:'pipeline-bind', revision:skill.revision, binding:{...skill.binding,allow_agent:true} })
+      const skillScope = { ...scope, build_id:'bundle-skill-agent' }
+      const fromSkill = await execute('start', skillScope.build_id)
+      assert.equal(fromSkill.value?.state, 'queued', fromSkill.error?.message)
+      const [job] = (await api({view:'pipeline-jobs'},skillScope)).jobs
+      for (let i=0; i<2; i++) await api({ action:'pipeline-refresh', request_id:job.request_id }, skillScope)
+      assert.equal((await execute('status', skillScope.build_id)).value.registered, true)
+      console.log('Discussion tool denied before consent and for cross-Run builds, submitted once and tracked through registration')
+    }
+  } finally { await host.stop() }
+}

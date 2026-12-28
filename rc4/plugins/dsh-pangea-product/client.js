@@ -291,7 +291,9 @@ window.__ModuleLoader__.load({
         skills && ready && h('details', { className:'ext-register' }, h('summary', null, '注册完整目录包'),
           info('将完整的「技能名/SKILL.md」和配套脚本放入以下任一目录，点击刷新即可注册。覆盖率查询需要在个人目录安装完整的 coverage-query 包。'),
           view.locations?.personal && info('个人目录 · ' + view.locations.personal),
-          view.locations?.project && info('项目目录 · ' + view.locations.project + '/skills')),
+          view.locations?.project && info('项目目录 · ' + view.locations.project + '/skills'),
+          view.locations?.build && info('自动化构建只接受下方目录内的可信技能包。请将包含 SKILL.md、pangea.json 和 scripts 的完整目录放入此处，刷新后在构建设置中绑定。'),
+          view.locations?.build && info('构建技能目录 · ' + view.locations.build)),
         !skills && servers && view.ssh && h(SshPanel,{selection:view.ssh,pending,refresh,revision:view}),
         skills && ready ? card(bar(
           title('已安装技能', '在会话中输入 / 调用单文件技能。可分别为外部分析和真机核验授权。'),

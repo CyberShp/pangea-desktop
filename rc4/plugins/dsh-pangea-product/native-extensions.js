@@ -1,5 +1,5 @@
 import { bindLiveSkillGrants } from 'dsh-pangea-companion/skill-library'
-import { ExtensionError, skillRows, writeSkill } from './native-skills.js'
+import { ExtensionError, rootPath, skillRows, writeSkill } from './native-skills.js'
 import z from '@deepseek-ai/schemastery'
 import { fingerprint } from './analysis-extensions.js'
 import { sshPatch, sshSelection } from './ssh-extension.js'
@@ -66,7 +66,7 @@ export function forwardingReason({ name, raw, state, inherited }) {
     ? '' : '地址含认证信息、查询参数或不支持的协议'
 }
 
-async function mcpRows(ctx, signal) {
+export async function mcpRows(ctx, signal) {
   const servers = await connectorRows(ctx, signal)
   const liveServers = await ctx.mcpManager.list()
   if (!Array.isArray(servers) || !Array.isArray(liveServers) ||
@@ -196,7 +196,7 @@ export function apply(ctx) {
         ({ kind, id: eligible || managed || required ? id : undefined, name, description, enabled, eligible, authorized, state, toolCount, managed, verification, source, required, reason }))
       // Only the Skills page needs the user-managed package locations.
       const locations = view === 'skills'
-        ? { personal:process.env.PANGEA_LOCAL_SKILLS_ROOT, project:process.env.PANGEA_DATA_ROOT } : undefined
+        ? { personal:process.env.PANGEA_LOCAL_SKILLS_ROOT, project:process.env.PANGEA_DATA_ROOT, build:await rootPath().catch(() => undefined) } : undefined
       res.end(JSON.stringify({ entries: safe, locations, unavailable, revision: policy.revision, ssh: sshSelection(policy.value) }))
     } catch (error) {
       res.statusCode = error instanceof ExtensionError ? error.status : 500

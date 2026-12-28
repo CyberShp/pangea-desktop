@@ -1,0 +1,12 @@
+{
+  "name": "company-build",
+  "version": "1.0.0",
+  "capability": "build",
+  "protocol": "pangea-build-v1",
+  "actions": {
+    "start": "scripts/start.py",
+    "status": "scripts/status.py",
+    "artifacts": "scripts/artifacts.py",
+    "cancel": "scripts/cancel.py"
+  }
+}

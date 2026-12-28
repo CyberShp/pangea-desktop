@@ -6,7 +6,7 @@ import { bindSsh, sshSelection } from './ssh-extension.js'
 const approved = new WeakMap()
 export const fingerprint = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
-export async function prepareAnalysisExtensions(savedSelection = undefined, ctx, { required, onOmit } = {}) {
+export async function prepareAnalysisExtensions(savedSelection = undefined, ctx, { required, onOmit } = {}, buildGuard) {
   const { readCatalog } = await import('./native-extensions.js')
   const { entries, policy, unavailable } = await readCatalog(ctx)
   if (unavailable.mcp && (savedSelection === undefined ? policy.value.requiredMcp : required)?.length) {
@@ -14,6 +14,17 @@ export async function prepareAnalysisExtensions(savedSelection = undefined, ctx,
   }
   for (const reason of Object.values(unavailable)) onOmit?.(reason + '本次分析跳过该扩展，请注明缺失的实测证据。')
   const allowed = savedSelection === undefined ? null : new Set(Array.isArray(savedSelection) ? savedSelection : [])
+  // ACP forwards a whole server and cannot remove just its build tools.
+  if (buildGuard && entries.some(row => row.kind === 'mcp' && row.authorized)) {
+    let ready = true
+    try { await buildGuard.refresh() } catch { ready = false }
+    for (const row of entries) {
+      if (row.kind === 'mcp' && (!ready || buildGuard.reserved(row.name))) {
+        row.authorized = false
+        row.reason = ready ? '该服务已绑定自动化构建' : '无法核对构建权限'
+      }
+    }
+  }
   const selected = entries.filter(row => row.authorized && (!allowed || allowed.has(row.id)))
   const ssh = sshSelection(policy.value)
   const sshId = fingerprint(['ssh',ssh.environmentId,ssh.environmentUpdatedAt])
@@ -47,7 +58,7 @@ export async function prepareAnalysisExtensions(savedSelection = undefined, ctx,
   const selection = selected.map(row => row.id)
   if (gateway) selection.push(sshId)
   const handle = Object.freeze({ selection: Object.freeze(selection), required: Object.freeze([...mandatory]), prompt })
-  approved.set(handle, { ctx, servers: structuredClone(servers), gateway, onOmit })
+  approved.set(handle, { ctx, servers: structuredClone(servers), gateway, onOmit, buildGuard })
   return handle
 }
 
@@ -76,7 +87,8 @@ export function analysisMcpServers(handle, capabilities) {
   for (const { id, name, server, generation, connectedAt } of binding.servers) {
     const valid = grants.includes(id) && active.has(id) && active.get(id) === generation &&
       connected.has(name) && connected.get(name) === connectedAt
-    const reason = !valid ? '授权、配置或连接已变化' :
+    const reason = binding.buildGuard?.reserved(name) ? '该服务已绑定自动化构建' :
+      !valid ? '授权、配置或连接已变化' :
       server.transport === 'streamable-http' && capabilities?.http !== true ? '执行器不支持 HTTP MCP' : ''
     if (reason) {
       if (handle.required.includes(id)) throw new Error('分析必需的 MCP ' + name + ' 无法加载，' + reason + '。')
@@ -90,7 +102,7 @@ export function analysisMcpServers(handle, capabilities) {
   return result.concat(ssh)
 }
 
-function currentRows(ctx) {
+export function currentRows(ctx) {
   // Connectors contributes profile rows through mcpManager.register(), not
   // mcpManager.config.servers. Re-read the same public ConfigEditor view as
   // Connectors at dispatch, including row provenance and its active fiber.

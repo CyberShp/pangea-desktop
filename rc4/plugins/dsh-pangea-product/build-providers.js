@@ -1,0 +1,171 @@
+import { fingerprint, currentRows } from './analysis-extensions.js'
+import { mcpRows } from './native-extensions.js'
+import { buildSkills, executeSkill } from './build-skill.js'
+
+const actions = new Set(['start', 'status', 'artifacts', 'cancel'])
+const object = value => value && typeof value === 'object' && !Array.isArray(value)
+const check = ok => { if (!ok) throw new Error('构建接入未授权或配置已变化。') }
+const limit = 256 * 1024
+const blocked = '此工具已绑定自动化构建，请通过构建入口操作。'
+
+function json(value) {
+  check(object(value))
+  const text = JSON.stringify(value)
+  check(Buffer.byteLength(text) <= limit)
+  return text
+}
+
+async function bounded(signal, operation) {
+  signal.throwIfAborted()
+  let abort
+  const cancelled = new Promise((_, reject) => {
+    abort = () => reject(new Error('构建接入已超时或取消。'))
+    signal.addEventListener('abort', abort, { once: true })
+  })
+  try { return await Promise.race([operation(), cancelled]) }
+  finally { signal.removeEventListener('abort', abort) }
+}
+
+// Only profile rows owned by Connectors, currently mounted by DSH. A build
+// grant never forwards headers, credential templates or a command to an Agent.
+// The UI selects the suffix of the DSH public name, never a raw wire command.
+function mcpProviders(ctx, rows) {
+  const active = currentRows(ctx)
+  const live = ctx.mcpManager.list()
+  const available = ctx.tools.getAll()
+  const result = []
+  for (const row of rows) {
+    const { name, server } = row
+    if (!row.enabled || !active.has(row.id) || server?.serverName !== name || server.toolLoading === 'on-demand' ||
+        !/^[A-Za-z0-9_-]{1,32}$/.test(name) || /^(ssh|liveverify)$/i.test(name)) continue
+    const peer = live.find(s => s.name === name && s.configured && s.status.state === 'connected')
+    if (!peer || peer.status.connectedAt !== row.connectedAt) continue
+    const prefix = 'mcp__' + name + '__'
+    const defs = available.filter(tool => tool.name.startsWith(prefix) &&
+      tool.output?.schema?.properties?.structuredContent && typeof tool.execute === 'function')
+    // Prefixes can overlap when a server name contains "__". Never let an
+    // ambiguous namespace or a loader stand in for an individual MCP tool.
+    if (!defs.length || defs.length !== peer.status.toolCount || defs.length > 512 ||
+        defs.some(tool => live.some(s => s.name !== name && tool.name.startsWith('mcp__' + s.name + '__')))) continue
+    const mapped = new Map(defs.map(tool => [tool.name.slice(prefix.length), tool]))
+    const tools = [...mapped.keys()].sort()
+    const id = fingerprint(['build-mcp-v1', row.id, tools.map(key => {
+      const tool = mapped.get(key)
+      return [key, tool.description, tool.parameters, tool.output.schema]
+    })])
+    result.push({ descriptor: { kind: 'mcp', id, name, tools }, mapped })
+  }
+  return result
+}
+
+async function providers(ctx) {
+  const signal = AbortSignal.timeout(5000)
+  const [skills, servers] = await Promise.all([
+    bounded(signal, () => buildSkills(ctx, signal)).catch(() => []),
+    bounded(signal, async () => mcpProviders(ctx, await mcpRows(ctx, signal))).catch(() => []),
+  ])
+  return [...skills, ...servers].map(item => item.descriptor)
+}
+
+async function invoke(ctx, guard, request) {
+  const { provider_id, tool, action, input, signal: caller } = request
+  const signal = AbortSignal.any([AbortSignal.timeout(30000), ...(caller ? [caller] : [])])
+  check(actions.has(action) && typeof provider_id === 'string' && /^[a-f0-9]{64}$/.test(provider_id) &&
+    typeof tool === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(tool))
+  const agentStart = request.agent === true && action === 'start'
+  const payload = json(input)
+  const authorize = async () => {
+    const rows = await bounded(signal, guard.refresh)
+    const match = rows.find(row => row.provider_id === provider_id && row.tools[action] === tool)
+    check(match && (!agentStart || match.allow_agent === true))
+    return match
+  }
+  const binding = await authorize()
+  const matches = ({ descriptor }) => descriptor.id === provider_id && descriptor.name === binding.provider &&
+    descriptor.kind === binding.kind && descriptor.tools.includes(tool)
+  let result
+  if (binding.kind === 'skill') {
+    const bundle = (await bounded(signal, () => buildSkills(ctx, signal, binding.provider))).find(matches)
+    check(bundle && tool === action && (!agentStart || bundle.modelInvocable))
+    result = await executeSkill(bundle, action, payload, signal, authorize)
+  } else {
+    const rows = await bounded(signal, () => mcpRows(ctx, signal))
+    await authorize()
+    const provider = mcpProviders(ctx, rows).find(matches)
+    const definition = provider?.mapped.get(tool)
+    check(definition && ctx.tools.get(definition.name) === definition)
+    const reply = await bounded(signal, () => definition.execute(JSON.parse(payload), { signal }))
+    check(!reply?.isError)
+    result = reply.structuredContent
+  }
+  signal.throwIfAborted()
+  return JSON.parse(json(result))
+}
+
+export function installBuildProviders(ctx) {
+  let epoch = 0
+  let bindings = []
+  // Keep bound MCP schemas out of the model's inherited tool declarations.
+  // The dispatch check below also covers stale steps and local overrides.
+  const masks = new Map()
+  let denied = new Set()
+  const release = agent => {
+    const dispose = masks.get(agent)
+    masks.delete(agent)
+    dispose?.()
+  }
+  const attach = agent => {
+    if (denied.size && !masks.has(agent)) {
+      masks.set(agent, agent.ctx.tools.restrict({ deny: [...denied] }))
+    }
+  }
+  const set = rows => {
+    check(Array.isArray(rows) && rows.every(row => ['skill', 'mcp'].includes(row?.kind) &&
+      typeof row.provider === 'string' && object(row.tools)))
+    bindings = structuredClone(rows)
+    epoch++
+    const names = new Set(rows.filter(row => row.kind === 'mcp').flatMap(row =>
+      Object.values(row.tools).map(tool => 'mcp__' + row.provider + '__' + tool)))
+    if (names.size === denied.size && [...names].every(name => denied.has(name))) return
+    for (const agent of masks.keys()) release(agent)
+    denied = names
+    for (const agent of ctx.agents.list()) attach(agent)
+  }
+  const guard = {
+    async refresh() {
+      const snapshot = epoch
+      const rows = await bounded(AbortSignal.timeout(5000), () => ctx.serial('pangea/build-guard'))
+      if (snapshot === epoch) set(rows)
+      return bindings
+    },
+    reserved: name => bindings.some(row => row.kind === 'mcp' && row.provider === name),
+  }
+  ctx.on('agent/created', async ({ agent }) => {
+    try { await guard.refresh() } catch { /* Dispatch remains guarded when the store is unavailable. */ }
+    attach(agent)
+  }, { global: true })
+  ctx.on('agent/disposed', ({ agent }) => release(agent), { global: true })
+  ctx.effect(() => () => { for (const agent of masks.keys()) release(agent) })
+  ctx.on('pangea/build-guard-changed', set)
+  ctx.on('pangea/build-providers', () => providers(ctx))
+  ctx.on('pangea/build-invoke', async request => {
+    try { return await invoke(ctx, guard, request) }
+    catch {
+      // No stdout, stderr, SDK diagnostics, URLs or credential references.
+      throw new Error('构建接入未返回有效回执，请核对配置及平台状态。')
+    }
+  })
+  // Native model calls pass through DSH dispatch. Only the trusted host
+  // bridge above can call a reserved definition directly after authorization.
+  ctx.on('tools/execute', async (exec, next) => {
+    if (!exec.name.startsWith('mcp__')) return next()
+    let message
+    try {
+      await guard.refresh()
+      if (denied.has(exec.name)) message = blocked
+    } catch { message = '暂时无法核对构建工具权限。' }
+    if (message) return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+    return next()
+  })
+  return guard
+}
