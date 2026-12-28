@@ -34,7 +34,7 @@ npm run check:entry
 npm run typecheck
 (cd rc4/windows/manager && GO111MODULE=off go test ./...)
 node --test test/release-fresh.test.mjs test/release-version-check.test.mjs test/windows-receipt.test.mjs \
-  rc4/native/tests/stage.test.mjs rc4/native/tests/installed-update.test.mjs
+  rc4/native/tests/stage.test.mjs rc4/native/tests/installed-update.test.mjs rc4/native/tests/installed-update-menu.test.mjs
 npm run package:win -- --cache "$root/downloads" --out "$root/release-output"
 node scripts/rc4-inputs.mjs
 git diff --exit-code

@@ -85,6 +85,13 @@ module.exports = async ({web, win, sleep, step, home, until, errors, counts}) =>
   if (process.platform==='win32') {
     assert.match(updateText,/选择更新源/)
     assert.match(updateText,/检查更新/)
+    assert.match(updateText,/导入更新包/)
+    assert.match(updateText,/HTTPS/)
+    await click('[data-pangea-update-state=installed] .settings-update-actions button:nth-child(2)')
+    await wait('[data-pangea-update-state=installed] input[type=url]')
+    const sources = await js('document.querySelector(".settings-content").innerText')
+    assert.match(sources,/恢复默认内网源/)
+    assert.match(sources,/选择共享目录清单/)
   }
   await shot('installed-updates')
   step('project-switcher')

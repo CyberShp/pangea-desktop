@@ -1,5 +1,5 @@
 // The stable launcher is outside the job owned by a version's PANGEA.exe.
-// It is the sole writer of current.json. No command accepts an install path.
+// It is the sole writer of current.json. Setup supplies both paths for the first installation.
 package main
 
 import (
@@ -159,16 +159,15 @@ func (l layout) save(s state) error {
 	if !s.valid() {
 		return invalid
 	}
-	bytes, _ := json.Marshal(s)
+	bytes, _ := json.Marshal(installation{s, l.root, l.data})
 	return atomicWrite(filepath.Join(l.root, "current.json"), strings.NewReader(string(bytes)))
 }
 func (l layout) load() (state, error) {
-	var s state
-	bytes, e := small(filepath.Join(l.root, "current.json"))
+	bound, s, e := readInstallation(l.root, l)
 	if e != nil {
-		return s, e
+		return state{}, e
 	}
-	if json.Unmarshal(bytes, &s) != nil || !s.valid() {
+	if !bound.same(l) {
 		return state{}, invalid
 	}
 	return s, nil

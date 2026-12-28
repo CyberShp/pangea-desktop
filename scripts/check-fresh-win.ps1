@@ -53,10 +53,11 @@ function Read-State {
   return $State
 }
 
-function Install-Candidate {
-  Invoke-Program $Setup '/S'
+function Install-Candidate([string]$Options = '/S') {
+  Invoke-Program $Setup $Options
   $Entry = Get-ItemProperty -LiteralPath $Key
   if ($Entry.DisplayVersion -cne $Version -or $Entry.UninstallString.Trim('"') -ne $Uninstaller -or
+      $Entry.InstallLocation -ne $Root -or $Entry.DataLocation -ne $Data -or
       -not (Test-Path -LiteralPath $Uninstaller -PathType Leaf)) {
     throw 'Invalid per-user uninstall entry.'
   }
@@ -68,6 +69,7 @@ function Install-Candidate {
   }
   & (Join-Path $PSScriptRoot 'start-acp-dev.ps1') -PackageDirectory $Root -WhatIf
   $State = Read-State
+  if ($State.program -ne $Root -or $State.data -ne $Data) { throw 'Launcher and installer disagree about the paths.' }
   if (-not $State.pending -or $State.pending -ceq $State.active -or $State.trying) { throw 'No distinct pending version.' }
   return $State
 }
@@ -128,6 +130,12 @@ $SelfTestLog = Invoke-Workbench '--check' '--self-test'
 
 # Run the exact installer over the installed version, then make only the new
 # candidate unbootable. The launcher must select the known-good ID by itself.
+# Reproduce the 5.0.0 location records (only InstallLocation was registered).
+$LegacyState = Read-State
+$LegacyState.PSObject.Properties.Remove('program')
+$LegacyState.PSObject.Properties.Remove('data')
+$LegacyState | ConvertTo-Json | Set-Content -LiteralPath $StateFile -Encoding utf8NoBOM
+Remove-ItemProperty -LiteralPath $Key -Name DataLocation
 $Repair = Install-Candidate
 if ($Repair.active -cne $First.pending) { throw 'Setup replaced the active version before the trial.' }
 $CandidateNode = Join-Path $Root "versions/$($Repair.pending)/rc4/node/bin/node.exe"
@@ -135,22 +143,54 @@ Rename-Item -LiteralPath $CandidateNode -NewName 'node.exe.disabled'
 Confirm-Activation $First.pending $false
 Confirm-Data
 
-Invoke-Program $Uninstaller '/S'
-$Deadline = [DateTime]::UtcNow.AddSeconds(90)
-do {
-  $Remaining = @((@($Root, $Key) + $Links) | Where-Object { Test-Path -LiteralPath $_ })
-  if (-not $Remaining.Count) { break }
-  Start-Sleep -Milliseconds 300
-} while ([DateTime]::UtcNow -lt $Deadline)
-if ($Remaining.Count) { throw "Uninstall left application files or entries: $Remaining" }
-Confirm-Data
+function Uninstall-Candidate {
+  Invoke-Program $Uninstaller '/S'
+  $Deadline = [DateTime]::UtcNow.AddSeconds(90)
+  do {
+    $Remaining = @((@($Root, $Key) + $Links) | Where-Object { Test-Path -LiteralPath $_ })
+    if (-not $Remaining.Count) { break }
+    Start-Sleep -Milliseconds 300
+  } while ([DateTime]::UtcNow -lt $Deadline)
+  if ($Remaining.Count) { throw "Uninstall left application files or entries: $Remaining" }
+  Confirm-Data
+}
+Uninstall-Candidate
 Write-Host 'Verified removal of program, shortcuts and uninstall entry with workbench retained.'
 
 $Reinstall = Install-Candidate
 if ($Reinstall.active) { throw 'Reinstall reused an old program directory.' }
 Confirm-Activation $Reinstall.pending $false
 Confirm-Data
-$Node = Join-Path $Root "versions/$($Reinstall.pending)/rc4/node/bin/node.exe"
+Uninstall-Candidate
+
+# A real release appends its signed proof after Windows acceptance. Check that
+# this NSIS build also runs with a trailing block, without using a signing key.
+$DefaultMarker = $Marker
+$Overlay = Join-Path $PackageDirectory 'offline-proof-smoke.exe'
+Copy-Item -LiteralPath $Setup -Destination $Overlay -ErrorAction Stop
+[IO.File]::AppendAllText($Overlay, ('x' * 1500) + 'PANGEA-OFFLINE-1', [Text.Encoding]::ASCII)
+$Setup = $Overlay
+$Root = Join-Path $Local '自选 程序'
+$Data = Join-Path $env:RUNNER_TEMP 'PANGEA 工作数据'
+$Launcher = Join-Path $Root 'PANGEA.exe'
+$Uninstaller = Join-Path $Root 'Uninstall.exe'
+$StateFile = Join-Path $Root 'current.json'
+if ((Test-Path -LiteralPath $Root) -or (Test-Path -LiteralPath $Data)) { throw 'Custom test directories must be new.' }
+$Custom = Install-Candidate ('/S /DATA="' + $Data + '" /D=' + $Root)
+Confirm-Activation $Custom.pending $true
+$Workbench = Join-Path $Data 'instances/workbench'
+$Marker = Join-Path $Workbench 'work/pangea-data/custom-ci.txt'
+New-Item -ItemType File -Path $Marker -Value $Token | Out-Null
+$CustomRepair = Install-Candidate
+Confirm-Activation $CustomRepair.pending $false
+Confirm-Data
+Uninstall-Candidate
+$CustomReinstall = Install-Candidate
+Confirm-Activation $CustomReinstall.pending $false
+Confirm-Data
+if ((Get-Content -LiteralPath $DefaultMarker -Raw) -cne $Token) { throw 'The original workbench changed.' }
+Write-Host 'Verified custom paths and original workbench across repair, removal and reinstallation.'
+$Node = Join-Path $Root "versions/$($CustomReinstall.pending)/rc4/node/bin/node.exe"
 $Lock = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../rc4/components.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 & $Node (Join-Path $PSScriptRoot 'check-fresh-events.mjs') $SelfTestLog $Receipt $Hash $Lock.dsh
 if ($LASTEXITCODE -ne 0) { throw 'Windows receipt validation failed. See the event check above.' }

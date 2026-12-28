@@ -12,7 +12,7 @@ import (
 func TestMain(m *testing.M) {
 	if proof := os.Getenv("PANGEA_TEST_PROOF"); proof != "" && filepath.Base(os.Args[0]) == "PANGEA.exe" {
 		token := os.Getenv("PANGEA_BOOT_TOKEN")
-		if token == "" || len(os.Args) != 2 {
+		if token == "" || len(os.Args) != 2 || os.Getenv("PANGEA_INSTALLED_DATA") != os.Getenv("PANGEA_TEST_DATA") {
 			os.Exit(99)
 		}
 		if proof != "absent" {
@@ -43,6 +43,7 @@ func TestRunVersionChecksReceiptEvenOnFastExit(t *testing.T) {
 	must(t, os.Remove(path))
 	must(t, os.WriteFile(path, binary, 0700))
 	t.Setenv("PANGEA_TEST_DATA", l.data)
+	t.Setenv("PANGEA_INSTALLED_DATA", "wrong-inherited-value")
 	for _, test := range []struct {
 		proof, mode string
 		calls, code int

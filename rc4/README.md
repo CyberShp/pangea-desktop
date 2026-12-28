@@ -1,6 +1,6 @@
 # PANGEA Desktop 5.0.0 全新安装与构建
 
-DSH 0.3.0-rc.5 和独立 ACP 是唯一产品组合。目录名 rc4 和旧脚本别名继续可用，所有入口使用同一份宿主锁。Windows 成品不包含旧版导入器。工作台只在首次启动创建数据，以后打开同一工作目录。测试实例与日常工作台分开。
+DSH 0.3.0-rc.5 和独立 ACP 是唯一产品组合。目录名 rc4 和旧脚本别名继续可用，所有入口使用同一份宿主锁。Windows 应用版可导入带签名清单的 Setup.exe。工作台只在首次启动创建数据，以后打开同一工作目录。测试实例与日常工作台分开。
 
 ## 隔离目录
 
@@ -40,6 +40,6 @@ npm run package:win -- --cache "$PWD/../artifacts/downloads" --out "$PWD/../arti
 
 推送到 langgraph 会触发 [GitHub Actions](../.github/workflows/release.yml)。Ubuntu 按提交号检出三个组件，验证源码与依赖版本后打包。Windows 2025 在一次性环境安装并启动成品，验证同版本修复失败回退和卸载重装，检查宿主、界面安全策略、分析结果和原任务恢复。可下载 windows-setup-x64 和 windows-setup-receipt 核对同一份 Setup.exe 的 SHA-256。普通推送和手动 test 只产出 CI 文件。
 
-正式发布时，在 Actions 选择对应工作流和 langgraph 分支，手动选择 release，填写与 package.json 一致且未发布的 x.y.z 版本。验收通过后，发布作业复查分支与成品摘要，使用仓库密钥 PANGEA_UPDATE_PRIVATE_KEY_B64 和 PANGEA_UPDATE_KEY_PASSPHRASE 为清单生成 Ed25519 签名。独立验签使用 [固定公钥](../build/pangea-update-public-key.pem)。此签名只认证下载清单，不是 Windows 可执行文件的 Authenticode 签名。
+正式发布时，在 Actions 选择对应工作流和 langgraph 分支，手动选择 release，填写与 package.json 一致且未发布的 x.y.z 版本。验收通过后，发布作业复查分支与成品摘要，使用仓库密钥 PANGEA_UPDATE_PRIVATE_KEY_B64 和 PANGEA_UPDATE_KEY_PASSPHRASE 为清单生成 Ed25519 签名。独立验签使用 [固定公钥](../build/pangea-update-public-key.pem)。先对经过 Windows 验收的安装程序生成签名清单，将清单和签名附在同一文件末尾，供单文件离线导入。再对包含该信息的完整 EXE 生成外置签名清单和 SHA-256。发布前验证两份签名、两个摘要及原始安装程序与验收记录的一致性。Windows Authenticode 需要单独配置。
 
-新建草稿的四个远端文件摘要均须与本地相同，随后才公开。发生失败时先核对运行日志中的草稿 ID、标签与分支提交，流水线不会覆盖已有版本。每版只发布一个安装程序，附带校验值、清单与签名。
+新建草稿的五个远端文件摘要均须与本地相同，随后才公开。发生失败时先核对运行日志中的草稿 ID、标签与分支提交，流水线不会覆盖已有版本。每版只发布一个安装程序，附带校验值、清单、签名和 `installed-latest.json`。按[内网部署说明](windows/README.md#内网发布)上传。

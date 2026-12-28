@@ -5,6 +5,7 @@
       "node",
       "electron"
     ],
+    "allowImportingTsExtensions": true,
     "noEmit": true
   },
   "include": [

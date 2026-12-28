@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { UpdateAdmission } from '../../plugins/dsh-pangea-product/update-admission.js'
-import { checkRelease, newerVersion, savedSource, stageRelease } from '../../../src/main/installed-update.ts'
+import { checkInstaller, checkRelease, DEFAULT_UPDATE_SOURCE, newerVersion, savedSource, stageRelease } from '../../../src/main/installed-update.ts'
 import { requestUpdate, reserveUpdate } from '../installed-update.mjs'
 
 function fixture(t) {
@@ -35,7 +35,7 @@ function fixture(t) {
   }
   publish()
   const check = (current='5.9.1')=>checkRelease(home,source,current,key)
-  return {home,root,share,target,name,version,source,packet,release,publish,check}
+  return {home,root,share,target,name,version,source,packet,release,publish,check,key}
 }
 
 test('mounted share: only a signed newer installed build is staged, cache can be used on retry',async t=>{
@@ -171,4 +171,167 @@ test('share with missing signature or installer identifies the unavailable file 
   unlinkSync(join(share,name))
   await assert.rejects(stageRelease(home,candidate,()=>{}),/Setup-5[.]10[.]0-x64[.]exe/)
   assert.equal(existsSync(join(home,'updates','pending.json')),false)
+})
+
+function onlineFixture(t) {
+  const local=fixture(t)
+  const {home,version,packet,source,name,key}=local
+  const calls=[]
+  const fetcher=async(input,init)=>{
+    const url=new URL(input)
+    const path=url.searchParams.get('path') ?? url.pathname.slice(1)
+    calls.push({url,path,range:new Headers(init.headers).get('range')})
+    assert.equal(init.redirect,'manual')
+    assert.equal(init.credentials,'omit')
+    switch (path) {
+      case 'stable/installed-latest.json':
+        // Untrusted fields in this index must never control the destination.
+        return Response.json({version,full_url:'https://wrong.invalid/',manifest_url:'../release.json'})
+      case 'stable/'+version+'/release.json': return new Response(readFileSync(source))
+      case 'stable/'+version+'/release.json.sig': return new Response(readFileSync(source+'.sig'))
+      case 'stable/'+version+'/'+name: return new Response(packet)
+      default: throw new Error('unexpected route')
+    }
+  }
+  const online=(url=DEFAULT_UPDATE_SOURCE,get=fetcher,remember=true)=>checkRelease(home,url,'5.0.0',key,get,remember)
+  return {...local,online,fetcher,calls}
+}
+
+test('installed HTTPS: resolve query paths and ordinary URLs only under the selected origin; verify and reuse cache',async t=>{
+  const {home,target,name,version,calls,online,fetcher,packet}=onlineFixture(t)
+  const candidate=await online()
+  assert.equal(await savedSource(home),DEFAULT_UPDATE_SOURCE)
+  assert.equal(calls.length,3)
+  await stageRelease(home,candidate,()=>{},fetcher)
+  assert.deepEqual(readFileSync(join(target,name)),packet)
+  assert.equal(calls.length,4)
+  const root='stable/'+version+'/'
+  assert.deepEqual(calls.map(x=>x.path),['stable/installed-latest.json',root+'release.json',root+'release.json.sig',root+name])
+  assert.ok(calls.every(({url})=>url.origin==='https://pangea.rnd.huawei.com' && url.pathname==='/api/tools/27/files/download'))
+  await stageRelease(home,candidate,()=>{},fetcher)
+  assert.equal(calls.length,4)
+  const source='https://download.example:8443/stable/installed-latest.json'
+  const other=await online(source,fetcher,false)
+  assert.equal(other.file,'https://download.example:8443/'+root+name)
+  assert.equal(await savedSource(home),DEFAULT_UPDATE_SOURCE)
+  await online(source)
+  assert.equal(await savedSource(home),source)
+})
+
+test('HTTPS: reject insecure destinations, index traversal, bad signatures and mismatches before committing the source',async t=>{
+  const {home,source,check,online,version,fetcher,calls,publish}=onlineFixture(t)
+  await check()
+  for (const url of ['http://test/update.json','https://u:p@test/update.json','https://test/update.json#frag',
+    'https://test/d?path=../update.json','https://test/d?path=a.json&path=b.json','https://test/d?path=a%5Cupdate.json']) {
+    await assert.rejects(online(url),/HTTPS/)
+  }
+  assert.equal(calls.length,0)
+  const invalid = (body)=>online(undefined,async()=>body)
+  await assert.rejects(invalid(Response.json({version:'../'+version})),/版本/)
+  await assert.rejects(invalid(new Response('x'.repeat(65537))),/过大/)
+  await assert.rejects(invalid(new Response('not json')),/有效的 JSON/)
+  await assert.rejects(invalid(new Response('missing',{status:404})),/HTTP 404/)
+  await assert.rejects(invalid(Response.redirect('https://wrong.invalid/index.json')),/同源/)
+  await assert.rejects(invalid(Response.redirect('http://pangea.rnd.huawei.com/index.json')),/同源/)
+  let redirects=0
+  await assert.rejects(online(undefined,async()=>{
+    redirects++
+    return Response.redirect(DEFAULT_UPDATE_SOURCE)
+  }),/重定向次数/)
+  assert.equal(redirects,6)
+  const changed=async(input,init)=>input===DEFAULT_UPDATE_SOURCE
+    ? new Response(null,{status:302,headers:{location:'/stable/installed-latest.json'}})
+    : fetcher(input,init)
+  const candidate=await online(undefined,changed,false)
+  assert.equal(candidate.version,version)
+  writeFileSync(source+'.sig','bogus')
+  await assert.rejects(online(),/签名/)
+  publish({version:'6.0.0',package:{name:'PANGEA-Desktop-Setup-6.0.0-x64.exe',size:1,sha256:'0'.repeat(64)}})
+  await assert.rejects(online(),/版本不一致/)
+  assert.equal(await savedSource(home),source)
+})
+
+test('interrupted HTTPS update resumes from the signed payload offset and verifies the whole file',async t=>{
+  const {home,target,name,online,packet}=onlineFixture(t)
+  const candidate=await online()
+  const start=71537
+  const interrupted=async()=>new Response(packet.subarray(0,start))
+  await assert.rejects(stageRelease(home,candidate,()=>{},interrupted),/未完成/)
+  assert.equal(existsSync(join(target,name)),false)
+  assert.equal(existsSync(join(target,'release.json')),false)
+  const resume=async(_url,init)=>{
+    assert.equal(new Headers(init.headers).get('range'),'bytes='+start+'-')
+    return new Response(packet.subarray(start),{status:206,headers:{
+      'Content-Range':'bytes '+start+'-'+(packet.length-1)+'/'+packet.length,
+      'Content-Length':String(packet.length-start)
+    }})
+  }
+  const seen=[]
+  await stageRelease(home,candidate,x=>seen.push(x),resume)
+  assert.equal(seen[0],start/packet.length)
+  assert.equal(seen.at(-1),1)
+  assert.deepEqual(readFileSync(join(target,name)),packet)
+  assert.deepEqual(readdirSync(target).sort(),[name,'release.json','release.json.sig'].sort())
+})
+
+test('resuming: never append unrelated bytes, retry without Range on 416 and replace on full 200',async t=>{
+  for(const fallback of [200,416]) {
+    const {home,target,name,online,packet}=onlineFixture(t)
+    const candidate=await online()
+    await assert.rejects(stageRelease(home,candidate,()=>{},async()=>new Response('corrupt')),/未完成/)
+    const wrong=async()=>new Response('abc',{status:206,headers:{'Content-Range':'bytes 1-3/4'}})
+    await assert.rejects(stageRelease(home,candidate,()=>{},wrong),/续传范围/)
+    const cross=async()=>Response.redirect('https://wrong.invalid/setup.exe')
+    await assert.rejects(stageRelease(home,candidate,()=>{},cross),/同源/)
+    assert.equal(existsSync(join(target,name)),false)
+    const ranges=[]
+    await stageRelease(home,candidate,()=>{},async(_url,init)=>{
+      const range=new Headers(init.headers).get('range')
+      ranges.push(range)
+      if(range && fallback===416) return new Response(null,{status:416})
+      return new Response(packet)
+    })
+    assert.deepEqual(ranges,fallback===416?['bytes=7-',null]:['bytes=7-'])
+    assert.deepEqual(readFileSync(join(target,name)),packet)
+  }
+})
+
+test('corrupt resumed prefix is rejected and cleared; a linked partial file cannot be overwritten',async t=>{
+  const {home,target,name,share,online,packet,fetcher}=onlineFixture(t)
+  const candidate=await online()
+  await assert.rejects(stageRelease(home,candidate,()=>{},async()=>new Response('bad')),/未完成/)
+  await assert.rejects(stageRelease(home,candidate,()=>{},async()=>new Response(packet.subarray(3),{
+    status:206,headers:{'Content-Range':'bytes 3-'+(packet.length-1)+'/'+packet.length}
+  })),/校验失败/)
+  assert.deepEqual(readdirSync(target),[])
+  const link=join(target,'.download-'+candidate.packet.sha256)
+  const external=join(share,'external')
+  writeFileSync(external,'keep')
+  linkSync(external,link)
+  await assert.rejects(stageRelease(home,candidate,()=>{},fetcher),/链接/)
+  assert.equal(readFileSync(external,'utf8'),'keep')
+  unlinkSync(link)
+  await stageRelease(home,candidate,()=>{},fetcher)
+  assert.deepEqual(readFileSync(join(target,name)),packet)
+})
+
+test('import a Setup with signed sidecars, preserve HTTPS selection and always verify the actual selection',async t=>{
+  const {home,target,name,share,online,packet,key,source,version}=onlineFixture(t)
+  await online()
+  const file=join(share,name)
+  const select=()=>checkInstaller(file,'5.0.0',key)
+  const candidate=await select()
+  assert.equal(await checkInstaller(file,version,key),null)
+  await stageRelease(home,candidate,()=>{})
+  assert.deepEqual(readFileSync(join(target,name)),packet)
+  const other=join(share,'other.exe')
+  writeFileSync(other,packet)
+  await assert.rejects(checkInstaller(other,'5.0.0',key),/文件名/)
+  writeFileSync(file,Buffer.alloc(packet.length,0x42))
+  await assert.rejects(stageRelease(home,await select(),()=>{}),/校验失败/)
+  writeFileSync(source+'.sig','bad')
+  await assert.rejects(select(),/签名/)
+  unlinkSync(source+'.sig')
+  await assert.rejects(select(),/release[.]json[.]sig/)
+  assert.equal(await savedSource(home),DEFAULT_UPDATE_SOURCE)
 })

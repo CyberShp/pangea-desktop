@@ -258,6 +258,9 @@ def installer(tree, hashes, output):
                 out.write(tree/item,'PANGEA/'+item)
         with zipfile.ZipFile(archive) as packed:
             check(len(packed.infolist())==1+len(hashes),'Archive count mismatch')
+            # Round each extracted file up to a 4 KiB cluster. Setup must also
+            # have room for its temporary archive and the launcher/uninstaller.
+            unpacked = sum((f.file_size + 4095) // 4096 * 4096 for f in packed.infolist())
             for item,digest in hashes.items():
                 check(hashlib.sha256(packed.read('PANGEA/'+item)).hexdigest()==digest,'Archive hash mismatch: '+item)
         key = base64.b64encode((DESKTOP / 'build/pangea-update-public-key.pem').read_bytes()).decode('ascii')
@@ -267,6 +270,8 @@ def installer(tree, hashes, output):
             GO111MODULE='off', GOOS='windows', GOARCH='amd64', CGO_ENABLED='0', GOPROXY='off', GOTOOLCHAIN='local')
         run(WIN,'makensis','-WX','-DVERSION='+version,'-DOUTPUT='+str(target),
             '-DICON='+str(DESKTOP/'build/icon.ico'),'-DMANAGER='+str(manager),
+            '-DPROGRAM_MB='+str((unpacked + 2 * manager.stat().st_size) // 1048576 + 8),
+            '-DTEMP_MB='+str((archive.stat().st_size + manager.stat().st_size) // 1048576 + 4),
             '-DPAYLOAD='+str(archive),'setup.nsi')
         check(archive.stat().st_size < target.stat().st_size < 2**31, 'Unexpected installer size')
     receipt = sha(target)+'  '+name+'\n'

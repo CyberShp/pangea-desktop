@@ -4,7 +4,7 @@ import { join, relative, isAbsolute, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { showPrecisionDialog } from './runtime/precision-dialog'
-import { installUpdateMenu } from './installed-update-menu'
+import { installUpdateMenu, validUpdateAction } from './installed-update-menu'
 import { raiseWindowWithoutStealingFocus } from './window-raise'
 
 const nativeRoot = realpathSync.native(join(import.meta.dirname, '..', '..'))
@@ -211,10 +211,10 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
   if(check) return finish(evidence,0)
   if (product && !check) {
     const update = installUpdateMenu(win,nativeRoot,home)
-    if (update) ipcMain.handle('pangea:check-installed', (event,choose) => {
+    if (update) ipcMain.handle('pangea:check-installed', (event,action,url) => {
       if (event.sender!==web || event.senderFrame!==web.mainFrame ||
-          new URL(web.mainFrame.url).origin!==origin || typeof choose!=='boolean') return
-      return update(choose)
+          new URL(web.mainFrame.url).origin!==origin || !validUpdateAction(action,url)) return
+      return update(action,url)
     })
   }
   process.send?.(evidence)

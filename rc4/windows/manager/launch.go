@@ -21,7 +21,7 @@ func (l layout) runVersion(id, mode string, onReady func() error) (int, error) {
 	defer os.Remove(marker)
 	cmd := exec.Command(filepath.Join(l.dir(id), "PANGEA.exe"), mode)
 	cmd.Dir = l.dir(id)
-	cmd.Env = append(os.Environ(), "PANGEA_BOOT_TOKEN="+token)
+	cmd.Env = append(os.Environ(), "PANGEA_BOOT_TOKEN="+token, "PANGEA_INSTALLED_DATA="+l.data)
 	if err := cmd.Start(); err != nil {
 		return 1, err
 	}

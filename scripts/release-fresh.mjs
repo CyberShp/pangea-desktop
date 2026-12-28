@@ -1,13 +1,15 @@
-// Sign the exact installer that passed Windows acceptance. Never repack it or
-// use a key supplied by the candidate as the trust anchor.
+// Never repack the NSIS image accepted on Windows. Its signed proof follows
+// that exact image. The external manifest covers the entire distributed EXE.
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
-import { copyFile, lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { readInstallerProof } from '../src/main/installer-proof.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const manifest = 'release.json'
 const signature = manifest + '.sig'
+const index = 'installed-latest.json'
 const sha1 = /^[0-9a-f]{40}$/
 const sha256 = /^[0-9a-f]{64}$/
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
@@ -37,7 +39,7 @@ async function trustedKey() {
   throw new ReleaseError('Missing or invalid trusted Ed25519 public key.')
 }
 
-function signManifest(bytes, trusted) {
+function unlock(trusted) {
   const encoded = process.env.PANGEA_UPDATE_PRIVATE_KEY_B64?.replace(/[\r\n]/g, '')
   const passphrase = Buffer.from(process.env.PANGEA_UPDATE_KEY_PASSPHRASE ?? '')
   delete process.env.PANGEA_UPDATE_PRIVATE_KEY_B64
@@ -50,9 +52,7 @@ function signManifest(bytes, trusted) {
     const key = createPrivateKey({ key: pem, format: 'pem', passphrase })
     check(key.asymmetricKeyType === 'ed25519' && createPublicKey(key).equals(trusted),
       'Signing key does not match the trusted Ed25519 public key.')
-    const signed = sign(null, bytes, key)
-    check(verify(null, bytes, trusted, signed), 'Signing self-check failed.')
-    return signed.toString('base64') + '\n'
+    return key
   } catch (error) {
     if (error instanceof ReleaseError) throw error
     throw new ReleaseError('Cannot unlock or use the signing key.')
@@ -60,6 +60,23 @@ function signManifest(bytes, trusted) {
     pem.fill(0)
     passphrase.fill(0)
   }
+}
+
+function signManifest(bytes, key, trusted) {
+  const signed = sign(null, bytes, key)
+  check(verify(null, bytes, trusted, signed), 'Signing self-check failed.')
+  return Buffer.from(signed.toString('base64') + '\n')
+}
+
+function verifyManifest(bytes, signed, trusted) {
+  const encoded = signed.toString('utf8')
+  check(/^[A-Za-z0-9+/]{86}==\n$/.test(encoded) && verify(null, bytes, trusted, Buffer.from(encoded, 'base64')),
+    'Release manifest signature verification failed.')
+}
+
+function checkAccepted(payload) {
+  check(sha256.test(process.env.EXPECTED ?? '') && process.env.EXPECTED === payload.sha256,
+    'Installer image does not match the Windows acceptance digest.')
 }
 
 async function metadata(version, desktopSHA) {
@@ -78,18 +95,19 @@ async function metadata(version, desktopSHA) {
   }
 }
 
-async function describe(directory, name) {
+async function describe(directory, name, length) {
   const file = join(directory, name)
   await regularFile(file, 2 ** 31 - 1)
   const digest = createHash('sha256')
   let size = 0
-  for await (const chunk of createReadStream(file)) {
+  for await (const chunk of createReadStream(file, length ? { end: length - 1 } : {})) {
     digest.update(chunk)
     size += chunk.length
   }
   return { name, size, sha256: digest.digest('hex') }
 }
 
+const pointer = ({version}) => Buffer.from(JSON.stringify({schema_version: 1, version}) + '\n')
 const checksum = (digest, name) => Buffer.from(`${digest}  ${name}\n`)
 const document = (meta, installer) => Buffer.from(JSON.stringify({ ...meta, package: installer }, null, 2) + '\n')
 
@@ -101,13 +119,25 @@ async function prepare(source, out, name, meta, trusted) {
   await mkdir(out)
   try {
     await copyFile(join(source, name), join(out, name), constants.COPYFILE_EXCL)
+    const payload = await describe(out, name)
+    check(receipt.equals(checksum(payload.sha256, name)), 'Candidate installer checksum mismatch.')
+    checkAccepted(payload)
+    const key = unlock(trusted)
+    const inner = document(meta, payload)
+    check(inner.length <= 65536, 'Installer manifest exceeds the update client limit.')
+    const size = Buffer.alloc(4)
+    size.writeUInt32LE(inner.length)
+    await appendFile(join(out, name), Buffer.concat([
+      inner, signManifest(inner, key, trusted), size, Buffer.from('PANGEA-OFFLINE-1')
+    ]))
     const installer = await describe(out, name)
-    check(receipt.equals(checksum(installer.sha256, name)), 'Candidate installer checksum mismatch.')
     const bytes = document(meta, installer)
-    const signed = signManifest(bytes, trusted)
+    check(bytes.length <= 65536, 'Release manifest exceeds the update client limit.')
+    const signed = signManifest(bytes, key, trusted)
     await writeFile(join(out, name + '.sha256'), checksum(installer.sha256, name), { flag: 'wx' })
     await writeFile(join(out, manifest), bytes, { flag: 'wx' })
     await writeFile(join(out, signature), signed, { flag: 'wx' })
+    await writeFile(join(out, index), pointer(meta), { flag: 'wx' })
     return installer
   } catch (error) {
     await rm(out, { recursive: true, force: true })
@@ -118,16 +148,26 @@ async function prepare(source, out, name, meta, trusted) {
 async function verifyRelease(out, name, meta, trusted) {
   check((await lstat(out)).isDirectory(), 'Expected a release directory.')
   const files = await readdir(out)
-  check(files.length === 4 && [name, name + '.sha256', manifest, signature].every(file => files.includes(file)),
-    'Expected exactly four release assets.')
+  const required = [name, name + '.sha256', manifest, signature, index]
+  check(files.length === required.length && required.every(file => files.includes(file)),
+    'Expected exactly five release assets.')
+  check((await smallFile(join(out, index))).equals(pointer(meta)), 'Installed update index mismatch.')
   const bytes = await smallFile(join(out, manifest))
-  const encoded = (await smallFile(join(out, signature))).toString('utf8')
-  check(/^[A-Za-z0-9+/]{86}==\n$/.test(encoded) && verify(null, bytes, trusted, Buffer.from(encoded, 'base64')),
-    'Release manifest signature verification failed.')
+  verifyManifest(bytes, await smallFile(join(out, signature)), trusted)
   const installer = await describe(out, name)
   check(document(meta, installer).equals(bytes), 'Signed metadata or installer does not match this release.')
   check((await smallFile(join(out, name + '.sha256'))).equals(checksum(installer.sha256, name)),
     'Release checksum sidecar mismatch.')
+
+  // Verify the same boundary and bytes the installed client will extract
+  // from a standalone file. EXPECTED refers to the original tested image.
+  const proof = await readInstallerProof(join(out, name)).catch(() => {
+    throw new ReleaseError('Missing or malformed offline installer proof.')
+  })
+  verifyManifest(proof.bytes, proof.signed, trusted)
+  const payload = await describe(out, name, proof.payloadSize)
+  check(document(meta, payload).equals(proof.bytes), 'Offline installer metadata or payload mismatch.')
+  checkAccepted(payload)
   return installer
 }
 

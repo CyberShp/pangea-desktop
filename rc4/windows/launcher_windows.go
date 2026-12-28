@@ -58,6 +58,12 @@ func main() {
 	}
 	base := filepath.Join(filepath.Dir(exe), "rc4")
 	root := filepath.Join(cache, "PANGEA-Data")
+	if token != "" {
+		root = os.Getenv("PANGEA_INSTALLED_DATA")
+		if !filepath.IsAbs(root) || filepath.Clean(root) != root || filepath.Dir(root) == root {
+			os.Exit(1)
+		}
+	}
 	mode := "--open"
 	checkOnly := strings.EqualFold(filepath.Base(exe), "PANGEA-Check.exe")
 	if checkOnly {

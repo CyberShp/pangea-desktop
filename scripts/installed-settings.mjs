@@ -21,6 +21,8 @@ export function installSettings(plugin, version) {
   replace('      const bridge = globalThis.dshDesktop','      const openModels = ',`
       const [section, setSection] = React.useState('general')
       const installed = globalThis.__PANGEA_SETUP__
+      const [showSources, setShowSources] = React.useState(false)
+      const [address, setAddress] = React.useState('')
       const current = ${JSON.stringify(version)}
 `)
   replace('      const checkOnline = ', '      const node = (tag, className,')
@@ -33,20 +35,32 @@ export function installSettings(plugin, version) {
               h('p',null, '当前版本 ',h('strong',null,current), ' · Windows x64'))),
             h('h3',{className:'settings-update-title'},'内网更新'),
             h('p',{className:'settings-update-description'},installed
-              ? '首次检查时，请选择共享目录中的 release.json。下载和安装前都会请你确认。'
+              ? '启动后自动检查新版本。默认通过内网 HTTPS 下载，支持断点续传。下载和重启前都会请你确认。'
               : '请在 Windows 安装版中检查更新。'),
             installed && node('div','settings-update-actions',
               button('检查更新',()=>installed.check(),true,'PackageCheck'),
-              button('选择更新源',()=>installed.choose(),false,'FolderOpen'))),
+              button('选择更新源',()=>setShowSources(value=>!value),false,'FolderOpen')),
+            installed && showSources && h('div',{className:'settings-update-description'},
+              h('label',null,'自定义 HTTPS 索引地址',
+                h('input',{type:'url',maxLength:2048,autoComplete:'off',spellCheck:false,value:address,
+                  style:{display:'block',width:'100%',margin:'8px 0',padding:'8px',boxSizing:'border-box'},
+                  placeholder:'https://…/stable/installed-latest.json',onChange:e=>setAddress(e.target.value)})),
+              address && !/^https:\\/\\//i.test(address.trim()) && h('p',{role:'alert'},'请输入以 https:// 开头的地址。'),
+              node('div','settings-update-actions',
+                /^https:\\/\\//i.test(address.trim()) && button('验证并保存',()=>installed.configure(address.trim()),true,'PackageCheck'),
+                button('恢复默认内网源',()=>installed.restore()),
+                button('选择共享目录清单',()=>installed.choose(),false,'FolderOpen')))),
           node('aside','panel settings-help',
-            h('h2',{className:'panel-title'},'离线安装'),
-            h('p',null,'等待任务完成，退出工作台，再双击新版 Setup.exe。'),
+            h('h2',{className:'panel-title'},'离线更新'),
+            h('p',null,'选择正式版 Setup.exe，校验通过后确认安装。导入不会更改在线更新源。'),
+            installed && button('导入更新包',()=>installed.importSetup(),false,'Upload'),
+            h('p',null,'也可以在任务结束后退出工作台，双击安装包升级或修复。'),
             node('div','divider'),h('h3',null,'工作区会保留'),
-            h('p',null,'升级和重新安装都会继续使用现有任务、报告和个人技能。'))))
+            h('p',null,'升级沿用原程序和数据目录，保留任务、报告和个人技能。'))))
 `)
   replace('      const versionCard = ', "      return node('section', 'pangea-ui pangea-settings-workspace',",`
       const versionCard = card('版本与升级', 'PANGEA Desktop '+current, 'PackageCheck', badge('Windows x64'),
-        null,'使用内网共享目录或离线安装程序升级。', button('管理版本',()=>setSection('update')))
+        null,'通过内网检查更新或导入本地安装包。', button('管理版本',()=>setSection('update')))
       const help = node('aside','panel settings-help',h('h2',{className:'panel-title'},'设置作用范围'),
         h('p',null,'分析使用外部 Agent，在新建分析中选择并检查就绪状态。讨论助手使用这里配置的内部模型。两类配置分别生效。'))
 `)

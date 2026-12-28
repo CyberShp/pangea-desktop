@@ -6,14 +6,15 @@ test "$GITHUB_REPOSITORY" = "CyberShp/pangea-desktop"
 test "$GITHUB_REF" = refs/heads/langgraph
 test "$GITHUB_EVENT_NAME" = workflow_dispatch
 test "$PANGEA_RELEASE_CHANNEL" = release
-node scripts/release-fresh.mjs verify "$REQUESTED_VERSION" "$PANGEA_DESKTOP_SHA" "$dir"
+# Verify both signatures and bind the executable prefix to Windows acceptance.
+EXPECTED="${EXPECTED:?missing Windows acceptance digest}" node scripts/release-fresh.mjs verify "$REQUESTED_VERSION" "$PANGEA_DESKTOP_SHA" "$dir"
 test "$(git rev-parse HEAD)" = "$PANGEA_DESKTOP_SHA"
 test "$(gh api "repos/$GITHUB_REPOSITORY/branches/langgraph" --jq .commit.sha)" = "$PANGEA_DESKTOP_SHA"
 node scripts/assert-release-version-available.mjs
 tag="v$REQUESTED_VERSION"
 files=("$dir"/*)
-test "${#files[@]}" = 4
-echo "$EXPECTED  $dir/PANGEA-Desktop-Setup-$REQUESTED_VERSION-x64.exe" | sha256sum --check -
+test "${#files[@]}" = 5
+(cd "$dir" && sha256sum --check "PANGEA-Desktop-Setup-$REQUESTED_VERSION-x64.exe.sha256")
 # Create a new draft by ID. Never update or reuse a pre-existing release.
 id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f name="PANGEA Desktop $REQUESTED_VERSION" \
   -f target_commitish="$PANGEA_DESKTOP_SHA" -F draft=true -F prerelease=false -F generate_release_notes=true --jq .id)

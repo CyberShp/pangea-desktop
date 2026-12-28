@@ -1,19 +1,25 @@
-// The native menu reads a user-selected release on a mounted share. Never
-// execute a path supplied by the share, the renderer, or the manifest.
+// All sources share the same signed release checks. The launcher executes
+// only a re-verified local copy, never the selected file or a remote path.
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { lstat, mkdir, open, realpath, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { readInstallerProof } from './installer-proof.ts'
+import { downloadInstaller, onlineSource, readMetadata, UpdateError, type UpdateFetch } from './installed-update-network.ts'
+
+export { DEFAULT_UPDATE_SOURCE, UpdateError, type UpdateFetch } from './installed-update-network.ts'
 
 const manifest = 'release.json'
 const signature = 'release.json.sig'
 const versionPattern = /^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})$/
 const installerLimit = 2 ** 31 - 1
 
-export class UpdateError extends Error {}
 type Packet = {name:string, size:number, sha256:string}
-type Candidate = {directory:string, version:string, packet:Packet, bytes:Buffer, signed:Buffer}
+export type Candidate = {
+  version:string, packet:Packet, bytes:Buffer, signed:Buffer,
+  file:string, payloadSize?:number, imported?:boolean
+}
 
 function requireUpdate(condition:unknown, reason:string): asserts condition {
   if (!condition) throw new UpdateError(reason)
@@ -90,23 +96,31 @@ export async function savedSource(home:string):Promise<string | undefined> {
   const root = await localDirectory(join(home,'updates'))
   try {
     const source = JSON.parse((await smallFile(join(root,'source.json'))).toString()).path
-    if (typeof source === 'string' && isAbsolute(source) && basename(source) === manifest) return source
+    if (typeof source === 'string') {
+      if (isAbsolute(source) && basename(source) === manifest) return source
+      onlineSource(source)
+      return source
+    }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new UpdateError('无法读取更新源，请重新选择 release.json。')
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new UpdateError('无法读取更新源，请重新选择。')
   }
 }
 
-export async function checkRelease(home:string, source:string, current:string, keyPath:string):Promise<Candidate | null> {
-  requireUpdate(isAbsolute(source) && basename(source) === manifest, '请选择更新目录中的 release.json。')
-  const directory = dirname(source)
-  const [bytes, signed, pem] = await Promise.all([
-    readFromShare(source), readFromShare(join(directory,signature)), smallFile(keyPath)
-  ])
+function parseDocument(bytes:Buffer) {
+  try {
+    const data = JSON.parse(bytes.toString())
+    if (data && typeof data === 'object') return data
+  } catch { /* report a single actionable format error */ }
+  throw new UpdateError('更新源未返回有效的 JSON 清单，请核对地址和访问权限。')
+}
+
+async function verifiedRelease(bytes:Buffer, signed:Buffer, keyPath:string, current:string) {
+  const pem = await smallFile(keyPath)
   const key = createPublicKey(pem)
   const encoded = signed.toString()
   requireUpdate(key.asymmetricKeyType === 'ed25519' && /^[A-Za-z0-9+/]{86}==\n$/.test(encoded)
     && verify(null,bytes,key,Buffer.from(encoded,'base64')), '更新清单签名无效，请联系发布人员。')
-  const release = JSON.parse(bytes.toString())
+  const release = parseDocument(bytes)
   const {version, package:packet} = release
   requireUpdate(release.schema_version === 1 && release.product === 'PANGEA Desktop' &&
     release.channel === 'stable' && release.platform === 'win32' && release.arch === 'x64' &&
@@ -115,17 +129,76 @@ export async function checkRelease(home:string, source:string, current:string, k
   requireUpdate(packet?.name === 'PANGEA-Desktop-Setup-'+version+'-x64.exe' &&
     Number.isSafeInteger(packet.size) && packet.size > 0 && packet.size <= installerLimit &&
     typeof packet.sha256 === 'string' && /^[\da-f]{64}$/.test(packet.sha256), '更新清单中的安装程序信息无效。')
-  // A failed or unsigned selection must not displace a trusted source.
-  const root = await localDirectory(join(home,'updates'))
-  await store(join(root,'source.json'),JSON.stringify({path:source}))
-  return newer ? {directory,version,packet,bytes,signed} : null
+  return {version:version as string,packet:packet as Packet,bytes,signed,newer}
 }
 
-async function transfer(source:string, packet:Packet, progress:(fraction:number)=>void, temp?:string) {
-  requireUpdate(await isFile(source,installerLimit) === packet.size, '安装包大小不符，请检查更新源。')
+function transport(fetcher?:UpdateFetch) {
+  requireUpdate(fetcher,'内网更新服务不可用，请重试。')
+  return fetcher
+}
+
+export async function checkRelease(home:string, source:string, current:string, keyPath:string,
+  fetcher?:UpdateFetch, remember=true):Promise<Candidate | null> {
+  let candidate:Candidate & {newer:boolean}
+  if (isAbsolute(source)) {
+    requireUpdate(basename(source) === manifest, '请选择更新目录中的 release.json。')
+    const directory = dirname(source)
+    const [bytes,signed]=await Promise.all([readFromShare(source),readFromShare(join(directory,signature))])
+    const result = await verifiedRelease(bytes,signed,keyPath,current)
+    candidate = {...result,file:join(directory,result.packet.name)}
+  } else {
+    const {index,file} = onlineSource(source)
+    const get = transport(fetcher)
+    const {version} = parseDocument(await readMetadata(get,index))
+    versionParts(version)
+    const [bytes,signed] = await Promise.all([
+      readMetadata(get,file(version,manifest)),readMetadata(get,file(version,signature))
+    ])
+    const result = await verifiedRelease(bytes,signed,keyPath,current)
+    requireUpdate(result.version === version,'内网索引与签名清单的版本不一致。')
+    candidate = {...result,file:file(version,result.packet.name).href}
+  }
+  // Save the stable entry point, not a version-specific location.
+  if (remember) {
+    const root = await localDirectory(join(home,'updates'))
+    await store(join(root,'source.json'),JSON.stringify({path:source}))
+  }
+  return candidate.newer ? candidate : null
+}
+
+async function exists(path:string) {
+  try { await lstat(path); return true }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error }
+}
+
+// A one-off import never replaces the user's online or mounted source.
+// If either sidecar is present require both; do not bypass a bad signature.
+export async function checkInstaller(path:string, current:string, keyPath:string):Promise<Candidate | null> {
+  requireUpdate(isAbsolute(path) && /\.exe$/i.test(path), '请选择 PANGEA Desktop 安装程序。')
+  const actual = await isFile(path,installerLimit)
+  const source=join(dirname(path),manifest)
+  let bytes:Buffer, signed:Buffer, payloadSize:number|undefined
+  if (await exists(source) || await exists(source+'.sig')) {
+    [bytes,signed] = await Promise.all([readFromShare(source),readFromShare(source+'.sig')])
+  } else {
+    const proof = await readInstallerProof(path)
+    bytes=proof.bytes
+    signed=proof.signed
+    payloadSize=proof.payloadSize
+  }
+  const result = await verifiedRelease(bytes,signed,keyPath,current)
+  requireUpdate(payloadSize !== undefined || basename(path) === result.packet.name,'所选安装程序的文件名与签名清单不符。')
+  requireUpdate((payloadSize ?? actual) === result.packet.size,'所选安装程序的大小与签名清单不符。')
+  return result.newer ? {...result,file:path,payloadSize,imported:true} : null
+}
+
+async function transfer(source:string, packet:Packet, progress:(fraction:number)=>void, temp?:string, payloadSize?:number) {
+  const total = await isFile(source,installerLimit)
+  requireUpdate(payloadSize === undefined ? total === packet.size : payloadSize === packet.size && total > payloadSize,
+    '安装包大小不符，请检查更新源。')
   let count = 0
   const hash = createHash('sha256')
-  const stream = createReadStream(source)
+  const stream = createReadStream(source,{end:packet.size-1})
   async function* chunks() {
     for await (const buffer of stream) {
       count += buffer.length
@@ -140,18 +213,34 @@ async function transfer(source:string, packet:Packet, progress:(fraction:number)
   requireUpdate(count === packet.size && hash.digest('hex') === packet.sha256, '安装包校验失败，未执行更新。')
 }
 
-export async function stageRelease(home:string, release:Candidate, progress:(fraction:number)=>void) {
-  const {version, packet, directory, bytes, signed} = release
+export async function stageRelease(home:string, release:Candidate, progress:(fraction:number)=>void, fetcher?:UpdateFetch) {
+  const {version, packet, file, bytes, signed} = release
   const root = await localDirectory(join(home,'updates'))
   const target = await localDirectory(join(root,version))
   const installer = join(target,packet.name)
-  // Reuse an already verified local copy after a busy rejection or cancellation.
-  try { await transfer(installer,packet,progress) }
-  catch {
+  // A retry can reuse a valid cache. For an explicit import verify the
+  // actual selected file every time, even when a prior copy is available.
+  if (!release.imported) {
+    try {
+      await transfer(installer,packet,progress)
+      await store(join(target,manifest),bytes)
+      await store(join(target,signature),signed)
+      return
+    } catch (error) {
+      if (!(error instanceof UpdateError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  if (!isAbsolute(file)) {
+    const temp=join(target,'.download-'+packet.sha256)
+    await downloadInstaller(transport(fetcher),new URL(file),temp,packet.size,progress)
+    // Hash the whole file, including all bytes from previous attempts.
+    try { await transfer(temp,packet,()=>{}) }
+    catch (error) { await unlink(temp).catch(()=>{}); throw error }
+    await rename(temp,installer)
+  } else {
     const temp = join(target,'.download-'+randomUUID())
     try {
-      const source = join(directory,packet.name)
-      try { await transfer(source,packet,progress,temp) }
+      try { await transfer(file,packet,progress,temp,release.payloadSize) }
       catch(error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
           throw new UpdateError('找不到签名清单指定的安装包，请检查共享目录中的 '+packet.name+'。')

@@ -6,9 +6,9 @@ PANGEA Desktop 5.0.0 uses DSH 0.3.0-rc.5 and the independent dsh-pangea-acp plug
 
 ## Windows x64
 
-Run `PANGEA-Desktop-Setup-5.0.0-x64.exe` to install for the current user, then launch PANGEA Desktop from the desktop or Start menu. The installed application keeps a dedicated workbench under `%LOCALAPPDATA%\PANGEA-Data`. It leaves portable profiles untouched and retains installed data on uninstall.
+Run `PANGEA-Desktop-Setup-5.0.0-x64.exe` to install for the current user, then launch PANGEA Desktop from the desktop or Start menu. Choose separate program and data locations on first install. The data directory defaults to `%LOCALAPPDATA%\PANGEA-Data`. It leaves portable profiles untouched and retains installed data on uninstall.
 
-Check a signed release on a mounted share in Settings or run a newer installer offline. The launcher keeps the previous version available until the new workbench opens. See the [Windows notes](rc4/windows/README.md).
+Use Settings to check the internal HTTPS service or a mounted share, or import a signed Setup.exe. Updates reuse both directories. The launcher keeps the previous version available until the new workbench opens. See the [Windows notes](rc4/windows/README.md).
 
 ## Development
 
