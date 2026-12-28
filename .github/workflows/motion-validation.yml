@@ -40,67 +40,12 @@ jobs:
     timeout-minutes: 2
     steps:
       - run: echo 'Snapshot measured'
-  build:
+  windows:
+    permissions:
+      actions: read
+      contents: read
     env:
       PANGEA_DESKTOP_SHA: 4171387721062b3f03e33e7a98f11783b67248de
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    outputs:
-      digest: ${{ steps.package.outputs.digest }}
-      installer: ${{ steps.version.outputs.installer }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 4171387721062b3f03e33e7a98f11783b67248de
-          path: desktop
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.24.0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12.10'
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.5'
-          cache: false
-      - name: Resolve the installer name from the checked-out version
-        id: version
-        run: |
-          version="$(node -p "require('./desktop/package.json').version")"
-          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "installer=PANGEA-Desktop-Setup-$version-x64.exe" >> "$GITHUB_OUTPUT"
-      - name: Install NSIS
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nsis
-          makensis -VERSION
-      - name: Compile the directory picker regression with the same NSIS
-        run: makensis -WX -DOUTPUT="$PWD/check-locations.exe" desktop/test/windows-locations.nsi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: directory-picker-test
-          path: check-locations.exe
-          if-no-files-found: error
-          retention-days: 7
-      - name: Build the pinned Windows installer
-        id: package
-        run: |
-          bash desktop/scripts/build-fresh-ci.sh
-          echo "digest=$(cut -d' ' -f1 release-output/SHA256SUMS)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-setup-x64
-          path: |
-            release-output/${{ steps.version.outputs.installer }}
-            release-output/SHA256SUMS
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-  windows:
-    needs: build
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -111,6 +56,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: 52338353329
           name: directory-picker-test
           path: picker
       - name: Verify folder selection and automatic data paths in nsDialogs
@@ -121,12 +68,14 @@ jobs:
           if ($test.ExitCode -ne 0) { throw "Directory picker check failed at line or code $($test.ExitCode)" }
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: 52338353329
           name: windows-setup-x64
           path: acceptance
       - name: Install Setup.exe, verify the native host, resume and read back
         shell: pwsh
         env:
-          EXPECTED: ${{ needs.build.outputs.digest }}
+          EXPECTED: 3a5190c1435e351ed87aae4191260234670ff4b47358d45a0a12edd16d9e82e3
         run: ./desktop/scripts/check-fresh-win.ps1 -PackageDirectory ./acceptance -ExpectedSha256 $env:EXPECTED -Receipt ./windows.json
       - uses: actions/upload-artifact@v4
         with:
@@ -134,18 +83,24 @@ jobs:
           path: windows.json
           if-no-files-found: error
   handoff:
-    needs: build
+    permissions:
+      actions: read
+      contents: read
+    env:
+      PANGEA_DESKTOP_SHA: 4171387721062b3f03e33e7a98f11783b67248de
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: 52338353329
           name: windows-setup-x64
           path: acceptance
       - name: Verify actual /S install then visible post-exit update, counts and restart
         shell: pwsh
         env:
-          EXPECTED: ${{ needs.build.outputs.digest }}
+          EXPECTED: 3a5190c1435e351ed87aae4191260234670ff4b47358d45a0a12edd16d9e82e3
         run: |
           $ErrorActionPreference='Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted Windows runner only' }
