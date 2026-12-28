@@ -69,7 +69,8 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
   win = new BrowserWindow({title:'PANGEA · 测试工作台',show:false,width:1320,height:900,backgroundColor:'#f3f4f6',webPreferences:{
     preload:join(nativeRoot,'out','preload','index.cjs'), contextIsolation:true, nodeIntegration:false,sandbox:true,
     partition:'pangea-isolated',backgroundThrottling:false,additionalArguments:[
-      '--pangea-origin='+origin, ...(picker==='native'?['--pangea-native-picker']:[]), ...(product?['--pangea-product']:[]),
+      '--pangea-origin='+origin, ...(picker==='native'?['--pangea-native-picker']:[]), ...(product?['--pangea-product',
+        '--pangea-workbench='+encodeURIComponent(join(home,'work'))]:[]),
     ],
   }})
   if (product && process.platform !== 'darwin') win.removeMenu()

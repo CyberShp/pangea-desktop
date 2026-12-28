@@ -7,6 +7,10 @@ if (process.isMainFrame && window.location.origin === expected && /^http:\/\/127
   // rc.4 compiles its product name into DocumentTitle. Keep the native session
   // prefix and localize just the title in this isolated product window.
   if (process.argv.includes('--pangea-product')) {
+    // Only the installed product receives this instance's managed work directory.
+    // The current chat may have been opened in an unrelated external project.
+    const work = process.argv.find(arg=>arg.startsWith('--pangea-workbench='))?.split('=')[1]
+    if (work) contextBridge.exposeInMainWorld('__PANGEA_WORKBENCH__', {root:decodeURIComponent(work)})
     contextBridge.exposeInMainWorld('__PANGEA_BUILD_LINK__', {
       open: (url: string) => navigator.userActivation.isActive
         ? ipcRenderer.invoke('pangea:open-build-link',url) : Promise.resolve('blocked'),

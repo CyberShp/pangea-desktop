@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
-const { mkdirSync, readFileSync, writeFileSync } = require('node:fs')
-const { join } = require('node:path')
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const { join, relative } = require('node:path')
 
 module.exports = async ({web, home, step, sleep, until, counts, errors}, restore = false) => {
   const wsName = '飞行控制项目'
@@ -108,6 +108,14 @@ module.exports = async ({web, home, step, sleep, until, counts, errors}, restore
   await action(page('workspaces'), 'add')
   await chat()
   assert.equal(counts.pickerRequests, 2)
+  await click('return-from-external-chat', rail + ' button[aria-label=PANGEA]')
+  await wait('external-workbench-ready', text('[data-pangea-system-state]', '数据空间已就绪'))
+  const project = join(home,'demo-workspace')
+  assert.equal(relative(project, await js(query('button[data-pangea-project]') + '.title')), '')
+  assert.equal(relative(join(home,'work'), await js('globalThis.__PANGEA_WORKBENCH__.root')), '')
+  assert.equal(existsSync(join(project,'pangea-data')), false)
+  assert.equal(existsSync(join(project,'.agents','pangea','dsh.md')), false)
+  assert.deepEqual(errors, [])
   await workspace()
   const added = await idOf('workspace')
   assert.notEqual(added, original)

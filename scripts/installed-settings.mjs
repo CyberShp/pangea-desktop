@@ -4,6 +4,15 @@ import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+// Embedded into the installed client below. Keep session identity for navigation,
+// but never pass the external chat directory or its workspace ID to a PANGEA job.
+export function installedBusinessScope(scope, workspaces, root) {
+  if (!scope?.cwd || !root || scope.cwd === root) return scope
+  const key = value => /^[a-z]:[\\/]/i.test(value) ? value.replaceAll('\\', '/').toLowerCase() : value
+  const workspace = workspaces.items.find(item => key(item.path) === key(root))
+  return { ...scope, cwd:root, workspaceId:workspace?.workspaceId }
+}
+
 export function installSettings(plugin, version, versions = {}) {
   const components = [['工作台', versions.dshPangea], ['分析', versions.pangeaAgent], ['核验', versions.pangeaVerify]]
     .map(([name, hash]) => name + ' ' + (/^[0-9a-f]{40}$/.test(hash || '') ? hash.slice(0,12) : '未知')).join(' · ')
@@ -22,6 +31,22 @@ export function installSettings(plugin, version, versions = {}) {
   // The desktop sidebar already has a home button (the PANGEA mark) and
   // a project switcher in the header. Keep history reachable in that switcher.
   replace("      group('工作空间',", "      group('测试与分析',")
+  // The header, chat, native file tools, session history and draft selection
+  // follow the user's project. Only business views use the app's managed root.
+  replace('    function PageStack({ page, service, scope, ', 'renderFactorySlot, useRemoteAccess }) {',
+    '    ' + installedBusinessScope.toString() + '\n    function PageStack({ page, service, scope, business, ')
+  replace('          h(item.component, { visible, scope, ', 'service, renderFactorySlot, useRemoteAccess }))',
+    '          h(item.component, { visible, scope:managementPages.has(item.id) || item.id === "settings" ? scope : business, ')
+  replace('      const page = service.activePage(scope)', '      if (!page) {', `
+      const business = React.useMemo(() => installedBusinessScope(scope, workspaces, globalThis.__PANGEA_WORKBENCH__?.root), [scope, workspaces])
+      const page = service.activePage(scope)
+`)
+  replace('        h(PageStack, { page, scope:binding, ', 'service, renderFactorySlot, useRemoteAccess }))',
+    '        h(PageStack, { page, scope:binding, business:business ?? binding, ')
+  replace('      const productStateKey = scope.cwd', '      const initialProductState = ',
+    '      const productStateKey = globalThis.__PANGEA_WORKBENCH__?.root || scope.cwd\n')
+  replace('        && (!scope?.cwd || cachedAssistantContext.workspaceKey === scope.cwd)', '        ? cachedAssistantContext : null',
+    '        && (!productStateKey || cachedAssistantContext.workspaceKey === productStateKey)\n')
   // Keep the live import status, without the retired sidebar path preceding it.
   replace('        [data-pangea-product-content] { height: 100%; }', '        [data-pangea-native-models]', `
         [data-pangea-product-content] { height: 100%; }
