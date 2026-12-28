@@ -77,7 +77,7 @@ jobs:
         if: always()
         run: |
           npm run check:entry
-          npm install --no-save --ignore-scripts --no-fund --no-audit koffi@$(node -p "require('./rc4/native/package.json').dependencies.koffi")
+          npm ci --prefix rc4/native --ignore-scripts --no-fund --no-audit
           node --test rc4/native/tests/installed-update*.test.mjs rc4/native/tests/product-frame.test.mjs rc4/native/tests/host-recovery.test.mjs rc4/native/tests/update-motion.test.mjs
       - if: always()
         run: npm run typecheck
