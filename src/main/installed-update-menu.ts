@@ -3,10 +3,78 @@ import { Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { checkInstaller, checkRelease, DEFAULT_UPDATE_SOURCE, savedSource, stageRelease, UpdateError, type UpdateFetch } from './installed-update.ts'
+import { checkInstaller, checkRelease, DEFAULT_UPDATE_SOURCE, savedSource, stageRelease, UpdateError, type StagePhase, type UpdateFetch } from './installed-update.ts'
 import { onlineSource } from './installed-update-network.ts'
 
 export type UpdateAction = 'check' | 'choose' | 'default' | 'custom' | 'import'
+
+export type UpdateProgress = {
+  phase:'checking' | StagePhase | 'prepare'
+  version?:string
+  bytes?:number
+  total?:number
+  rate?:number
+}
+
+export type ProgressView = {
+  show(state:UpdateProgress):void
+  hide():void
+  destroy():void
+}
+
+// Keep the native taskbar as a fallback. No file names, URLs, or unverified
+// metadata cross into the progress window.
+function operationProgress(win:BrowserWindow, makeView?:()=>ProgressView) {
+  let view:ProgressView | undefined
+  let failed = false
+  function destroy() {
+    win.off('closed',destroy)
+    const previous = view
+    view = undefined
+    try { previous?.destroy() } catch { /* the window may already be gone */ }
+  }
+  function show(state:UpdateProgress) {
+    if (win.isDestroyed()) return
+    win.setProgressBar(state.total && state.bytes!==undefined ? state.bytes/state.total : 2)
+    if (failed || !makeView) return
+    try {
+      if (!view) {
+        view = makeView()
+        win.once('closed',destroy)
+      }
+      view.show(state)
+    } catch {
+      failed = true
+      destroy()
+    }
+  }
+  function hide() {
+    if (!win.isDestroyed()) win.setProgressBar(-1)
+    try { view?.hide() } catch { destroy() }
+  }
+  return {show,hide,destroy}
+}
+
+function transferProgress(version:string, total:number, show:(state:UpdateProgress)=>void) {
+  let previous:StagePhase | undefined
+  let start=0, baseline=0, latest=0, painted=0
+  return (fraction:number, phase:StagePhase)=>{
+    const bytes = Math.round(fraction*total)
+    const now = performance.now()
+    // A resumed prefix is already on disk. A proxy may also ignore Range
+    // and restart from zero. Neither should inflate the measured speed.
+    if (previous!==phase || bytes<latest) {
+      previous=phase
+      baseline=bytes
+      start=now
+    } else if (bytes<total && now-painted<100) return
+    latest=bytes
+    painted=now
+    const elapsed = now-start
+    const rate = elapsed>=250 && bytes>baseline ? Math.round((bytes-baseline)*1000/elapsed) : undefined
+    show({phase,version,bytes,total,rate})
+  }
+}
 
 export function validUpdateAction(action:unknown, url:unknown):action is UpdateAction {
   if (action === 'custom') return typeof url === 'string' && url.length <= 2048 && /^https:\/\//i.test(url)
@@ -88,14 +156,14 @@ function requestInstall(version:string):Promise<Outcome> {
   })
 }
 
-export function installUpdateController(win:BrowserWindow, nativeRoot:string, home:string) {
+export function installUpdateController(win:BrowserWindow, nativeRoot:string, home:string, makeView?:()=>ProgressView) {
   if (process.platform !== 'win32' || basename(home)!=='workbench') return
   const info = JSON.parse(readFileSync(join(nativeRoot,'..','..','versions.json'),'utf8'))
   if (info.profile !== 'installed' || info.platform !== 'win32-x64') return
-  return attachUpdateController(win,home,info.version,join(nativeRoot,'update-public-key.pem'))
+  return attachUpdateController(win,home,info.version,join(nativeRoot,'update-public-key.pem'),makeView)
 }
 
-export function attachUpdateController(win:BrowserWindow,home:string,current:string,key:string) {
+export function attachUpdateController(win:BrowserWindow,home:string,current:string,key:string,makeView?:()=>ProgressView) {
   const title = 'PANGEA Desktop '+current
   let active = false, committing = false, revision = 0
   let transport:UpdateFetch | undefined
@@ -108,6 +176,7 @@ export function attachUpdateController(win:BrowserWindow,home:string,current:str
     if (active || win.isDestroyed()) return
     const ticket = ++revision
     const background = action==='startup'
+    const progress = operationProgress(win,makeView)
     let interactive = !background
     let importDetail = ''
     const withImport = (message:string) => importDetail ? message+'\n\n'+importDetail : message
@@ -137,13 +206,13 @@ export function attachUpdateController(win:BrowserWindow,home:string,current:str
         source = await savedSource(home) ?? DEFAULT_UPDATE_SOURCE
       }
       if (ticket!==revision || win.isDestroyed()) return
-      if (interactive) win.setProgressBar(2)
+      if (interactive) progress.show({phase:'checking'})
       const candidate = action==='import' ? await checkInstaller(source,current,key,detail=>{importDetail=detail}) :
         await checkRelease(home,source,current,key,fetcher,!background)
       if (ticket!==revision || win.isDestroyed()) return
       if (background && !candidate) return
       active=interactive=true
-      win.setProgressBar(-1)
+      if (!candidate || action!=='import') progress.hide()
       if (!candidate) {
         const message=action==='import'?'此安装包没有比当前版本更新。同版本修复可退出工作台后直接运行安装包。':
           action==='check'?'当前更新源没有更高版本。':'已保存更新源，当前没有更高版本。'
@@ -159,21 +228,12 @@ export function attachUpdateController(win:BrowserWindow,home:string,current:str
         })
         if (download.response!==0 || win.isDestroyed()) return
       }
-      const previousTitle = win.getTitle()
-      let shown = -1
-      try {
-        await stageRelease(home,candidate,fraction=>{
-          if (win.isDestroyed()) throw new Error('CLOSED')
-          const percent = Math.floor(fraction*100)
-          if (shown!==percent) {
-            shown=percent
-            win.setTitle((action==='import'?'正在校验安装包 ':'正在准备更新 ')+percent+'% · '+title)
-            win.setProgressBar(fraction)
-          }
-        },fetcher)
-      } finally {
-        if (!win.isDestroyed()) { win.setTitle(previousTitle); win.setProgressBar(-1) }
-      }
+      const report = transferProgress(version,packet.size,progress.show)
+      await stageRelease(home,candidate,(fraction,phase)=>{
+        if (win.isDestroyed()) throw new Error('CLOSED')
+        report(fraction,phase)
+      },fetcher)
+      progress.hide()
       if (win.isDestroyed()) return
       let busy=false
       for (;;) {
@@ -185,21 +245,30 @@ export function attachUpdateController(win:BrowserWindow,home:string,current:str
         })
         if (answer.response!==0 || win.isDestroyed()) return
         committing=true
+        progress.show({phase:'prepare',version})
         const result = await requestInstall(version)
         committing=false
-        if (result==='scheduled') { app.quit(); return }
+        progress.hide()
+        if (result==='scheduled') {
+          progress.destroy()
+          app.quit()
+          return
+        }
         if (result!=='busy') throw new UpdateError('暂时无法安全退出工作台。已保留安装包，请稍后再试。')
         busy=true
       }
     } catch(error) {
       if (!interactive || win.isDestroyed()) return
-      win.setProgressBar(-1)
+      progress.hide()
       await dialog.showMessageBox(win,{title,type:'error',message:'未能更新',
         detail:withImport(error instanceof UpdateError ? error.message :
           (error as NodeJS.ErrnoException).code==='ENOSPC' ? '本机磁盘空间不足，请腾出空间后重试。' :
           action==='import' ? '无法读取或校验安装包，请选择完整的正式版 Setup.exe。' :
           '请检查内网地址、目录权限和磁盘空间，再通过“设置 → 版本与升级”重试。')})
-    } finally { if (interactive) { active=false; committing=false } }
+    } finally {
+      progress.destroy()
+      if (interactive) { active=false; committing=false }
+    }
   }
 
   // The Settings page calls this controller via IPC. Keep the background

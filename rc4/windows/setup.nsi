@@ -24,6 +24,8 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "CyberShp"
 Var DataDir
 Var Existing
 Var RestartApp
+Var ProgressHandle
+Var UpdateFailure
 !include "locations.nsh"
 Var SpaceLabel
 Var SpaceText
@@ -36,9 +38,12 @@ Var SpaceError
 !define MUI_FINISHPAGE_RUN "$INSTDIR\PANGEA.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "启动 ${APP}"
 !define MUI_FINISHPAGE_TEXT "安装已完成。启动工作台时会检查新版本。如果升级后首次启动失败，将自动恢复上一个可用版本。"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipUpdateWizard
 !insertmacro MUI_PAGE_WELCOME
 Page custom ChooseLocations LeaveLocations
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW UpdateFallbackHeader
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipUpdateWizard
 !insertmacro MUI_PAGE_FINISH
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "将移除 ${APP} 和快捷方式。任务、报告、个人技能及设置会保留在原数据目录，重新安装后可继续使用。"
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -70,6 +75,64 @@ Page custom ChooseLocations LeaveLocations
     StrCpy $DataDir "$LOCALAPPDATA\PANGEA-Data"
   ${EndIf}
 !macroend
+
+; Only /RESTARTPANGEA opens a progress helper. It runs from Setup's private
+; directory so neither the old workbench nor the installed launcher stays open.
+Function EndUpdateWindow
+  ${If} $RestartApp == 1
+    ClearErrors
+    FileOpen $0 "$PLUGINSDIR\close.progress" w
+    ${IfNot} ${Errors}
+      FileClose $0
+    ${EndIf}
+    ${If} $ProgressHandle != ""
+      System::Call 'kernel32::WaitForSingleObject(p $ProgressHandle, i 1500)'
+      System::Call 'kernel32::CloseHandle(p $ProgressHandle)'
+      StrCpy $ProgressHandle ""
+    ${EndIf}
+    ClearErrors
+  ${EndIf}
+FunctionEnd
+
+Function BeginUpdateWindow
+  ClearErrors
+  Exec '"$PLUGINSDIR\manager.exe" --progress'
+  IfErrors fallback
+  StrCpy $1 60
+  waitReady:
+    IfFileExists "$PLUGINSDIR\ready.txt" ready
+    Sleep 50
+    IntOp $1 $1 - 1
+    IntCmp $1 0 fallback fallback waitReady
+  ready:
+    ClearErrors
+    FileOpen $0 "$PLUGINSDIR\ready.txt" r
+    IfErrors fallback
+    FileRead $0 $2
+    FileClose $0
+    System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i r2) p.r3'
+    ${If} $3 != 0
+      StrCpy $ProgressHandle "$3"
+      System::Call 'kernel32::WaitForSingleObject(p r3, i 0) i.r4'
+      ${If} $4 == 258
+        Return
+      ${EndIf}
+    ${EndIf}
+  fallback:
+    Call EndUpdateWindow
+FunctionEnd
+
+Function SkipUpdateWizard
+  ${If} $RestartApp == 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function UpdateFallbackHeader
+  ${If} $RestartApp == 1
+    !insertmacro MUI_HEADER_TEXT "正在更新 PANGEA Desktop" "正在部署 ${VERSION}，完成后工作台将自动重新打开。"
+  ${EndIf}
+FunctionEnd
 
 Function .onInit
   !insertmacro Initialize
@@ -109,6 +172,20 @@ Function .onInit
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File /oname=manager.exe "${MANAGER}"
+  ${If} $RestartApp == 1
+    ; Older launchers already pass /S. Override it only when the animated
+    ; window is unavailable so an update always has visible feedback.
+    !ifdef MOTION
+      File /oname=motion.bmp "${MOTION}"
+    !endif
+    Call BeginUpdateWindow
+    ${If} $ProgressHandle == ""
+      SetSilent normal
+      SetAutoClose true
+    ${Else}
+      SetSilent silent
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 
 Function un.onInit
@@ -241,7 +318,15 @@ FunctionEnd
   StrCpy $R8 8
   retry:
   ClearErrors
-  ExecWait '"$PLUGINSDIR\manager.exe" --${action} "$INSTDIR" "$DataDir"' $0
+  !if "${action}" == "install"
+    ${If} $ProgressHandle != ""
+      ExecWait '"$PLUGINSDIR\manager.exe" --install-update "$INSTDIR" "$DataDir"' $0
+    ${Else}
+      ExecWait '"$PLUGINSDIR\manager.exe" --install "$INSTDIR" "$DataDir"' $0
+    ${EndIf}
+  !else
+    ExecWait '"$PLUGINSDIR\manager.exe" --${action} "$INSTDIR" "$DataDir"' $0
+  !endif
   IfErrors failed
   ${If} $0 == 10
     ${If} $RestartApp == 1
@@ -250,6 +335,7 @@ FunctionEnd
       Sleep 250
       Goto retry
     ${EndIf}
+    StrCpy $UpdateFailure "工作台仍在运行。请等待任务完成，正常退出工作台后再重试。"
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "工作台仍在运行。请等待任务完成，正常退出工作台后再重试。" /SD IDCANCEL IDRETRY retry
     SetErrorLevel 10
     Abort
@@ -262,15 +348,24 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+Function .onInstSuccess
+  Call EndUpdateWindow
+FunctionEnd
+
 Function .onInstFailed
-  ${If} $RestartApp == 1
-    MessageBox MB_OK|MB_ICONSTOP "自动更新未完成。请检查工作台是否已关闭、磁盘空间和目录权限，再运行新版安装程序。"
+  ${If} $ProgressHandle != ""
+    Call EndUpdateWindow
+    ${If} $UpdateFailure == ""
+      StrCpy $UpdateFailure "自动更新未完成。请检查工作台是否已关闭、磁盘空间和目录权限，再运行新版安装程序。"
+    ${EndIf}
+    MessageBox MB_OK|MB_ICONSTOP "$UpdateFailure"
   ${EndIf}
 FunctionEnd
 
 Section "安装工作台"
   Call MeasureSpace
   ${If} $SpaceError != ""
+    StrCpy $UpdateFailure "$SpaceError"
     MessageBox MB_OK|MB_ICONSTOP "$SpaceError" /SD IDOK
     SetErrorLevel 1
     Abort
@@ -298,14 +393,22 @@ Section "安装工作台"
   WriteRegDWORD HKCU "${ARP}" "NoModify" 1
   WriteRegDWORD HKCU "${ARP}" "NoRepair" 1
   IfErrors 0 done
-    MessageBox MB_OK|MB_ICONSTOP "快捷方式或卸载信息写入失败，请重新运行安装程序修复。" /SD IDOK
+    StrCpy $UpdateFailure "快捷方式或卸载信息写入失败，请重新运行安装程序修复。"
+    MessageBox MB_OK|MB_ICONSTOP "$UpdateFailure" /SD IDOK
     SetErrorLevel 1
     Abort
   done:
   ${If} $RestartApp == 1
+    ${If} $ProgressHandle != ""
+      FileOpen $0 "$PLUGINSDIR\restart.progress" w
+      ${IfNot} ${Errors}
+        FileClose $0
+      ${EndIf}
+    ${EndIf}
     ClearErrors
     Exec '"$INSTDIR\PANGEA.exe"'
     ${If} ${Errors}
+      Call EndUpdateWindow
       MessageBox MB_OK|MB_ICONSTOP "已安装更新，请从开始菜单重新打开 PANGEA Desktop。"
     ${EndIf}
   ${EndIf}

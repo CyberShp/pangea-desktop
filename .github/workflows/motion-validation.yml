@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 7f575263ed764a086c40fcc44507941910d936b0
+          ref: ae9047602df4b2cf37371df4aab0f0466270a58d
           persist-credentials: false
       - name: Measure pinned desktop snapshot
         id: measure
@@ -40,3 +40,60 @@ jobs:
     timeout-minutes: 2
     steps:
       - run: echo 'Snapshot measured'
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ae9047602df4b2cf37371df4aab0f0466270a58d
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Linux manager tests and compile Windows manager
+        run: |
+          set -eu
+          cd rc4/windows/manager
+          export GO111MODULE=off
+          go test ./...
+          GOOS=windows GOARCH=amd64 go build -o /tmp/manager.exe .
+      - name: Compile installer including both progress paths
+        if: always()
+        run: |
+          set -eu
+          echo test >/tmp/payload.zip
+          echo test >/tmp/motion.bmp
+          makensis -WX -DVERSION=5.0.3 -DOUTPUT=/tmp/installer.exe -DMOTION=/tmp/motion.bmp -DICON="$PWD/build/icon.ico" -DMANAGER=/tmp/manager.exe -DPROGRAM_MB=128 -DTEMP_MB=128 -DPAYLOAD=/tmp/payload.zip rc4/windows/setup.nsi
+      - if: always()
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Node regression
+        if: always()
+        run: |
+          npm run check:entry
+          node --test rc4/native/tests/installed-update*.test.mjs rc4/native/tests/product-frame.test.mjs rc4/native/tests/host-recovery.test.mjs
+      - if: always()
+        run: npm run typecheck
+  native:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ae9047602df4b2cf37371df4aab0f0466270a58d
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Native progress window
+        shell: pwsh
+        run: |
+          cd rc4/windows/manager
+          $env:GO111MODULE='off'
+          go test -v -run 'TestProgress' -count=1 -timeout=45s

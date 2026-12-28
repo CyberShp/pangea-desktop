@@ -235,14 +235,21 @@ func (l layout) prune(keep state) error {
 	return failed
 }
 
-func unpack(file, dest, digest string) error {
+func unpack(file, dest, digest string, report installReporter) error {
 	handle, e := os.Open(file)
 	if e != nil {
 		return e
 	}
 	defer handle.Close()
 	h := sha256.New()
-	size, e := io.Copy(h, handle)
+	var sink io.Writer = h
+	if report != nil {
+		if st, err := handle.Stat(); err == nil && st.Size() > 0 {
+			report("verify", 0, st.Size())
+			sink = io.MultiWriter(h, &verifiedBytes{total: st.Size(), report: report})
+		}
+	}
+	size, e := io.Copy(sink, handle)
 	if e != nil || hex.EncodeToString(h.Sum(nil)) != digest {
 		return invalid
 	}
@@ -250,7 +257,11 @@ func unpack(file, dest, digest string) error {
 	if e != nil {
 		return e
 	}
-	for _, entry := range z.File {
+	count := int64(len(z.File))
+	if report != nil {
+		report("files", 0, count)
+	}
+	for index, entry := range z.File {
 		name, has := strings.CutPrefix(entry.Name, "PANGEA/")
 		rel, err := filepath.Localize(name)
 		if !has || err != nil || !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:") || !entry.Mode().IsRegular() {
@@ -278,11 +289,18 @@ func unpack(file, dest, digest string) error {
 		if cerr != nil {
 			return cerr
 		}
+		if report != nil {
+			report("files", int64(index+1), count)
+		}
 	}
 	return nil
 }
 
 func (l layout) install(exe string) error {
+	return l.installWithProgress(exe, nil)
+}
+
+func (l layout) installWithProgress(exe string, report installReporter) error {
 	if !validVersion(setupVersion) {
 		return invalid
 	}
@@ -312,8 +330,11 @@ func (l layout) install(exe string) error {
 	if e = os.WriteFile(filepath.Join(dest, ".pangea-version"), []byte(id), 0600); e != nil {
 		return e
 	}
-	if e = unpack(filepath.Join(filepath.Dir(exe), "payload.zip"), dest, payloadHash); e != nil {
+	if e = unpack(filepath.Join(filepath.Dir(exe), "payload.zip"), dest, payloadHash, report); e != nil {
 		return e
+	}
+	if report != nil {
+		report("apply", 0, 0)
 	}
 	if e = l.check(id); e != nil {
 		return e

@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { motionURL, motionWindow, updateView } from './motion'
 import splashHtml from './launch-splash.html?raw'
 import { productFrameScript, readyProductFrame } from './product-frame'
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
@@ -46,19 +47,13 @@ function finish(message: unknown, code: number){
 }
 async function showSplash() {
   await app.whenReady()
-  splash = new BrowserWindow({
-    title:'PANGEA Desktop', width:480, height:300, show:false, frame:false,
-    resizable:false, maximizable:false, closable:false, backgroundColor:'#eef6ff',
-    webPreferences:{sandbox:true, contextIsolation:true, nodeIntegration:false, partition:'pangea-splash'},
-  })
-  if (process.platform !== 'darwin') splash.removeMenu()
-  splash.webContents.setWindowOpenHandler(()=>({action:'deny'}))
-  splash.webContents.on('will-navigate',event=>event.preventDefault())
+  splash = motionWindow()
   const current = splash
   current.once('ready-to-show',()=>{
     if (splash === current) raiseWindowWithoutStealingFocus(current,process.platform,()=>app.isActive())
   })
-  await current.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(splashHtml))
+  // Shader compilation never gates the host handshake or the first workbench frame.
+  void current.loadURL(motionURL(splashHtml,'launch')).catch(()=>{})
 }
 
 async function start({chat,entry,picker,product,inlineScripts}: Launch) {
@@ -234,7 +229,7 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
       selecting = true
       try { await queueImport(win,home) } finally { selecting = false }
     })
-    const update = installUpdateController(win,nativeRoot,home)
+    const update = installUpdateController(win,nativeRoot,home,()=>updateView(win,splashHtml))
     if (update) ipcMain.handle('pangea:check-installed', (event,action,url) => {
       if (event.sender!==web || event.senderFrame!==web.mainFrame ||
           new URL(web.mainFrame.url).origin!==origin || !validUpdateAction(action,url)) return
