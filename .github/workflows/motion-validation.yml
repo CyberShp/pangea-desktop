@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ae9047602df4b2cf37371df4aab0f0466270a58d
+          ref: 2134ae18e3e0621cb976191611471a2904f8c3c9
           persist-credentials: false
       - name: Measure pinned desktop snapshot
         id: measure
@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ae9047602df4b2cf37371df4aab0f0466270a58d
+          ref: 2134ae18e3e0621cb976191611471a2904f8c3c9
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -68,7 +68,8 @@ jobs:
         run: |
           set -eu
           echo test >/tmp/payload.zip
-          echo test >/tmp/motion.bmp
+          node scripts/render-update-motion.mjs /tmp/motion.bmp
+          test $(stat -c %s /tmp/motion.bmp) = 7465014
           makensis -WX -DVERSION=5.0.3 -DOUTPUT=/tmp/installer.exe -DMOTION=/tmp/motion.bmp -DICON="$PWD/build/icon.ico" -DMANAGER=/tmp/manager.exe -DPROGRAM_MB=128 -DTEMP_MB=128 -DPAYLOAD=/tmp/payload.zip rc4/windows/setup.nsi
       - if: always()
         run: npm ci --ignore-scripts --no-fund --no-audit
@@ -76,16 +77,82 @@ jobs:
         if: always()
         run: |
           npm run check:entry
-          node --test rc4/native/tests/installed-update*.test.mjs rc4/native/tests/product-frame.test.mjs rc4/native/tests/host-recovery.test.mjs
+          npm install --no-save --ignore-scripts --no-fund --no-audit koffi@$(node -p "require('./rc4/native/package.json').dependencies.koffi")
+          node --test rc4/native/tests/installed-update*.test.mjs rc4/native/tests/product-frame.test.mjs rc4/native/tests/host-recovery.test.mjs rc4/native/tests/update-motion.test.mjs
       - if: always()
         run: npm run typecheck
+      - name: Exercise real Electron loading, motion, and update states
+        if: always()
+        timeout-minutes: 4
+        run: |
+          npm rebuild electron
+          ./node_modules/.bin/esbuild src/main/motion.ts --bundle --platform=node --external:electron --outfile=motion-ci.cjs
+          cat >run-test.cjs <<'EOF'
+          const {app,BrowserWindow}=require('electron')
+          const {motionWindow,motionURL,updateView}=require('./motion-ci.cjs')
+          const assert=require('node:assert/strict')
+          const html=require('node:fs').readFileSync('src/main/launch-splash.html','utf8')
+          const wait=ms=>new Promise(r=>setTimeout(r,ms))
+          app.whenReady().then(async()=>{
+            const parent=new BrowserWindow({show:false})
+            const splash=motionWindow()
+            splash.showInactive()
+            const errors=[]
+            splash.webContents.on('console-message',e=>{if(e.level==='error')errors.push(e.message)})
+            await splash.loadURL(motionURL(html,'launch'))
+            const run=src=>splash.webContents.executeJavaScript(src)
+            assert.equal(await run("typeof window.paintUpdate"),"function")
+            assert.equal(await run("document.querySelector('#details').offsetHeight"),0)
+            console.log('splash:',await run("getComputedStyle(document.querySelector('canvas')).display==='none'?'SVG':'WebGL'"))
+            const result=await run(`(()=>{
+              const gl=document.createElement('canvas').getContext('webgl')
+              if(!gl) return 'missing webgl'
+              const src=document.querySelector('script').textContent.split('const fragment = '+String.fromCharCode(96))[1].split(String.fromCharCode(96))[0]
+              const shader=gl.createShader(gl.FRAGMENT_SHADER)
+              gl.shaderSource(shader,src)
+              gl.compileShader(shader)
+              return gl.getShaderParameter(shader,gl.COMPILE_STATUS)?'ok':gl.getShaderInfoLog(shader)
+            })()`)
+            assert.equal(result,'ok')
+            assert.deepEqual(errors,[])
+            const capture=async()=> (await splash.webContents.capturePage()).toBitmap()
+            await wait(400)
+            const a=await capture()
+            await wait(520)
+            const b=await capture()
+            assert.ok(a.length && a.some((x,i)=>i%4!==3&&x>200))
+            assert.ok(!a.equals(b),'expected logo motion')
+            splash.destroy()
+            const view=updateView(parent,html)
+            const win=BrowserWindow.getAllWindows().find(w=>w.id!==parent.id)
+            view.show({phase:'checking'})
+            view.hide()
+            await wait(500)
+            assert.ok(!win.isVisible())
+            for(const phase of ['download','copy','verify','import','prepare']){
+              view.show(phase==='prepare'?{phase}:{phase,bytes:21,total:50,version:'5.2.0'})
+              await wait(250)
+              assert.ok(win.isVisible(),phase)
+              const text=await win.webContents.executeJavaScript("document.body.innerText")
+              console.log(text)
+              assert.equal(text.includes('42%'),phase!=='prepare')
+              view.hide()
+              assert.ok(!win.isVisible())
+            }
+            view.destroy()
+            assert.equal(BrowserWindow.getAllWindows().length,1)
+            console.log('Electron splash animation and all progress states passed')
+            app.exit(0)
+          }).catch(e=>{console.error(e);app.exit(1)})
+          EOF
+          xvfb-run -a ./node_modules/.bin/electron --no-sandbox --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader run-test.cjs
   native:
     runs-on: windows-2025
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ae9047602df4b2cf37371df4aab0f0466270a58d
+          ref: 2134ae18e3e0621cb976191611471a2904f8c3c9
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:

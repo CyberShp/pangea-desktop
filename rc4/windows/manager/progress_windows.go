@@ -49,21 +49,21 @@ type progressClass struct {
 	menu, name                         *uint16
 }
 
-// Only the temporary Setup helper runs this window. It holds no installation
-// lock, starts no workbench and never needs the installed Electron files.
-func runProgress(motion string, status func() (string, int, bool), ready func()) error {
+type progressSurface struct {
+	dc, width, height uintptr
+	draw              func(label string, percent int, elapsedMS int64)
+}
+
+// Keep all GDI resources scoped to the lifetime of the message loop. Tests
+// can exercise the same compositor without reading the interactive desktop.
+func withProgressSurface(motion string, use func(progressSurface) error) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	label, percent, done := status()
-	if done {
-		return nil
-	}
 	frames := readMotionStrip(motion)
 	system := filepath.Join(os.Getenv("SystemRoot"), "System32")
 	u := syscall.NewLazyDLL(filepath.Join(system, "user32.dll")).NewProc
 	g := syscall.NewLazyDLL(filepath.Join(system, "gdi32.dll")).NewProc
-	mod, _, _ := syscall.NewLazyDLL(filepath.Join(system, "kernel32.dll")).NewProc("GetModuleHandleW").Call(0)
 	u("SetProcessDPIAware").Call()
 	screen, _, _ := u("GetDC").Call(0)
 	if screen == 0 {
@@ -73,9 +73,7 @@ func runProgress(motion string, status func() (string, int, bool), ready func())
 	dpi, _, _ := g("GetDeviceCaps").Call(screen, 88) // LOGPIXELSX
 	scale := func(n int) uintptr { return (uintptr(n)*dpi + 48) / 96 }
 	width, height := scale(480), scale(320)
-	var area progressRect
-	ok, _, _ := u("SystemParametersInfoW").Call(0x30, 0, uintptr(unsafe.Pointer(&area)), 0) // SPI_GETWORKAREA
-	if ok == 0 || width == 0 || height == 0 {
+	if width == 0 || height == 0 {
 		return invalid
 	}
 
@@ -128,13 +126,11 @@ func runProgress(motion string, status func() (string, int, bool), ready func())
 		u("FillRect").Call(dc, uintptr(unsafe.Pointer(&box)), brush)
 	}
 	drawBitmap := g("StretchDIBits")
-	start := time.Now()
-	draw := func() {
+	draw := func(label string, percent int, ms int64) {
 		fill(0, 0, width, height, 0)
-		ms := time.Since(start).Milliseconds()
 		var rows uintptr
 		if frames != nil {
-			i := 54 + (ms/50%motionFrames)*motionStride
+			i := 54 + (max(ms, 0)/50%motionFrames)*motionStride
 			rows, _, _ = drawBitmap.Call(dc, scale(150), scale(9), scale(180), scale(180),
 				0, 0, motionSide, motionSide, uintptr(unsafe.Pointer(&frames[i])), uintptr(unsafe.Pointer(&frames[14])), 0, 0xcc0020)
 		}
@@ -142,16 +138,54 @@ func runProgress(motion string, status func() (string, int, bool), ready func())
 			write("P", fallback, 9, 189, 0xffffff)
 		}
 		write("P A N G E A", brand, 174, 208, 0xffffff)
-		x, y, w, h := scale(122), scale(234), scale(236), scale(4)
+		x, y, w, h := scale(122), scale(242), scale(236), scale(4)
 		fill(x, y, w, h, 0x3a3737)
-		if percent < 0 {
+		if percent < 0 && ms >= 0 {
 			// Unknown totals have a moving segment, never a guessed percentage.
 			sweep := progressSweep(ms)
 			fill(x+(w-w/4)*sweep/800, y, w/4, h, 0xf7f7f7)
 		} else if percent > 0 {
 			fill(x, y, w*uintptr(min(percent, 100))/100, h, 0xf7f7f7)
 		}
-		write(label, detail, 247, 287, 0xd7d5d5)
+		write(label, detail, 255, 295, 0xd7d5d5)
+	}
+	return use(progressSurface{dc, width, height, draw})
+}
+
+// Only the temporary Setup helper runs this window. It holds no installation
+// lock, starts no workbench and never needs the installed Electron files.
+func runProgress(motion string, status func() (string, int, bool), ready func()) error {
+	return withProgressSurface(motion, func(surface progressSurface) error {
+		return surface.show(status, ready)
+	})
+}
+
+func (surface progressSurface) show(status func() (string, int, bool), ready func()) error {
+	label, percent, done := status()
+	if done {
+		return nil
+	}
+	system := filepath.Join(os.Getenv("SystemRoot"), "System32")
+	u := syscall.NewLazyDLL(filepath.Join(system, "user32.dll")).NewProc
+	g := syscall.NewLazyDLL(filepath.Join(system, "gdi32.dll")).NewProc
+	mod, _, _ := syscall.NewLazyDLL(filepath.Join(system, "kernel32.dll")).NewProc("GetModuleHandleW").Call(0)
+	dc, width, height := surface.dc, surface.width, surface.height
+	var area progressRect
+	ok, _, _ := u("SystemParametersInfoW").Call(0x30, 0, uintptr(unsafe.Pointer(&area)), 0) // SPI_GETWORKAREA
+	if ok == 0 {
+		return invalid
+	}
+	// SPI_GETCLIENTAREAANIMATION. Keep reporting measured progress even if
+	// Windows animations are disabled, without looping the indeterminate bar.
+	var animate int32 = 1
+	u("SystemParametersInfoW").Call(0x1042, 0, uintptr(unsafe.Pointer(&animate)), 0)
+	start := time.Now()
+	draw := func() {
+		ms := time.Since(start).Milliseconds()
+		if animate == 0 {
+			ms = -1
+		}
+		surface.draw(label, percent, ms)
 	}
 	draw()
 
@@ -199,10 +233,10 @@ func runProgress(motion string, status func() (string, int, bool), ready func())
 	if atom == 0 {
 		return err
 	}
-	defer u("UnregisterClassW").Call(atom, mod)
+	defer u("UnregisterClassW").Call(uintptr(unsafe.Pointer(name)), mod)
 	x := (area.left + area.right - int32(width)) / 2
 	y := (area.top + area.bottom - int32(height)) / 2
-	hwnd, _, err := u("CreateWindowExW").Call(0x40000, atom, uintptr(unsafe.Pointer(title)),
+	hwnd, _, err := u("CreateWindowExW").Call(0x40000, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(title)),
 		0x80000000, uintptr(x), uintptr(y), width, height, 0, 0, mod, 0)
 	if hwnd == 0 {
 		return err

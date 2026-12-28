@@ -61,7 +61,7 @@ export function updateView(parent:BrowserWindow, html:string):ProgressView {
     painting=true
     try {
       while (current && !win.isDestroyed() && !parent.isDestroyed()) {
-        const state=current
+        const state:ReturnType<typeof progressText>=current
         await win.webContents.executeJavaScript('window.paintUpdate('+JSON.stringify(state)+')')
         if (current!==state) continue
         if (!visible && !win.isDestroyed() && !parent.isDestroyed()) {

@@ -22,6 +22,11 @@ func testProgressStrip(t *testing.T) string {
 	le.PutUint32(data[22:], ^uint32(motionSide*motionFrames-1))
 	le.PutUint16(data[26:], 1)
 	le.PutUint16(data[28:], 24)
+	// Uniform first two frames remain unambiguous at any desktop DPI.
+	for i := 54; i < 54+motionStride; i += 3 {
+		data[i+2] = 255
+		data[i+motionStride+1] = 255
+	}
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -74,5 +79,47 @@ func TestProgressWindow(t *testing.T) {
 		if live, _, _ := user.NewProc("IsWindow").Call(hwnd); live != 0 {
 			t.Error("native window leaked after Setup finished")
 		}
+	}
+}
+
+func TestProgressPixels(t *testing.T) {
+	getPixel := syscall.NewLazyDLL(filepath.Join(os.Getenv("SystemRoot"), "System32", "gdi32.dll")).NewProc("GetPixel")
+	err := withProgressSurface(testProgressStrip(t), func(s progressSurface) error {
+		pixel := func(x, y uintptr) uintptr {
+			color, _, _ := getPixel.Call(s.dc, x*s.width/480, y*s.height/320)
+			if uint32(color) == 0xffffffff {
+				t.Fatal("GetPixel failed")
+			}
+			return color
+		}
+		bright := func(x uintptr) bool { return pixel(x, 244)&255 > 200 }
+		s.draw("正在安装", 25, 0)
+		if pixel(240, 99) != 0x0000ff || !bright(160) || bright(240) || bright(320) {
+			t.Fatal("expected first red frame and a quarter of the track")
+		}
+		s.draw("正在安装", 75, 50)
+		if pixel(240, 99) != 0x00ff00 || !bright(240) || bright(320) {
+			t.Fatal("expected second green frame and three quarters of the track")
+		}
+		s.draw("正在启动", -1, 800)
+		if bright(160) || !bright(320) {
+			t.Fatal("indeterminate light should reach the right end")
+		}
+		s.draw("正在启动", -1, 6000)
+		if pixel(240, 99) != 0x0000ff {
+			t.Fatal("animation did not return to the first frame after six seconds")
+		}
+		s.draw("正在启动", -1, -1)
+		if bright(160) || bright(320) || pixel(240, 99) != 0x0000ff {
+			t.Fatal("reduced motion should suppress the sweep and freeze the logo")
+		}
+		s.draw("正在安装", 100, -1)
+		if !bright(320) {
+			t.Fatal("reduced motion must still report measured progress")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
