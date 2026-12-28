@@ -64,4 +64,4 @@ const rendered = await verifyNativeDiagrams(companion, fixture, exports)
 for (const name of rendered.diagrams) {
   run(python, ['-c', 'import sys,xml.etree.ElementTree as ET; ET.parse(sys.argv[1]); print("SVG XML valid")', path.join(exports, `${name}.svg`)])
 }
-console.log(`PASS: packaged companion renders native flow, sequence and function diagrams; main Run and historical artifacts unchanged. ${JSON.stringify(rendered)}`)
+console.log(`PASS: packaged companion renders only business flow diagrams. Main Run and historical artifacts unchanged. ${JSON.stringify(rendered)}`)

@@ -19,5 +19,5 @@ if (mode === 'prepare') {
   await assert.rejects(access(path.join(resources, 'archify')), { code: 'ENOENT' })
   const result = await verifyNativeDiagrams(companionRoot, fixture, path.join(dataRoot, 'native-diagram-verification'))
   assert.deepEqual(await directoryHashes(fixture.run), fixture.hashes, 'Verification changed existing Run or historical diagram bytes')
-  console.log(`PASS: patched companion renders all three native diagrams; stored Agent facts, legacy Run and historical HTML/SVG preserved. ${JSON.stringify(result)}`)
+  console.log(`PASS: patched companion renders only business flow diagrams. Stored Agent facts, legacy Run and historical HTML/SVG preserved. ${JSON.stringify(result)}`)
 }

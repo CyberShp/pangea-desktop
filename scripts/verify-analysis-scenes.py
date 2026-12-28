@@ -33,42 +33,7 @@ def scene_flow_fixture():
             {'path_id': 'ready', 'node_ids': ['entry', 'check', 'accept']},
             {'path_id': 'not-ready', 'node_ids': ['entry', 'check', 'reject']}],
         'source_evidence': evidence,
-        'sequence': {
-            'format_version': 'sequence-v1', 'title': '就绪分支返回', 'status': 'ready',
-            'participants': [
-                {'id': 'caller', 'label': '函数调用边界', 'description': '仅表示函数入参与返回边界，不推定调用方实现'},
-                {'id': 'session', 'label': 'connect_session'}],
-            'messages': [{'id': i, 'from': a, 'to': b, 'label': label, 'kind': kind, 'source_evidence': evidence}
-                         for i, a, b, label, kind in [
-                ('invoke', 'caller', 'session', 'connect_session(ready)', 'call'),
-                ('check', 'session', 'session', '判断!ready', 'self'),
-                ('accept', 'session', 'caller', '返回0', 'return'),
-                ('reject', 'session', 'caller', '返回-1', 'return')]],
-            'fragments': [{'id': 'readiness', 'kind': 'alt', 'operands': [
-                {'condition': 'ready!=0', 'message_ids': ['accept']},
-                {'condition': 'ready==0', 'message_ids': ['reject']}]}],
-            'notes': ['静态合成函数，仅返回数值；不代表执行网络连接；互斥返回不串接。']},
-        'call_graph': {
-            'format_version': 'call-graph-v1', 'title': '单函数就绪判断', 'status': 'ready',
-            'root': 'connect_session',
-            'functions': [{'id': 'connect_session', 'kind': 'function', 'label': 'connect_session',
-                           'signature': 'int connect_session(int ready)', 'file': 'src/tls.c', 'line': 1}],
-            'calls': [],
-            'variables': [{'function': 'connect_session', 'name': 'ready', 'reads': ['ready'],
-                           'compute': '!ready', 'writes': '无写入', 'line': 1}],
-            'notes': ['函数体没有函数调用；不补造网络连接或调用方实现。']},
     }
-
-
-def sequence_review_note(record_id, unit_id, version_set_id):
-    return {'kind': 'note', 'body': {
-        'format_version': 'sequence-path-review-v1',
-        'version_set_id': version_set_id, 'unit_id': unit_id,
-        'record_id': record_id, 'checks': [
-            {'field': 'paths[0]', 'basis': 'sample:src/tls.c:1：ready 为真时越过提前返回，返回 0；对应 entry → check → accept，消息 invoke → check → accept。'},
-            {'field': 'paths[1]', 'basis': 'sample:src/tls.c:1：!ready 为真时提前返回 -1；对应 entry → check → reject，消息 invoke → check → reject。'},
-            {'field': 'sequence.fragments[0].operands[0]', 'basis': 'sample:src/tls.c:1：ready 分支在调用后返回 0，无网络连接操作。'},
-            {'field': 'sequence.fragments[0].operands[1]', 'basis': 'sample:src/tls.c:1：!ready 分支在调用后返回 -1，不再执行 return 0。'}]}}
 
 
 class SceneAcceptance(unittest.TestCase):
@@ -139,6 +104,7 @@ class SceneAcceptance(unittest.TestCase):
         return data, data / 'runs' / 'scene-run', request
 
     def test_four_scenes_both_modes_complete_and_resume_frozen_rules(self):
+        self.assertTrue({'branch-analysis', 'coverage-analysis', 'risk-analysis'}.issubset(SCENES))
         for scenario in SCENES:
             for mode in ['depth', 'speed']:
                 with self.subTest(scenario=scenario, mode=mode), tempfile.TemporaryDirectory() as temp, patch(
@@ -161,6 +127,9 @@ class SceneAcceptance(unittest.TestCase):
                     analysis = next(a for a in progress['actions'].values() if a['role'] == 'analysis')
                     task = read_json(Path(analysis['task_path']))
                     self.assertEqual(task['scenario'], scenario)
+                    self.assertEqual(task['record_contracts']['diagram'], 'flow-only-v1')
+                    self.assertNotIn('sequence_review', task['record_contracts'])
+                    self.assertIn('scene_flow.md', ' '.join(task['rubric_paths']))
                     if scenario == 'risk-analysis':
                         self.assertEqual(task['record_contracts'], scene_spec(scenario)['record_contracts'])
                         self.assertIn('c_cpp_risk_v2.md', ' '.join(task['rubric_paths']))
@@ -189,11 +158,26 @@ class SceneAcceptance(unittest.TestCase):
                         'system_result': 'fixture', 'external_observation': 'fixture',
                         'exclusion_condition': 'fixture', 'source_evidence': ['sample:src/tls.c:1'],
                         'evidence_quotes': [{'ref': 'sample:src/tls.c:1', 'snippet': 'if (!ready) return -1;'}]}
+                    flow_body = scene_flow_fixture()
+                    flow_body['paths'][1]['case_ids'] = ['TC-01']
+                    case_body = {
+                        'format_version': task['record_contracts']['test_case'], 'case_id': 'TC-01',
+                        'title': '未就绪时拒绝连接请求', 'purpose': 'branch',
+                        'steps': [{'action': '以 ready=0 调用合成接口 connect_session', 'expected': '返回 -1'}],
+                        'external_observations': [], 'flow_refs': [{'flow_id': 'F1', 'path_id': 'not-ready'}],
+                    }
+                    if scenario == 'coverage-analysis':
+                        gap = read_json(run / 'inputs/coverage-gaps.json')[0]
+                        case_body.update(purpose='coverage', coverage_refs=[gap['coverage_id']],
+                                         summary='合成覆盖数据，仅验证补测用例与冻结缺口的关联。')
                     saved = result_write(*binding, expected_revision=0, records=[
                         *([{'kind': 'check', 'body': risk_check}, {'kind': 'risk', 'body': risk}] if scenario == 'risk-analysis' else []),
-                        {'kind': 'flow', 'body': scene_flow_fixture()},
-                        {'kind': 'summary', 'body': '合成样例：未确认产品风险，无新增补测。'}])
+                        {'kind': 'flow', 'body': flow_body},
+                        {'kind': 'test_case', 'body': case_body},
+                        {'kind': 'summary', 'body': '合成流程与用例，仅作集成验证。'}])
                     self.assertEqual(saved['warnings'], [])
+                    self.assertEqual(saved['diagram_diagnostics'], [])
+                    self.assertNotIn('diagram_repair_hint', saved)
                     # Simulate a stopped host: recovery reuses the bound analysis and records.
                     result_before_resume = first_result_path.read_bytes()
                     resumed = resume_run(str(data), 'scene-run', host_quiescent=True)
@@ -229,26 +213,7 @@ class SceneAcceptance(unittest.TestCase):
                             self.assertIn('确认再次连接可恢复', input_read(*binding, input_id='rubric_user_tls-recovery')['text'])
                             current = read_json(Path(task['result_path']))
                             if task.get('review_stage') == 'comparison_review':
-                                self.assertEqual(task['record_contracts']['sequence_review'], 'sequence-path-review-v1')
-                                if scenario == 'module-analysis' and mode == 'speed':
-                                    # A pass without the frozen flow receipt must still be rejected.
-                                    incomplete = review_decide(*binding, expected_revision=current['revision'], decision={
-                                        'disposition': 'pass', 'version_set_id': task['version_set_id'],
-                                        'correction_record_ids': [], 'summary': '缺少时序依据的负向协议样例'})
-                                    work_finish(*binding, revision=incomplete['revision'])
-                                    settle_action(*binding[:3])
-                                    rejected = read_json(run / 'progress.json')
-                                    self.assertEqual(rejected['lifecycle_status'], 'running')
-                                    rejected_review = rejected['actions'][review['action_id']]
-                                    self.assertEqual(rejected_review['status'], 'pending')
-                                    self.assertIn('缺少时序对照依据', rejected_review['error'])
-                                    bind_action(*binding)
-                                    current = read_json(Path(task['result_path']))
-                                flow = next(r for r in read_json(first_result_path)['records'] if r['kind'] == 'flow')
-                                saved_review = result_write(*binding, expected_revision=current['revision'], records=[
-                                    sequence_review_note(flow['record_id'], unit_id, task['version_set_id'])])
-                                self.assertEqual(saved_review['warnings'], [])
-                                current = read_json(Path(task['result_path']))
+                                self.assertNotIn('sequence_review', task['record_contracts'])
                                 if scenario == 'risk-analysis':
                                     saved_review = result_write(*binding, expected_revision=current['revision'], records=[{'kind': 'note', 'body': {
                                         'format_version': 'behavior-review-check-v1', 'unit_id': unit_id, 'version_set_id': task['version_set_id'],
@@ -279,10 +244,6 @@ class SceneAcceptance(unittest.TestCase):
                             current = read_json(Path(task['result_path']))
                             flow = next(r for r in current['records'] if r['kind'] == 'flow')
                             saved = result_supersede(*binding, expected_revision=current['revision'], target_record_ids=[flow['record_id']], replacement={'kind': 'flow', 'body': {**flow['body'], 'text': flow['body']['text'] + ' 返回值只表示本函数判断，不代表网络已建立。'}})
-                            replacement = next(r for r in read_json(Path(task['result_path']))['records']
-                                               if r['kind'] == 'flow' and r['record_id'] != flow['record_id'])
-                            saved = result_write(*binding, expected_revision=saved['revision'], records=[
-                                sequence_review_note(replacement['record_id'], unit_id, closure['action_id'])])
                             self.assertEqual(saved['warnings'], [])
                             work_finish(*binding, revision=saved['revision'])
                             settle_action(*binding[:3])
@@ -306,9 +267,16 @@ class SceneAcceptance(unittest.TestCase):
                     self.assertNotIn('直接审核首轮结果', report)
                     self.assertNotIn('独立盲审后对照复核', report)
                     self.assertIn('检查!ready', report)
+                    self.assertIn('未就绪时拒绝连接请求', report)
+                    self.assertIn('TC-01', report)
+                    if scenario == 'coverage-analysis':
+                        self.assertIn(gap['coverage_id'], report)
                     self.assertIn('report-assets/', report)
-                    self.assertIn('时序交互', report)
-                    self.assertTrue(list((run / 'report-assets').glob('*.svg')))
+                    self.assertIn('**流程图**', report)
+                    for content in (report, html):
+                        for obsolete in ('时序交互', '函数与变量关系', '时序图', '函数调用图', '三图格式诊断'):
+                            self.assertNotIn(obsolete, content)
+                    self.assertEqual(len(list((run / 'report-assets').glob('*.svg'))), 1)
                     if scenario == 'risk-analysis':
                         self.assertIn('风险检查账本', report)
                         self.assertIn('```c', report)

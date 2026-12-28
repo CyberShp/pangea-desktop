@@ -1,22 +1,25 @@
-# 原生流程、时序与函数变量图
+# 业务流程图
 
-2026-10-21 起，Desktop 不再携带或调用 Archify。普通源码分析 Agent 在既有 `behavior-flow-v1` 流程记录中提供 `sequence` 与 `call_graph` 结构化事实，工作台读取同一版本的数据进行本地布局和 SVG 展示。没有独立生图会话、10/20 分钟生图预算或模型排版返修。
+分支分析、风险分析和覆盖率分析均保留。新任务在当前分析中交付 `behavior-flow-v1` 业务流程，包含节点、连线、路径和源码依据。宿主按保存的事实生成流程图，提供文字流程、分支阅读和 SVG 等导出。离线包为每条可绘制流程输出一份流程图。
 
-Agent 负责真实参与者、消息、条件分支、函数调用点、参数映射及变量读写；渲染器只计算图形位置，不补造交互或调用关系。时序数据不包含像素坐标。未知或不适用的关系明确标注，结构不完整不应阻断主分析的有效结果。
+新任务使用 `record_contracts.diagram=flow-only-v1`，保留流程结构检查和路径提示。无需整理时序消息、调用图或变量表，也无需提交附图复核记录。分析仍需核实影响结果的调用关系、事件顺序和业务边界。
 
-旧 Run 继续使用原冻结合同。未提供新字段的历史流程显示“本次分析未提供”，不会把节点顺序猜成时序或函数调用。已有 `派生视图/archify/` 中的 HTML、SVG 和记录继续保留；无需旧绘图引擎即可阅读已有产物。
+旧 Run 按原冻结规则解释。阅读和导出不会改写原记录、报告或历史图。已有归档保持只读，原始快照保留旧字段。工作台和重新生成的离线包只绘制流程图。
 
 ## 构建与升级验证
 
-- `scripts/verify-native-diagrams.mjs <companion-root>` 使用已安装 companion 读取一个合成 source-first Run，验证三种原生 SVG，以及新字段在投影中保持原值、旧流程不被补造图数据。
-- Windows 成品构建在打包后调用上述检查，使用包内 Node 和 companion；不访问模型或网络。
-- `scripts/verify-diagram-upgrade.mjs prepare|verify <package> <data-root>` 在补丁替换前创建一次夹具，替换后校验整份 Run（包括历史 HTML/SVG）的哈希，并只在 Run 之外写验收导出。
-- `scripts/verify-release-patch.ps1` 继续校验用户本地 Skill、任务输入/结果和历史图文件保留，并检查目标包不再包含 Archify。
-- `scripts/verify-flow-runtime.mjs` 保留包内 Python、Coverage 和 Skill 验收，图表部分改为三种原生渲染，并用 XML 解析器检查 SVG。
+- `scripts/verify-analysis-scenes.py` 用合成输入检查各场景的快速和深度模式，验证新任务只写流程也可完成、恢复和发布报告。
+- `scripts/verify-native-diagrams.mjs <companion-root>` 从合成 Run 读取流程，检查 SVG、离线包、历史事实与读取前后的文件摘要。
+- `scripts/verify-diagram-upgrade.mjs prepare|verify <package> <data-root>` 用升级前夹具核对整份 Run 的哈希，包括历史 HTML 与 SVG，验收导出单独保存。
+- `scripts/verify-flow-runtime.mjs` 保留包内 Python、Coverage 和 Skill 验收，并用 XML 解析器检查流程图。
 
-这些检查验证打包、数据传递和确定性渲染，不代替真实模型对源码的分析质量验收。组件固定提交须同时包含 pangea-agent 的数据生成规则与 companion 的展示支持。
+这些检查验证数据传递和渲染。真实模型的分析质量需独立评估。正式发版需同步锁定配套的 Agent 和插件提交。
 
-## 2026-10-21 字段错配与不完整显示修复
+## 历史版本记录
+
+以下记录描述原三图版本的行为。
+
+### 2026-10-21 字段错配与不完整显示修复
 
 用户报告七条流程仅主干时序图部分可见，消息缺 ID、片段无法识别，函数调用端点、变量所属函数和 notes 类型不符合预期。已核实：生成规则文末的“不要用 from/to”未限定业务流程 edges，与嵌套时序消息及函数调用必须使用 from/to 存在歧义；渲染器会丢弃无 ID 消息，并隐藏无法确认片段的关联消息。未拿到该批原始 JSON，不能断言缺字段来自何种别名，也不能将合成测试称为已补齐用户历史分析。
 
