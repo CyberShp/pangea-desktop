@@ -53,6 +53,37 @@ function Read-State {
   return $State
 }
 
+# WScript.Shell can lose characters outside the runner's ANSI code page.
+# Read the same Unicode shell link that Explorer uses, including on en-US.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+
+public static class ShortcutReader {
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    private class ShellLink {}
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkW {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path,
+                     int capacity, IntPtr findData, uint flags);
+    }
+    public static string Target(string file) {
+        object link = new ShellLink();
+        try {
+            ((IPersistFile)link).Load(file, 0);
+            var path = new StringBuilder(32768);
+            ((IShellLinkW)link).GetPath(path, path.Capacity, IntPtr.Zero, 0);
+            return path.ToString();
+        } finally {
+            Marshal.FinalReleaseComObject(link);
+        }
+    }
+}
+'@
+
 function Install-Candidate([string]$Options = '/S') {
   Invoke-Program $Setup $Options
   $Entry = Get-ItemProperty -LiteralPath $Key
@@ -61,10 +92,11 @@ function Install-Candidate([string]$Options = '/S') {
       -not (Test-Path -LiteralPath $Uninstaller -PathType Leaf)) {
     throw 'Invalid per-user uninstall entry.'
   }
-  $Shell = New-Object -ComObject WScript.Shell
   foreach ($Link in $Links) {
-    if (-not (Test-Path -LiteralPath $Link -PathType Leaf) -or $Shell.CreateShortcut($Link).TargetPath -ne $Launcher) {
-      throw "Missing or misdirected shortcut: $Link"
+    if (-not (Test-Path -LiteralPath $Link -PathType Leaf)) { throw "Missing shortcut: $Link" }
+    $Target = [ShortcutReader]::Target($Link)
+    if ($Target -ne $Launcher -or -not (Test-Path -LiteralPath $Target -PathType Leaf)) {
+      throw "Invalid shortcut $Link, expected '$Launcher', got '$Target'."
     }
   }
   & (Join-Path $PSScriptRoot 'start-acp-dev.ps1') -PackageDirectory $Root -WhatIf
@@ -166,7 +198,7 @@ Uninstall-Candidate
 # A real release appends its signed proof after Windows acceptance. Check that
 # this NSIS build also runs with a trailing block, without using a signing key.
 $DefaultMarker = $Marker
-$Overlay = Join-Path $PackageDirectory 'offline-proof-smoke.exe'
+$Overlay = Join-Path (Split-Path -Parent $Setup) 'offline-proof-smoke.exe'
 Copy-Item -LiteralPath $Setup -Destination $Overlay -ErrorAction Stop
 [IO.File]::AppendAllText($Overlay, ('x' * 1500) + 'PANGEA-OFFLINE-1', [Text.Encoding]::ASCII)
 $Setup = $Overlay
