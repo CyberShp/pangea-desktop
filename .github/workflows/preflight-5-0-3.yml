@@ -1,0 +1,53 @@
+name: PANGEA 5.0.3 input and network checks
+on:
+  push:
+    branches: ['ci/verify-5.0.3-3f38edee']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      PANGEA_REQUIRE_DOM_TESTS: '1'
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3f38edee9964e560ab3e8e25f66119d66822066e
+          path: desktop
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - name: Compute fingerprints from clean pinned inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C desktop rev-parse HEAD)" = "3f38edee9964e560ab3e8e25f66119d66822066e"
+          for item in dshPangea:dsh-pangea pangeaAgent:pangea-agent pangeaVerify:pangea-verify; do
+            key="${item%%:*}"
+            name="${item#*:}"
+            revision="$(node -e 'const k=process.argv[1], pin=require("./desktop/pangea.components.json")[k];if(pin.commit!==require("./desktop/rc4/components.json")[k]) process.exit(1); console.log(pin.commit)' "$key")"
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+            git init -q "$name"
+            git -C "$name" -c core.autocrlf=false fetch -q --no-tags --no-recurse-submodules --depth=1 "https://github.com/CyberShp/$name.git" "$revision"
+            git -C "$name" -c core.autocrlf=false checkout -q --detach FETCH_HEAD
+            test "$(git -C "$name" rev-parse HEAD)" = "$revision"
+            test -z "$(git -C "$name" status --porcelain)"
+          done
+          mkdir -p runtime/verify
+          cp -R pangea-verify/{bin,skills,src,tools} runtime/verify/
+          node desktop/scripts/rc4-inputs.mjs --print
+          node desktop/scripts/check-entry.mjs
+      - name: Run network regressions including local SSH and DOM checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund --ignore-scripts --no-save --no-package-lock ssh2@1.17.0 react@19.2.3 react-dom@19.2.3 happy-dom@21.0.4
+          cd dsh-pangea/plugins/dsh-pangea-companion
+          node scripts/build-client.mjs
+          git diff --exit-code --stat -- lib/client.js
+          node --check lib/client.js
+          node --test --test-concurrency=2 --test-reporter=spec tests/{array-vrf,dorado-*,topology-*,direct-*,switch-*,probe-*,manual-topology-store,manual-wiring,port-counters,host-discovery,mixed-switch,mixed-topology,tcpdump-probe}.test.mjs
