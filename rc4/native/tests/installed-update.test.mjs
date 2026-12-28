@@ -267,7 +267,14 @@ test('interrupted HTTPS update resumes from the signed payload offset and verifi
     }})
   }
   const seen=[]
-  await stageRelease(home,candidate,x=>seen.push(x),resume)
+  const phases=[]
+  await stageRelease(home,candidate,(x,phase)=>{seen.push(x);phases.push(phase)},resume)
+  const verifying=phases.indexOf('verify')
+  assert.ok(verifying>=2 && phases.slice(0,verifying).every(p=>p==='download'))
+  assert.ok(phases.slice(verifying).every(p=>p==='verify'))
+  assert.equal(seen[verifying-1],1)
+  assert.equal(seen[verifying],0)
+  assert.ok(seen.slice(verifying+1).some(n=>n>0 && n<1))
   assert.equal(seen[0],start/packet.length)
   assert.equal(seen.at(-1),1)
   assert.deepEqual(readFileSync(join(target,name)),packet)
@@ -284,13 +291,15 @@ test('resuming: never append unrelated bytes, retry without Range on 416 and rep
     const cross=async()=>Response.redirect('https://wrong.invalid/setup.exe')
     await assert.rejects(stageRelease(home,candidate,()=>{},cross),/同源/)
     assert.equal(existsSync(join(target,name)),false)
-    const ranges=[]
-    await stageRelease(home,candidate,()=>{},async(_url,init)=>{
+    const ranges=[],download=[]
+    await stageRelease(home,candidate,(x,phase)=>{ if (phase==='download') download.push(x) },async(_url,init)=>{
       const range=new Headers(init.headers).get('range')
       ranges.push(range)
       if(range && fallback===416) return new Response(null,{status:416})
       return new Response(packet)
     })
+    assert.deepEqual(download.slice(0,2),[7/packet.length,0])
+    assert.equal(download.at(-1),1)
     assert.deepEqual(ranges,fallback===416?['bytes=7-',null]:['bytes=7-'])
     assert.deepEqual(readFileSync(join(target,name)),packet)
   }
@@ -357,4 +366,20 @@ test('a different signed manifest reports its verified version and expected inst
     return true
   })
   assert.equal(existsSync(join(home,'updates')),false)
+})
+
+test('closing while checking an HTTPS payload preserves the fully received bytes for a fresh verification',async t=>{
+  const {home,target,name,online,packet,fetcher,calls}=onlineFixture(t)
+  const candidate=await online()
+  await assert.rejects(stageRelease(home,candidate,(_,phase)=>{
+    if (phase==='verify') throw Error('CLOSED')
+  },fetcher),/CLOSED/)
+  assert.equal(existsSync(join(target,name)),false)
+  const requests=calls.length
+  const progress=[]
+  await stageRelease(home,candidate,(fraction,phase)=>progress.push([phase,fraction]),fetcher)
+  assert.equal(calls.length,requests)
+  assert.deepEqual(progress.slice(0,2),[['download',1],['verify',0]])
+  assert.deepEqual(progress.at(-1),['verify',1])
+  assert.deepEqual(readFileSync(join(target,name)),packet)
 })

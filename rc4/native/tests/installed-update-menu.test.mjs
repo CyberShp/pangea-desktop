@@ -22,10 +22,20 @@ const { attachUpdateController, validUpdateAction } = await import('../../../src
 hooks.deregister()
 delete globalThis.pangeaMenuFixture
 
-function setup(t) {
+function setup(t,{failView=false}={}) {
+  const motion={created:0, destroyed:0, visible:false, behindDialog:false, states:[], taskbar:[]}
+  function makeView() {
+    motion.created++
+    if (failView) throw Error('view unavailable')
+    return {
+      show(state) { motion.visible=true; motion.states.push(state) },
+      hide() { motion.visible=false },
+      destroy() { motion.visible=false; motion.destroyed++ },
+    }
+  }
   const home = realpathSync(mkdtempSync(join(tmpdir(),'pangea-menu-')))
   const win = Object.assign(new EventEmitter(),{
-    isDestroyed:()=>false, setMenu(){ assert.fail('Settings must not reattach the native menu') }, setTitle(){}, getTitle:()=>'', setProgressBar(){}
+    isDestroyed:()=>false, setMenu(){ assert.fail('Settings must not reattach the native menu') }, setTitle(){}, getTitle:()=>'', setProgressBar(n){ motion.taskbar.push(n) }
   })
   t.after(()=>{ win.emit('closed'); rmSync(home,{recursive:true,force:true}) })
   const key = join(home,'key.pem')
@@ -82,12 +92,13 @@ function setup(t) {
     return {filePaths:[join(home,options.filters[0].extensions[0]==='exe'?name:'release.json')]}
   }
   electron.dialog.showMessageBox=async (_,options)=>{
+    if (motion.visible) motion.behindDialog=true
     events.dialogs.push(options)
     return {response:events.answers.shift()??1}
   }
   electron.app.quit=()=>events.quit++
-  const update=attachUpdateController(win,home,'5.0.0',key)
-  return {home,update,win,network,events,assets,version,name,payload}
+  const update=attachUpdateController(win,home,'5.0.0',key,makeView)
+  return {home,update,win,network,events,assets,version,name,payload,motion}
 }
 
 test('renderer actions cannot pass arbitrary file paths or invoke startup',()=>{
@@ -112,11 +123,12 @@ test('fresh install uses the built-in HTTPS service, asks before download and ne
 })
 
 test('startup is silent on network failure and discards a late reply after a manual import',async t=>{
-  const {home,update,events,network}=setup(t)
+  const {home,update,events,network,motion}=setup(t)
   const get=network.fetch
   network.fetch=async()=>{ throw Error('unreachable') }
   await update('startup')
   assert.equal(events.dialogs.length,0)
+  assert.equal(motion.created,0)
   const gate=Promise.withResolvers(),started=Promise.withResolvers()
   network.fetch=async(...args)=>{started.resolve(); await gate.promise; return get(...args)}
   const pending=update('startup')
@@ -124,6 +136,8 @@ test('startup is silent on network failure and discards a late reply after a man
   await update('import')
   gate.resolve()
   await pending
+  assert.equal(motion.created,1)
+  assert.equal(motion.destroyed,1)
   assert.deepEqual(events.files,[['exe']])
   assert.deepEqual(events.dialogs.map(d=>d.buttons[0]),['退出并安装'])
   assert.equal(await savedSource(home),undefined)
@@ -164,7 +178,7 @@ test('custom HTTPS source needs native confirmation, signed metadata and can be 
 })
 
 test('busy then retry: one verified download, exactly one confirmed shutdown, no external filename in IPC',async t=>{
-  const {home,update,events,name,payload,version}=setup(t)
+  const {home,update,events,name,payload,version,motion}=setup(t)
   const messages=[],statuses=['busy','scheduled']
   const oldSend=Object.getOwnPropertyDescriptor(process,'send')
   const oldConnected=Object.getOwnPropertyDescriptor(process,'connected')
@@ -185,6 +199,12 @@ test('busy then retry: one verified download, exactly one confirmed shutdown, no
   events.answers.push(0,0,0)
   await update('check')
   assert.deepEqual(events.dialogs.map(d=>d.buttons[0]),['下载更新','退出并安装','重试安装'])
+  assert.deepEqual(motion.states.map(s=>s.phase),['checking','download','download','verify','verify','prepare','prepare'])
+  assert.deepEqual(motion.states.slice(1,5).map(s=>s.bytes),[0,payload.length,0,payload.length])
+  assert.ok(motion.states.slice(1,5).every(s=>s.total===payload.length && s.version===version))
+  assert.equal(motion.behindDialog,false)
+  assert.equal(motion.destroyed,1)
+  assert.equal(motion.taskbar.at(-1),-1)
   assert.deepEqual(messages.map(m=>m.kind),['install-update','install-update','update-confirmed'])
   assert.equal(messages.at(-1).id,messages[1].id)
   assert.deepEqual(Object.keys(messages[1]).sort(),['id','kind','version'])
@@ -220,6 +240,11 @@ test('import shows the signed source, selected file and manifest version for leg
   const embedded=events.dialogs.pop()
   assert.equal(embedded.buttons[0],'退出并安装')
   assert.match(embedded.detail,/安装包内嵌清单与签名/)
+  assert.deepEqual(f.motion.states.map(s=>s.phase),['checking','import','import','checking','import','import'])
+  assert.equal(f.motion.states.at(-1).total,payload.length)
+  assert.equal(f.motion.states.at(-1).bytes,payload.length)
+  assert.equal(f.motion.behindDialog,false)
+  assert.equal(f.motion.destroyed,2)
   assert.ok(embedded.detail.includes(name))
   assert.ok(embedded.detail.includes('清单版本　'+version))
   assert.deepEqual(readFileSync(join(home,'updates',version,name)),payload)
@@ -265,4 +290,71 @@ test('a stale sidecar, invalid signature or mismatched bytes block import and id
   await rejected(new RegExp('大小.*'+payload.length+' 字节，实际为 '+embedded.length+' 字节'),true)
   writeFileSync(join(home,name),Buffer.alloc(payload.length,0x41))
   await rejected(/SHA-256 校验失败/,true)
+})
+
+test('mounted share and signed cache use different phases, without exposing the selected path',async t=>{
+  const {update,motion,events,version,payload}=setup(t)
+  events.answers.push(0,1,0,1)
+  await update('choose')
+  await update('check')
+  assert.deepEqual(motion.states.map(s=>s.phase),['checking','copy','copy','checking','verify','verify'])
+  for (const s of motion.states) {
+    assert.ok(Object.keys(s).every(k=>['phase','version','bytes','total','rate'].includes(k)))
+    if (s.phase!=='checking') {
+      assert.equal(s.total,payload.length)
+      assert.equal(s.version,version)
+    }
+  }
+  assert.equal(motion.behindDialog,false)
+  assert.equal(motion.visible,false)
+  assert.equal(motion.destroyed,2)
+  assert.deepEqual(events.urls,[])
+})
+
+test('manual check closes its window on parent teardown and ignores any late reply',async t=>{
+  const {update,win,network,motion,events}=setup(t)
+  const entered=Promise.withResolvers(), gate=Promise.withResolvers()
+  network.fetch=async()=>{ entered.resolve(); await gate.promise; throw Error('offline') }
+  const pending=update('check')
+  await entered.promise
+  try {
+    assert.equal(motion.visible,true)
+    await update('import')
+    assert.deepEqual(events.files,[])
+    win.isDestroyed=()=>true
+    win.emit('closed')
+    assert.equal(motion.destroyed,1)
+  } finally {
+    gate.resolve()
+    await pending
+  }
+  assert.equal(motion.destroyed,1)
+  assert.equal(motion.visible,false)
+  assert.deepEqual(events.dialogs,[])
+})
+
+test('a corrupt online payload reports a verification error, never offers installation',async t=>{
+  const {update,assets,name,payload,motion,events}=setup(t)
+  assets[name]=Buffer.alloc(payload.length,0xAA)
+  events.answers.push(0)
+  await update('check')
+  assert.equal(motion.states.at(-1).phase,'verify')
+  assert.ok(motion.states.at(-1).bytes<payload.length)
+  assert.equal(motion.destroyed,1)
+  assert.equal(motion.visible,false)
+  assert.equal(motion.behindDialog,false)
+  assert.equal(events.dialogs.length,2)
+  assert.equal(events.dialogs.at(-1).type,'error')
+  assert.match(events.dialogs.at(-1).detail,/SHA-256/)
+  assert.equal(events.quit,0)
+})
+
+test('broken progress UI still leaves the native taskbar, verification and approval gate working',async t=>{
+  const {update,motion,events}=setup(t,{failView:true})
+  await update('import')
+  assert.equal(motion.created,1)
+  assert.ok(motion.taskbar.includes(1))
+  assert.equal(motion.taskbar.at(-1),-1)
+  assert.equal(events.dialogs.at(-1).buttons[0],'退出并安装')
+  assert.equal(events.quit,0)
 })
