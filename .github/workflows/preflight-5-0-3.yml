@@ -45,7 +45,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npm install --no-audit --no-fund --ignore-scripts --no-save --no-package-lock ssh2@1.17.0 react@19.2.3 react-dom@19.2.3 happy-dom@21.0.4
+          npm install --no-audit --no-fund --ignore-scripts --no-save --no-package-lock ssh2@1.17.0 react@19.2.3 react-dom@19.2.3 happy-dom@21.0.4 @deepseek-ai/dsh-tool-registry-native@0.3.0-rc.5 @deepseek-ai/dsh-jobs@0.3.0-rc.5 @deepseek-ai/dsh-subagent@0.3.0-rc.5 @deepseek-ai/dsh-tools@0.3.0-rc.5 yaml@2.9.1
+          ln -s "$PWD/dsh-pangea/plugins/dsh-pangea" node_modules/dsh-pangea
           cd dsh-pangea/plugins/dsh-pangea-companion
           node scripts/build-client.mjs
           git diff --exit-code --stat -- lib/client.js
