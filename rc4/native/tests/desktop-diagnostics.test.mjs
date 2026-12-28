@@ -4,9 +4,20 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpa
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { DesktopCheckError } from '../desktop.mjs'
+import { pathToFileURL } from 'node:url'
 
-test('failure events never serialize raw page text, console output, paths or selectors',()=>{
+// These checks run before the native dependencies are staged in a clean package build.
+function desktopFixture(t) {
+  const root=mkdtempSync(join(realpathSync(tmpdir()),'desktop-failure-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  for (const name of ['desktop.mjs','portable.mjs']) copyFileSync(join(import.meta.dirname,'..',name),join(root,name))
+  writeFileSync(join(root,'isolation.mjs'),'export const isolatedEnvironment=()=>({}), installDir=import.meta.dirname')
+  writeFileSync(join(root,'launcher.mjs'),'export function superviseHost() {}')
+  return root
+}
+
+test('failure events never serialize raw page text, console output, paths or selectors',async t=>{
+  const {DesktopCheckError}=await import(pathToFileURL(join(desktopFixture(t),'desktop.mjs')).href)
   const failure = new DesktopCheckError('not/a/suite',{
     step:'click [label=secret]', failureCode:'BAD_TOKEN', error:'private',
     errors:['account/private'], sourceLine:'12', screenshot:'private',
@@ -16,12 +27,8 @@ test('failure events never serialize raw page text, console output, paths or sel
 })
 
 test('an Electron navigation assertion reaches the portable status log with a safe source location',t=>{
-  const root=mkdtempSync(join(realpathSync(tmpdir()),'desktop-failure-'))
-  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const root=desktopFixture(t)
   const base=join(root,'data')
-  for (const name of ['desktop.mjs','portable.mjs']) copyFileSync(join(import.meta.dirname,'..',name),join(root,name))
-  writeFileSync(join(root,'isolation.mjs'),'export const isolatedEnvironment=()=>({}), installDir=import.meta.dirname')
-  writeFileSync(join(root,'launcher.mjs'),'export function superviseHost() {}')
   mkdirSync(join(root,'checks'))
   writeFileSync(join(root,'checks','package.mjs'),`
     import {EventEmitter} from 'node:events'
