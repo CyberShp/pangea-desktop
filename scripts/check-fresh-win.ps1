@@ -117,6 +117,12 @@ function Invoke-Workbench([string]$Argument, [string]$Mode) {
       foreach ($Line in (Get-Content -LiteralPath $EventFile.FullName -Encoding UTF8)) {
         if ($Line -cmatch '"stage":"([a-zA-Z0-9_-]{1,64})"') { Write-Host "Reached $($Matches[1])" }
         if ($Line -cmatch '"reason":"([A-Z0-9_]{1,80})"') { Write-Host "Failure code $($Matches[1])" }
+        if ($Mode -ceq '--self-test' -and $Line -cmatch '"stage":"failed"') {
+          if ($Line -cmatch '"suite":"(cold|navigation|spaces|restoreSpaces|extensions)"') { Write-Host "Failed suite $($Matches[1])" }
+          if ($Line -cmatch '"step":"([a-zA-Z][a-zA-Z0-9_-]{0,79})"') { Write-Host "Failed step $($Matches[1])" }
+          if ($Line -cmatch '"sourceLine":([1-9][0-9]{0,4})[,}]') { Write-Host "Check script line $($Matches[1])" }
+          if ($Line -cmatch '"screenshot":true') { Write-Host 'A local failed.png was saved in the disposable check instance.' }
+        }
       }
     }
     throw

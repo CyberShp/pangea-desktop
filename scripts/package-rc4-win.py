@@ -170,7 +170,7 @@ def assemble(tmp, tree, args):
     run(DESKTOP, 'node', 'scripts/product-agent-assets.mjs', STAGE / 'runtime/agent', agent)
     install_modules(tmp, native, args.offline)
     copy(DESKTOP / 'build/pangea-update-public-key.pem', native / 'update-public-key.pem')
-    for f in ('installed-update.mjs','acp-settings.mjs','agent-path.mjs','agent-template.mjs','auto-resume.mjs','boot.mjs','csp-entry.mjs','desktop.mjs','host-worker.mjs','isolation.mjs','knowledge-env.cjs',
+    for f in ('installed-update.mjs','acp-settings.mjs','agent-path.mjs','agent-template.mjs','auto-resume.mjs','boot.mjs','csp-entry.mjs','desktop.mjs','desktop-identity.mjs','maintenance.mjs','host-worker.mjs','isolation.mjs','knowledge-env.cjs',
               'launcher.mjs','portable.mjs','probe.mjs','windows-host.mjs','package.json','web.patch.yml',
               'out/main/index.js','out/preload/index.cjs','checks/package.mjs','checks/business.mjs','checks/case/start.mjs',
               'tests/windows-host.test.mjs','tests/agent-template.test.mjs'):
@@ -183,7 +183,9 @@ def assemble(tmp, tree, args):
     copy(tree / 'PANGEA.exe', tree / 'PANGEA-Check.exe')
     copy(WIN / 'README.md', tree / 'README.md')
     copy(DESKTOP / 'LICENSE', tree / 'LICENSE')
-    (tree / 'versions.json').write_text(json.dumps(dict(versions, version=version, profile='installed', platform='win32-x64', assets=assets,
+    build_commit = subprocess.check_output(['git','rev-parse','HEAD'], cwd=DESKTOP, text=True).strip()
+    check(re.fullmatch('[0-9a-f]{40}', build_commit), 'Cannot determine desktop revision')
+    (tree / 'versions.json').write_text(json.dumps(dict(versions, version=version, buildCommit=build_commit, profile='installed', platform='win32-x64', assets=assets,
         signed=False, wheels=count, source='isolated working trees'),indent=2)+'\n')
     # Run the package's own resolution checks via the build Node. Never load a
     # Windows native addon on the build machine.
@@ -205,7 +207,7 @@ def assemble(tmp, tree, args):
 
 
 def verify(tree):
-    required = ['rc4/native/knowledge-env.cjs','rc4/native/update-public-key.pem','rc4/native/installed-update.mjs','PANGEA.exe','PANGEA-Check.exe','rc4/node/bin/node.exe','rc4/runtime/python/python.exe','rc4/runtime/git/cmd/git.exe',
+    required = ['versions.json','rc4/native/desktop-identity.mjs','rc4/native/maintenance.mjs','rc4/native/knowledge-env.cjs','rc4/native/update-public-key.pem','rc4/native/installed-update.mjs','PANGEA.exe','PANGEA-Check.exe','rc4/node/bin/node.exe','rc4/runtime/python/python.exe','rc4/runtime/git/cmd/git.exe',
         'rc4/native/.vendor/electron/electron.exe','rc4/native/.vendor/electron/resources/default_app.asar',
         'rc4/runtime/agent/src/pangea_agent/cli/main.py','rc4/native/node_modules/@vscode/ripgrep-win32-x64/bin/rg.exe',
         'rc4/native/node_modules/dsh-pangea-companion/vendor/pangea-verify/bin/cli.mjs',

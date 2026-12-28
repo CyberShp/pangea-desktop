@@ -6,6 +6,22 @@ import { isolatedEnvironment, installDir } from './isolation.mjs'
 
 export const isCheckSuite = suite => ['ui','extensions','inspect','restart','spaces','restoreSpaces','navigation'].includes(suite)
 
+// No message text, raw selectors, console contents or user paths enter the receipt.
+export class DesktopCheckError extends Error {
+  constructor(suite, failure = {}) {
+    const reason = ['UI_ASSERTION_FAILED','UI_STEP_TIMEOUT','CSP_CHECK_FAILED','UI_CHECK_FAILED',
+      'DESKTOP_TIMEOUT','DESKTOP_EXITED'].includes(failure.failureCode) ? failure.failureCode : 'UI_CHECK_FAILED'
+    super(reason)
+    const {step, sourceLine} = failure
+    this.diagnostic = {
+      suite:isCheckSuite(suite) ? suite : 'cold',
+      step:typeof step==='string' && /^[a-zA-Z][a-zA-Z0-9_-]{0,79}$/.test(step) ? step : 'renderer',
+      ...(Number.isSafeInteger(sourceLine) && sourceLine > 0 && sourceLine <= 99999 ? {sourceLine} : {}),
+      screenshot:failure.screenshot === true,
+    }
+  }
+}
+
 // The local splash and the authenticated workbench share one Electron process.
 // Either side may finish first. Never pass a login URL to the splash.
 export function prepareDesktop(instance) {
@@ -80,9 +96,31 @@ export async function openDesktop(host,{instance,check=false,suite,onRendered,in
   if (!exit) {
     window.kill('SIGKILL')
     await ended
-    throw new Error('DESKTOP_TIMEOUT')
+    throw new DesktopCheckError(suite,{failureCode:'DESKTOP_TIMEOUT'})
   }
-  if(exit.code!==0 || evidence?.kind!=='rendered') throw new Error('DESKTOP_FAILED '+JSON.stringify(evidence ?? exit))
+  if (exit.code!==0 || evidence?.kind!=='rendered') {
+    if (check) throw new DesktopCheckError(suite,evidence?.kind==='failed' ? evidence : {failureCode:'DESKTOP_EXITED'})
+    throw new Error('DESKTOP_FAILED')
+  }
   if (confirmed) host.confirmUpdate(confirmed)
   return evidence
+}
+
+// No host URL, session, preload, or renderer-provided filenames are needed
+// for the pre-start copy dialog or the offline report viewer.
+export async function maintenanceDesktop(payload) {
+  const {window, requested, ended, dispose} = spawnDesktop('workbench',{product:false})
+  try {
+    const ready = await Promise.race([requested.then(()=>true), ended.then(()=>false),
+      sleep(30000,false,{ref:false})])
+    if (!ready) throw Error('MAINTENANCE_UNAVAILABLE')
+    const answer = new Promise(resolve=>{
+      window.once('message', reply=>resolve(reply?.kind==='maintenance-result' ? reply.choice : null))
+      window.send({kind:'maintenance',payload},()=>{})
+    })
+    const choice = await Promise.race([answer,ended.then(()=>null)])
+    if (!['done','dismiss','retry','restore'].includes(choice)) throw Error('MAINTENANCE_UNAVAILABLE')
+    await Promise.race([ended,sleep(2000,null,{ref:false})])
+    return choice
+  } finally { await dispose() }
 }

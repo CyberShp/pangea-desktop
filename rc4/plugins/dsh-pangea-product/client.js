@@ -173,7 +173,7 @@ window.__ModuleLoader__.load({
         setPending(true)
         setError('')
         try {
-          const response = await fetch(path, input ? {
+          const response = await fetch(path + (skills ? '?view=skills' : '?view=mcp'), input ? {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ ...input, revision: revision.current })
           } : { cache: 'no-store' })
@@ -185,7 +185,7 @@ window.__ModuleLoader__.load({
           if (input?.action === 'install' || input?.action === 'update') setFile(null)
         } catch (e) { if (generation.current === job) setError(e.message) }
         finally { if (generation.current === job) setPending(false) }
-      }, [])
+      }, [skills])
       useEffect(() => { void refresh(); return () => { generation.current++ } }, [refresh])
       const entries = view.entries.filter(e => e.kind === kind).sort((a, b) => Number(!!b.managed) - Number(!!a.managed))
       useEffect(() => {
@@ -202,26 +202,34 @@ window.__ModuleLoader__.load({
         try { await refresh({ action: id ? 'update' : 'install', id, text: await file.text() }) }
         catch { setError('无法读取技能文件。') }
       }
-      const row = ({ name, enabled, authorized, eligible, managed, state, description, id, toolCount }) => {
-        const summary = managed ? description : builtins.get(name) ?? description
+      const row = ({ name, enabled, authorized, eligible, managed, state, description, id, toolCount, source, verification, required, reason }) => {
+        const summary = managed || source ? description : builtins.get(name) ?? description
         const status = skills ? (enabled ? '已启用' : '已停用') : (states[state] || state)
-        const note = skills ? (enabled ? summary : '已停用，原文件仍保留。') :
-          [toolCount !== undefined && toolCount + ' 个工具', !eligible && state === 'connected' && '仅限工作台'].filter(Boolean).join(' · ')
+        const note = skills ? (enabled || source ? summary : '已停用，原文件仍保留。') :
+          [toolCount !== undefined && toolCount + ' 个工具', !eligible && state === 'connected' && ('仅限工作台' + (reason ? ' · ' + reason : ''))].filter(Boolean).join(' · ')
         const grant = authorized ? 'revoke' : 'grant'
         return h('div', { key: id || kind + name, className:'ext-bar ext-item', 'data-ext-item': name },
           h('div', { className:'ext-copy' },
             stack(h('strong', null, name),
               h('span', { className:'ext-tile', 'data-enabled':!!enabled }, authorized ? '分析已授权' : status),
-              skills && !managed && h('span', { className:'ext-tile' }, '由提供方管理')),
+              skills && h('span', { className:'ext-tile' }, source || (managed ? '工作台单文件' : '由提供方管理')),
+              verification && h('span', { className:'ext-tile' }, '核验已授权'),
+              required && h('span', { className:'ext-tile' }, '分析必需')),
             note && info(note)),
           stack(managed && enabled && file && button('update', '用所选文件更新', () => install(id)),
             eligible && button(grant, authorized ? '撤销分析授权' : '授权给分析', () => refresh({ action: grant, id })),
+            verification !== undefined && button(verification ? 'deny-live' : 'allow-live', verification ? '撤销核验授权' : '授权给核验',
+              () => refresh({ action:verification ? 'deny-live' : 'allow-live', id })),
+            !skills && (authorized || required) && button(required ? 'optional' : 'require', required ? '改为可选' : '设为分析必需',
+              () => refresh({ action:required ? 'optional' : 'require', id })),
             managed && button(enabled ? 'disable' : 'enable', enabled ? '停用' : '启用', () => refresh({ action: enabled ? 'disable' : 'enable', id }))))
       }
       const permissionRows = h('div', { style:{ marginTop:16 } }, ...entries.map(row))
       const servers = server.kind === 'list'
       const unavailable = h('p', { role:'status' }, '正在连接 MCP 管理服务…')
-      const connector = !skills && card(
+      const failure = view.unavailable?.[kind]
+      const ready = view.revision !== undefined && !failure
+      const connector = !skills && ready && card(
         bar(servers && title('服务器', '连接本地命令或远程服务，为会话添加工具。'),
           servers ? stack(
             renderFactorySlot('pangea.mcp.import', {}),
@@ -231,16 +239,21 @@ window.__ModuleLoader__.load({
         h('style', null, style),
         bar(h('h1', null, skills ? 'Skills' : 'MCP'), button('refresh', pending ? '刷新中…' : '刷新', () => refresh())),
         error && h('p', { role:'alert', className:'ext-error' }, error),
-        skills ? card(
+        failure && bar(h('p', { role:'alert', className:'ext-error' }, failure),
+          button('retry', '重试', () => refresh())),
+        skills && ready ? card(
           title('安装技能', '选择 256 KB 以内的 SKILL.md。更新时请选择同名文件，旧版本会自动备份。'),
           h('div', { className:'ext-bar', style:{ marginTop:14 } },
             h('input', { key:file ? 'selected' : 'empty', type:'file', accept:'.md', 'aria-label':'单文件技能',
               disabled:pending, hidden:!!file, onChange:e => setFile(e.target.files?.[0] ?? null) }),
             file && stack(h('strong', null, file.name), button('cancel', '取消选择', () => setFile(null))),
             button('install', '安装技能', () => install(), !file))) : connector,
+        skills && card(title('注册完整目录包', '将完整的「技能名/SKILL.md」和配套脚本放入以下任一目录，点击刷新即可注册。覆盖率查询需要在个人目录安装完整的 coverage-query 包。'),
+          view.locations?.personal && info('个人目录 · ' + view.locations.personal),
+          view.locations?.project && info('项目目录 · ' + view.locations.project + '/skills')),
         !skills && servers && view.ssh && h(SshPanel,{selection:view.ssh,pending,refresh,revision:view}),
-        skills ? card(title('已安装技能', '在会话里输入 / 调用已启用的技能。授权后，新建的外部分析任务也可读取对应技能。'), permissionRows) :
-          servers && entries.length > 0 && card(title('外部分析权限', '默认只在工作台中启用。授权后，新的外部分析任务可以调用该服务。带凭据、环境变量或自定义请求头的服务仅限工作台。'), permissionRows))
+        skills && ready ? card(title('已安装技能', '在会话里输入 / 调用工作台单文件技能。单文件和目录包可分别授权给外部分析或普通核验，核验只参考与目标相关的已授权资料。'), permissionRows) :
+          servers && entries.length > 0 && card(title('外部分析权限', '授权默认用于新分析，可选服务不可用时会提示缺少的证据。设为必需后，缺少该服务将阻止分析启动。已有任务保留原选择。'), permissionRows))
     }
     exports.inject = ['slots', 'pangea']
     exports.apply = ctx => {

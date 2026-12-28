@@ -39,6 +39,7 @@ test('Git and external agents receive separate private profiles, including after
     }
   `)
   fixture('desktop.mjs', `
+    export class DesktopCheckError extends Error {}
     export function prepareDesktop() {}
     export async function openDesktop(host, {check}) {
       if (JSON.stringify([host,process.env,process.argv]).includes('private-')) throw Error('LEAK')

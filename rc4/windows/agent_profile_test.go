@@ -6,7 +6,7 @@ func TestAgentProfile(t *testing.T) {
 	user := map[string]string{
 		"HOME": "D:\\用户 目录", "USERPROFILE": "C:\\Users\\用户", "APPDATA": "D:\\Roaming", "LOCALAPPDATA": "D:\\Local",
 		"PATH": "D:\\工具 目录;C:\\Windows", "XDG_CONFIG_HOME": "D:\\配置", "XDG_DATA_HOME": "D:\\数据", "XDG_STATE_HOME": "D:\\状态",
-		"HTTPS_PROXY": "https://proxy", "NODE_EXTRA_CA_CERTS": "D:\\certs\\ca.pem",
+		"CODEX_HOME": "D:\\codex", "HTTPS_PROXY": "https://proxy", "NODE_EXTRA_CA_CERTS": "D:\\certs\\ca.pem",
 		"NGA_HOME": "D:\\nga", "CODEAGENT_CONFIG_DIR": "D:\\codeagent", "CODEAGENT3_WINDOWS_SHELL_TYPE": "powershell",
 		"CODEAGENT3_HOME": "D:\\codeagent3", "OPENCODE_CONFIG": "D:\\opencode.json", "OPENCODE_DATA_DIR": "D:\\opencode",
 	}

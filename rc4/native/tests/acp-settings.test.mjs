@@ -53,13 +53,16 @@ test('redirects and hard links cannot supply persisted ACP commands', async t =>
     writeFileSync(source,settings({[provider]:{command:process.execPath}}))
     if (kind === 'hard') linkSync(source,file)
     else symlinkSync(source,file)
-    await assert.rejects(prepareAcpSettings(env),/ISOLATION_PATH/)
-    assert.equal(env.PANGEA_ACP_RUNTIME_CONFIG,undefined)
+    await prepareAcpSettings(env)
+    const {providers} = JSON.parse(env.PANGEA_ACP_RUNTIME_CONFIG)
+    assert.equal(Object.keys(providers).length,3)
+    assert.ok(Object.values(providers).every(p => !p.available && p.resolution_status === 'invalid_settings'))
+    assert.equal(readFileSync(source,'utf8'),settings({[provider]:{command:process.execPath}}))
   }
 })
 
-test('malformed settings and invalid provider schemas disable every Agent without modifying the source', async t => {
-  for (const raw of ['{broken',settings({[provider]:{args:7}})]) {
+test('malformed JSON or envelope disables every Agent without modifying the source', async t => {
+  for (const raw of ['{broken',settings([]),settings(null),JSON.stringify({version:2,providers:{}})]) {
     const {env,file} = fixture(t)
     writeFileSync(file,raw)
     await prepareAcpSettings(env)
@@ -140,4 +143,31 @@ test('authenticated workbench saves a command, restart registers it and model di
   } finally {
     await host?.stop()
   }
+})
+
+test('precision reuses user-only OpenCode discovery, excludes other provider settings and checks again after removal', async t => {
+  const {root,env} = fixture(t)
+  const {unlinkSync} = await import('node:fs')
+  const {precisionLauncher, semanticUserEnv} = await import('dsh-pangea-companion/desktop-user')
+  const hostHome = process.env.HOME
+  const bin = join(root,'user bin')
+  const file = join(bin, process.platform === 'win32' ? 'opencode.exe' : 'opencode')
+  mkdirSync(bin)
+  writeFileSync(file,'discovery-only',{mode:0o700})
+  const profile = {PATH:bin,HOME:root,USERPROFILE:root,OPENCODE_HOME:join(root,'open'),CODEX_HOME:join(root,'codex'),
+    NGA_HOME:join(root,'other-provider'),REMOTE_TOKEN:'discard',HTTPS_PROXY:'https://example.invalid'}
+  await prepareAcpSettings(env,profile)
+  const {launch,env:child} = await precisionLauncher()
+  assert.equal(realpathSync.native(launch(['run']).program),realpathSync.native(file))
+  assert.equal(child.HOME,root)
+  assert.equal(child.OPENCODE_HOME,profile.OPENCODE_HOME)
+  assert.equal(child.NGA_HOME,undefined)
+  assert.equal(child.CODEX_HOME,undefined)
+  assert.equal(child.REMOTE_TOKEN,undefined)
+  assert.equal(process.env.HOME,hostHome)
+  assert.deepEqual(semanticUserEnv(),{HOME:root,USERPROFILE:root,CODEX_HOME:profile.CODEX_HOME,HTTPS_PROXY:profile.HTTPS_PROXY})
+  unlinkSync(file)
+  await assert.rejects(precisionLauncher(), /未找到可用的 OpenCode/)
+  env.PANGEA_PRECISION_OPENCODE = process.execPath
+  assert.equal((await precisionLauncher()).launch(['run']).program,process.execPath)
 })

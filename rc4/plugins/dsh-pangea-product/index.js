@@ -9,7 +9,7 @@ export const inject = ['webServer', 'settings', 'mcpManager', 'skills', 'credent
 export function apply(ctx) {
   ctx.provide('pangeaAcpPolicy', {
     analysisMcpServers,
-    prepareAnalysisExtensions: selection => prepareAnalysisExtensions(selection, ctx),
+    prepareAnalysisExtensions: (selection, options) => prepareAnalysisExtensions(selection, ctx, options),
   })
   applyNativeExtensions(ctx)
   discussionSsh(ctx)

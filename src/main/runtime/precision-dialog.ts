@@ -1,12 +1,13 @@
 import { dialog, type BrowserWindow } from 'electron'
-import { checkedWorkInput, selectPrecisionInputs } from './precision-selection'
+import { selectPrecisionInputs } from './precision-selection'
 
 export async function showPrecisionDialog(owner: BrowserWindow, home: string, work?: string) {
+  const replayNotice = process.platform === 'darwin' && process.arch === 'arm64' ? '' :
+    '\n\n当前平台不支持生成的 Python 模块隔离复演。若对照需要这类模块，将无法通过验证。要只生成阅读稿，请跳过对照文件并选择“只生成阅读稿”，不会运行原脚本。'
   const { response: permission } = await dialog.showMessageBox(owner, {
     type: 'info', title: 'OpenCode 精准学习', message: '允许 OpenCode 阅读选定工程与完整 Topo？',
     detail: '模型为 ' + (process.env.PANGEA_PRECISION_MODEL || '本机 OpenCode 默认模型') +
-      '。学习时不脱敏，所选模型可读取各类文件和原始拓扑，可能包含账号、密码和 IP。请确认模型获准处理这些资料。提交到团队前再检查，运行原脚本会另行确认。' +
-      (work ? '\n仅可选择本实例工作目录中的资料。\n' + work : ''),
+      '。学习时不脱敏，所选模型可读取各类文件和原始拓扑，可能包含账号、密码和 IP。请确认模型获准处理这些资料。提交到团队前再检查，运行原脚本会另行确认。可选择工作目录以外的工程、Topo 和对照文件。' + replayNotice,
     buttons: ['取消', '选择已获授权的工程'], defaultId: 0, cancelId: 0, noLink: true
   })
   if (permission !== 1) return null
@@ -15,8 +16,7 @@ export async function showPrecisionDialog(owner: BrowserWindow, home: string, wo
       title, defaultPath: defaultPath ?? work, properties: [file ? 'openFile' : 'openDirectory']
     })
     if (result.canceled || result.filePaths.length !== 1) return undefined
-    const selected = result.filePaths[0]!
-    return work ? checkedWorkInput(work, selected, file) : selected
+    return result.filePaths[0]!
   }, async project => {
     const { response } = await dialog.showMessageBox(owner, {
       type: 'warning', title: '未选择原脚本对照文件',

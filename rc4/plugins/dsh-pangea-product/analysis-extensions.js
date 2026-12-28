@@ -6,17 +6,35 @@ import { bindSsh, sshSelection } from './ssh-extension.js'
 const approved = new WeakMap()
 export const fingerprint = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
-export async function prepareAnalysisExtensions(savedSelection = undefined, ctx) {
+export async function prepareAnalysisExtensions(savedSelection = undefined, ctx, { required, onOmit } = {}) {
   const { readCatalog } = await import('./native-extensions.js')
-  const { entries, policy } = await readCatalog(ctx)
+  const { entries, policy, unavailable } = await readCatalog(ctx)
+  if (unavailable.mcp && (savedSelection === undefined ? policy.value.requiredMcp : required)?.length) {
+    throw new Error('无法确认分析必需的 MCP 服务，请在 MCP 页面重试。')
+  }
+  for (const reason of Object.values(unavailable)) onOmit?.(reason + '本次分析跳过该扩展，请注明缺失的实测证据。')
   const allowed = savedSelection === undefined ? null : new Set(Array.isArray(savedSelection) ? savedSelection : [])
   const selected = entries.filter(row => row.authorized && (!allowed || allowed.has(row.id)))
   const ssh = sshSelection(policy.value)
   const sshId = fingerprint(['ssh',ssh.environmentId,ssh.environmentUpdatedAt])
   const allowSsh = ssh.analysis && (!allowed || allowed.has(sshId))
   const gateway = allowSsh && await bindSsh(ctx,ssh,'analysis')
-  const rows = currentRows(ctx)
+  const rows = selected.some(row => row.kind === 'mcp') ? currentRows(ctx) : new Map()
   const servers = selected.filter(row => row.kind === 'mcp' && rows.has(row.id)).map(row => ({ ...row, generation: rows.get(row.id) }))
+  // A restore never inherits later grants or changes to which MCPs are mandatory.
+  const mandatory = allowed ? (required ?? []) : entries.filter(row => row.required).map(row => row.id)
+  for (const id of mandatory) {
+    if (!servers.some(server => server.id === id)) {
+      const label = entries.find(row => row.id === id)?.name ?? '原任务指定的服务'
+      throw new Error('分析必需的 MCP ' + label + ' 未连接、已更改或未获授权。')
+    }
+  }
+  for (const row of entries) {
+    if (row.kind !== 'mcp' || !policy.value.analysisGrants.includes(row.id) || (allowed && !allowed.has(row.id))) continue
+    if (!row.authorized || !rows.has(row.id)) {
+      onOmit?.('跳过可选 MCP ' + row.name + '，' + (row.reason || '连接或配置未生效') + '。请注明缺失的实测证据。')
+    }
+  }
   const skills = selected.filter(row => row.kind === 'skill').map(({ name, description, path }) =>
     ({ name, description: description.slice(0, 320), path }))
   const prompt = [
@@ -28,8 +46,8 @@ export async function prepareAnalysisExtensions(savedSelection = undefined, ctx)
   if (Buffer.byteLength(prompt) > 32768) throw new Error('分析扩展目录过长，请减少启用的技能数量或缩短描述。')
   const selection = selected.map(row => row.id)
   if (gateway) selection.push(sshId)
-  const handle = Object.freeze({ selection: Object.freeze(selection), prompt })
-  approved.set(handle, { ctx, servers: structuredClone(servers), gateway })
+  const handle = Object.freeze({ selection: Object.freeze(selection), required: Object.freeze([...mandatory]), prompt })
+  approved.set(handle, { ctx, servers: structuredClone(servers), gateway, onOmit })
   return handle
 }
 
@@ -44,16 +62,32 @@ export function analysisMcpServers(handle, capabilities) {
   if (!binding.servers.length) return ssh
   const { ctx } = binding
   const grants = ctx.settings.describe().find(s => s.ns === 'pangea-product-shell')?.value.analysisGrants ?? []
-  const connected = new Map(ctx.mcpManager.list().filter(s => s.status.state === 'connected').map(s => [s.name, s.status.connectedAt]))
+  let connected
+  try {
+    connected = new Map(ctx.mcpManager.list().filter(s => s.status.state === 'connected').map(s => [s.name, s.status.connectedAt]))
+  } catch {
+    // The provider may have failed between task preparation and dispatch.
+    if (handle.required.length) throw new Error('无法确认分析必需的 MCP 服务，请在 MCP 页面重试。')
+    binding.onOmit?.('MCP 服务列表暂时无法读取，请注明缺失的实测证据。')
+    return ssh
+  }
   const active = currentRows(ctx)
-  return binding.servers.filter(s => grants.includes(s.id) && active.has(s.id) && active.get(s.id) === s.generation &&
-    connected.has(s.name) && connected.get(s.name) === s.connectedAt).map(({ server, name }) => {
-    if (server.transport === 'streamable-http') {
-      if (capabilities?.http !== true) throw new Error('当前执行器不支持 HTTP MCP，请关闭分析端的服务 ' + name + '。')
-      return { name, type: 'http', url: server.url, headers: [] }
+  const result = []
+  for (const { id, name, server, generation, connectedAt } of binding.servers) {
+    const valid = grants.includes(id) && active.has(id) && active.get(id) === generation &&
+      connected.has(name) && connected.get(name) === connectedAt
+    const reason = !valid ? '授权、配置或连接已变化' :
+      server.transport === 'streamable-http' && capabilities?.http !== true ? '执行器不支持 HTTP MCP' : ''
+    if (reason) {
+      if (handle.required.includes(id)) throw new Error('分析必需的 MCP ' + name + ' 无法加载，' + reason + '。')
+      binding.onOmit?.('跳过可选 MCP ' + name + '，' + reason + '。请注明缺失的实测证据。')
+      continue
     }
-    return { name, command: server.command, args: [...(server.args ?? [])], env: [] }
-  }).concat(ssh)
+    result.push(server.transport === 'streamable-http'
+      ? { name, type: 'http', url: server.url, headers: [] }
+      : { name, command: server.command, args: [...(server.args ?? [])], env: [] })
+  }
+  return result.concat(ssh)
 }
 
 function currentRows(ctx) {

@@ -23,6 +23,9 @@ try {
     return json.entries
   }
   let revision
+  const locations = await (await fetch(origin + ROUTE + '?view=skills', { headers: {cookie} })).json()
+  assert.equal(locations.locations.personal, process.env.PANGEA_LOCAL_SKILLS_ROOT)
+  assert.equal(locations.locations.project, process.env.PANGEA_DATA_ROOT)
   const first = await readCatalog(ctx)
   console.log({ initial: first.entries.length, analysisGrants: first.policy.value.analysisGrants.length, instance })
   await request()
@@ -37,6 +40,12 @@ try {
   const acp = ctx.pangeaAcpPolicy
   assert.deepEqual((await acp.prepareAnalysisExtensions()).selection, [])
   const grant = id => request({ action: 'grant', id })
+  assert.equal(skill.verification, false)
+  const verify = action => request({ action, id:skill.id }).then(entries => entries.find(s => s.name === skill.name))
+  assert.equal((await verify('allow-live')).verification, true)
+  assert.deepEqual((await acp.prepareAnalysisExtensions()).selection, [])
+  assert.equal((await verify('deny-live')).verification, false)
+  await verify('allow-live')
   await grant(skill.id)
   assert.deepEqual((await acp.prepareAnalysisExtensions([])).selection, [])
   const handle = await acp.prepareAnalysisExtensions()
@@ -45,7 +54,8 @@ try {
   const disabled = (await request({ action: 'disable', id: skill.id })).find(s => s.name === skill.name)
   assert.equal(disabled.enabled, false)
   assert.equal(await ctx.skills.get(skill.name), undefined)
-  await request({ action: 'enable', id: disabled.id })
+  const enabled = await request({ action: 'enable', id: disabled.id })
+  assert.equal(enabled.find(s => s.name === skill.name).verification, false)
   assert.deepEqual((await acp.prepareAnalysisExtensions(handle.selection)).selection, [])
   console.log('Skill revoked, disabled, re-enabled without inheriting ACP consent')
   await grant(skill.id)
@@ -85,6 +95,10 @@ try {
   assert.deepEqual(acp.analysisMcpServers(await acp.prepareAnalysisExtensions()), [])
   assert.throws(() => acp.analysisMcpServers({ selection: [mcp.id] }))
   await grant(mcp.id)
+  await request({action:'require', id:mcp.id})
+  assert.deepEqual((await acp.prepareAnalysisExtensions()).required, [mcp.id])
+  await request({action:'optional', id:mcp.id})
+  assert.deepEqual((await acp.prepareAnalysisExtensions()).required, [])
   const binding = await acp.prepareAnalysisExtensions()
   assert.deepEqual(acp.analysisMcpServers(binding), [{ name: draft.name, command: draft.command, args: draft.args, env: [] }])
   assert.deepEqual(acp.analysisMcpServers(await acp.prepareAnalysisExtensions([])), [])

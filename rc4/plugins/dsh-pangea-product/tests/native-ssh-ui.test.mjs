@@ -22,11 +22,15 @@ test('MCP page requests no device action until clicked and uses only the selecte
     {id:'two',name:'设备组合',updatedAt:stamp,targets:['host','array']},
   ]
   const calls = [], config = {}
-  let revision = 0,plugin
+  let revision = 0,plugin,skillRequests = 0
   const fetch = async (url,init={}) => {
     const input = init.body && JSON.parse(init.body)
     const ok = value=>({ok:true,json:async()=>value})
-    if (url==='/api/pangea-product/native-extensions') {
+    if (url==='/api/pangea-product/native-extensions?view=skills') {
+      skillRequests++
+      return ok({entries:[],revision,unavailable:skillRequests === 1 ? {skill:'技能列表暂时无法读取，请重试。'} : {}})
+    }
+    if (url==='/api/pangea-product/native-extensions?view=mcp') {
       if (input) {
         assert.equal(input.revision,revision++)
         Object.assign(config,sshPatch(config,input))
@@ -91,4 +95,11 @@ test('MCP page requests no device action until clicked and uses only the selecte
   await select('')
   assert.equal(config.sshId,'')
   assert.equal(calls.length,3)
+  await act(()=>root.render(React.createElement(pages.skills,{renderFactorySlot:()=>null})))
+  assert.match(doc.body.textContent,/技能列表暂时无法读取/)
+  assert.equal(doc.querySelector('[data-ext-action="install"]'),null)
+  await act(()=>doc.querySelector('[data-ext-action="retry"]').click())
+  assert.equal(skillRequests,2)
+  assert.ok(doc.querySelector('[data-ext-action="install"]'))
+  assert.equal(doc.querySelector('[data-ext-action="retry"]'),null)
 })

@@ -3,7 +3,7 @@ const { mkdirSync, writeFileSync, existsSync, readFileSync } = require('node:fs'
 const { join } = require('node:path')
 
 module.exports = async ({web, home, step, sleep, until, counts, errors}) => {
-  const sample = join(home, 'work', 'sample-source')
+  const sample = join(home, 'sample-source')
   mkdirSync(sample, { recursive: true })
   const sampleText = 'export const double = value => value * 2\n'
   if (!existsSync(join(sample, 'sample.js'))) writeFileSync(join(sample, 'sample.js'), sampleText, { flag: 'wx' })

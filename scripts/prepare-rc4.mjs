@@ -67,7 +67,7 @@ for (const part of ['scripts','src','package.json','cordis.patch.yml']) {
   cpSync(join(source,part),join(client,part),{recursive:true,mode:constants.COPYFILE_FICLONE})
 }
 run(client,process.execPath,['scripts/build-client.mjs'])
-installSettings(client,manifest(join(desktop,'package.json')).version)
+installSettings(client,manifest(join(desktop,'package.json')).version,versions)
 run(client,process.execPath,['--check','lib/client.js'])
 const target = join(stage,'plugins','dsh-pangea')
 const existing = lstatSync(target,{throwIfNoEntry:false})

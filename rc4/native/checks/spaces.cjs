@@ -101,7 +101,7 @@ module.exports = async ({web, home, step, sleep, until, counts, errors}, restore
   await sessions()
   assert.equal(await idOf('session'), blankId)
   await workspace()
-  mkdirSync(join(home,'work','demo-workspace'), {recursive:true})
+  mkdirSync(join(home,'demo-workspace'), {recursive:true})
   await action(page('workspaces'), 'add')
   assert.equal(counts.pickerRequests, 1)
   assert.equal(await js("document.querySelectorAll('[data-workspace-id]').length"), 1)

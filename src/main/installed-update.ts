@@ -166,30 +166,61 @@ export async function checkRelease(home:string, source:string, current:string, k
   return candidate.newer ? candidate : null
 }
 
-async function exists(path:string) {
+async function sidecarPresent(path:string) {
   try { await lstat(path); return true }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw new UpdateError('无法检查同目录中的 '+basename(path)+'，请核对文件访问权限。')
+  }
+}
+
+async function readSidecar(path:string) {
+  try { return await readFromShare(path) }
+  catch (error) {
+    const reason = error instanceof UpdateError ? error.message : '请检查文件权限。'
+    throw new UpdateError('读取 '+basename(path)+' 失败。'+reason)
+  }
 }
 
 // A one-off import never replaces the user's online or mounted source.
 // If either sidecar is present require both; do not bypass a bad signature.
-export async function checkInstaller(path:string, current:string, keyPath:string):Promise<Candidate | null> {
+export async function checkInstaller(path:string, current:string, keyPath:string,
+  onVerifiedManifest?:(detail:string)=>void):Promise<Candidate | null> {
   requireUpdate(isAbsolute(path) && /\.exe$/i.test(path), '请选择 PANGEA Desktop 安装程序。')
-  const actual = await isFile(path,installerLimit)
-  const source=join(dirname(path),manifest)
-  let bytes:Buffer, signed:Buffer, payloadSize:number|undefined
-  if (await exists(source) || await exists(source+'.sig')) {
-    [bytes,signed] = await Promise.all([readFromShare(source),readFromShare(source+'.sig')])
-  } else {
-    const proof = await readInstallerProof(path)
-    bytes=proof.bytes
-    signed=proof.signed
-    payloadSize=proof.payloadSize
+  const selected = basename(path).replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,'�')
+  const source = join(dirname(path),manifest)
+  const sig = join(dirname(path),signature)
+  let origin = '未能确定', version:string|undefined
+  // Only show versions from a verified manifest. A filename may be arbitrary.
+  const detail = () => '所选安装包　'+selected+'\n校验来源　'+origin+'\n清单版本　'+(version ?? '未确认')
+  try {
+    const [hasManifest,hasSignature] = await Promise.all([sidecarPresent(source),sidecarPresent(sig)])
+    const external = hasManifest || hasSignature
+    origin = external ? '同目录的 release.json 和 release.json.sig' : '安装包内嵌清单与签名'
+    const actual = await isFile(path,installerLimit)
+    let bytes:Buffer, signed:Buffer, payloadSize:number|undefined
+    if (external) {
+      requireUpdate(hasManifest && hasSignature,
+        '同目录中已有 '+(hasManifest ? manifest : signature)+'，缺少 '+(hasManifest ? signature : manifest)+'。请核对配套文件，未改用内嵌签名。')
+      ;[bytes,signed] = await Promise.all([readSidecar(source),readSidecar(sig)])
+    } else {
+      const proof = await readInstallerProof(path)
+      bytes=proof.bytes
+      signed=proof.signed
+      payloadSize=proof.payloadSize
+    }
+    const result = await verifiedRelease(bytes,signed,keyPath,current)
+    version = result.version
+    requireUpdate(!external || basename(path) === result.packet.name,
+      '所选安装程序的文件名与签名清单不符。清单要求 '+result.packet.name+'，请核对是否混放了不同版本。')
+    requireUpdate((payloadSize ?? actual) === result.packet.size,
+      '所选安装程序的大小与签名清单不符。清单要求 '+result.packet.size+' 字节，实际为 '+(payloadSize ?? actual)+' 字节。')
+    onVerifiedManifest?.(detail())
+    return result.newer ? {...result,file:path,payloadSize,imported:true} : null
+  } catch (error) {
+    const reason = error instanceof UpdateError ? error.message : '无法读取安装包或校验公钥，请检查文件和访问权限。'
+    throw new UpdateError(reason+'\n\n'+detail())
   }
-  const result = await verifiedRelease(bytes,signed,keyPath,current)
-  requireUpdate(payloadSize !== undefined || basename(path) === result.packet.name,'所选安装程序的文件名与签名清单不符。')
-  requireUpdate((payloadSize ?? actual) === result.packet.size,'所选安装程序的大小与签名清单不符。')
-  return result.newer ? {...result,file:path,payloadSize,imported:true} : null
 }
 
 async function transfer(source:string, packet:Packet, progress:(fraction:number)=>void, temp?:string, payloadSize?:number) {
@@ -210,7 +241,8 @@ async function transfer(source:string, packet:Packet, progress:(fraction:number)
   }
   if (temp) await pipeline(chunks(), createWriteStream(temp,{flags:'wx',mode:0o600,flush:true}))
   else for await (const _ of chunks()) { /* verify a cached installer without rewriting it */ }
-  requireUpdate(count === packet.size && hash.digest('hex') === packet.sha256, '安装包校验失败，未执行更新。')
+  requireUpdate(count === packet.size, '安装包读取长度与签名清单不符，未执行更新。')
+  requireUpdate(hash.digest('hex') === packet.sha256, '安装包 SHA-256 校验失败，未执行更新。')
 }
 
 export async function stageRelease(home:string, release:Candidate, progress:(fraction:number)=>void, fetcher?:UpdateFetch) {

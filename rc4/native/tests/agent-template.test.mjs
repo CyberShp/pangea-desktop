@@ -8,7 +8,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { installAgentTemplate } from '../agent-template.mjs'
+import { installAgentTemplate, preflightAgentTemplate, restoreAgentTemplate } from '../agent-template.mjs'
 
 const code = 'src/pangea_agent/__init__.py'
 const flow = 'src/pangea_agent/rubrics/builtin/scene_flow.md'
@@ -292,4 +292,62 @@ test('even checksummed metadata cannot redirect retirements into data or generat
     rmSync(join(home,'.seeded.pending'))
     assert.equal(read(report),'private')
   }
+})
+
+test('read-only conflict review and explicit backup restore handle rules, retired files, and unknown code on upgrade',t=>{
+  const {source,home,work,next,upgrade,run,checkUserFiles,marker,original} = versions(t)
+  assert.deepEqual(preflightAgentTemplate(source,home).conflicts,[])
+  assert.deepEqual(preflightAgentTemplate(next,home).conflicts,[])
+  const personal = put(home,'local-skills/custom/scripts/extra.py','local skill')
+  const changes = {
+    [flow]:'my rule', [retired]:'custom retired file',
+    'src/sitecustomize.py':'raise Exception("never import")',
+    '.opencode/plugins/private.mjs':'throw Error("never import")',
+  }
+  for (const [name,text] of Object.entries(changes)) put(work,name,text)
+  for (const bundle of [source,next]) {
+    const review = preflightAgentTemplate(bundle,home)
+    assert.deepEqual(review.conflicts,Object.keys(changes).sort().map(path=>({
+      path,code:[flow,retired].includes(path)?'AGENT_TEMPLATE_LOCAL_CHANGES':'AGENT_TEMPLATE_UNMANAGED_CODE',
+    })))
+    assert(!JSON.stringify(review).includes(home))
+  }
+  assert.throws(run,/AGENT_TEMPLATE_/)
+  assert.throws(upgrade,/AGENT_TEMPLATE_/)
+  assert.equal(read(marker),original)
+  assert.equal(existsSync(join(home,'template-backups')),false)
+  for (const [name,text] of Object.entries(changes)) assert.equal(read(join(work,name)),text)
+  const review = preflightAgentTemplate(next,home)
+  const {backupDir} = restoreAgentTemplate(next,home,review)
+  assert.equal(dirname(backupDir),join(home,'template-backups'))
+  for (const [name,text] of Object.entries(changes)) {
+    assert.equal(read(join(backupDir,'files',name)),text)
+    if (name !== flow) assert.equal(existsSync(join(work,name)),false)
+  }
+  assert.equal(read(join(work,flow)),'two')
+  assert.equal(read(personal),'local skill')
+  assert.equal(upgrade().updated,0)
+  assert.deepEqual(preflightAgentTemplate(next,home).conflicts,[])
+  assert.throws(()=>restoreAgentTemplate(next,home,review),/AGENT_TEMPLATE_CHANGED/)
+  checkUserFiles()
+})
+
+test('review binds to the actual edits and backup failures never remove the originals',t=>{
+  const {home,work,source,run,marker} = setup(t)
+  run()
+  const before = read(marker)
+  const path = put(work,flow,'custom')
+  const review = preflightAgentTemplate(source,home)
+  put(work,flow,'continued editing')
+  assert.throws(()=>restoreAgentTemplate(source,home,review),/AGENT_TEMPLATE_CHANGED/)
+  const blocked = put(home,'template-backups','not a folder')
+  const latest = preflightAgentTemplate(source,home)
+  assert.throws(()=>restoreAgentTemplate(source,home,latest),/AGENT_TEMPLATE_BACKUP_FAILED/)
+  assert.equal(read(path),'continued editing')
+  assert.equal(read(marker),before)
+  rmSync(blocked)
+  const {backupDir} = restoreAgentTemplate(source,home,latest)
+  assert.equal(read(join(backupDir,'files',flow)),'continued editing')
+  assert.equal(read(path),'one')
+  assert.equal(run().updated,0)
 })

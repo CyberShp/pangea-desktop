@@ -4,7 +4,7 @@ import { basename, dirname, join, isAbsolute, resolve, relative } from 'node:pat
 import { writeFileSync, appendFileSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { superviseHost } from './launcher.mjs'
-import { openDesktop, prepareDesktop } from './desktop.mjs'
+import { DesktopCheckError, openDesktop, prepareDesktop } from './desktop.mjs'
 
 function directory(path) {
   if (!path || !isAbsolute(path) || resolve(path) !== path || dirname(path) === path) throw Error('INVALID_PORTABLE_ROOT')
@@ -56,7 +56,16 @@ export async function runPortable(base, mode, progress) {
   }
   let confirmed = false
   const profiles = await readDesktopProfiles(mode)
-  await superviseHost({instance,acp:true,...profiles},async (host,attempt,desktop)=>{
+  const interactive = mode==='--open' && process.platform==='win32'
+  if (interactive) {
+    const {beforeStartup} = await import('./maintenance.mjs')
+    const {maintenanceDesktop} = await import('./desktop.mjs')
+    if (await beforeStartup(base, profiles?.agentProfile, maintenanceDesktop) === false) {
+      progress({stage:'maintenance',reason:'IMPORT_INCOMPLETE'})
+      return {closed:true,maintenance:true}
+    }
+  }
+  const open = () => superviseHost({instance,acp:true,...profiles},async (host,attempt,desktop)=>{
     const {firstRun,recovery={resumed:[],skipped:[]}} = host.evidence
     progress({stage:'host',attempt,firstRun,hostPid:host.pid,recovery})
     if (initialTest && (attempt || !firstRun)) throw Error('INVALID_DUAL_RETRY')
@@ -75,6 +84,16 @@ export async function runPortable(base, mode, progress) {
       }
     }})
   },{prepareDesktop:mode==='--open' ? prepareDesktop : undefined})
+  try { await open() }
+  catch (error) {
+    if (!interactive || !/^(AGENT_TEMPLATE_[A-Z_]+|UNEXPECTED_DEFAULT_MODEL|MISSING_SERVICE_[a-zA-Z]+|PRODUCT_TOOLS_INCOMPLETE|ACP_SERVICE_INCOMPLETE)$/.test(error.message)) throw error
+    // The failed host has exited and released the profile before this point.
+    const {recoverStartup} = await import('./maintenance.mjs')
+    const {maintenanceDesktop} = await import('./desktop.mjs')
+    progress({stage:'maintenance',reason:error.message})
+    if (!await recoverStartup(error.message, maintenanceDesktop)) return {closed:true, maintenance:true}
+    await open()
+  }
   return {closed:true}
 }
 
@@ -93,7 +112,8 @@ if (import.meta.main) {
     progress({stage:'done',ok:true,...result})
   } catch(error) {
     const reason = /^[A-Z][A-Z0-9_]{2,80}$/.test(error.message) ? error.message : 'OPERATION_FAILED'
-    progress({stage:'failed',ok:false,reason})
+    const detail = mode==='--self-test' && error instanceof DesktopCheckError ? error.diagnostic : {}
+    progress({stage:'failed',ok:false,reason,...detail})
     process.exitCode = 1
   }
 }

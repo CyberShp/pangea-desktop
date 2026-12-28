@@ -48,23 +48,29 @@ async function discoverAgents(env, input) {
   const profile = await agentSearchProfile(env, input)
   const providers = Object.fromEntries(ids.map(id => [id,{available:false}]))
   const filePath = join(env.DSH_HOME,'dsh-pangea-companion','acp-runtime-v1.json')
-  let settings = {}
-  if (hasSettings(filePath)) {
-    const {createAcpSettingsStore} = await import('dsh-pangea-companion')
-    try {
-      settings = (await createAcpSettingsStore({filePath}).read()).providers
-    } catch {
-      for (const id of ids) providers[id] = {available:false, resolution_status:'invalid_settings',
-        resolution_error:'无法读取 acp-runtime-v1.json，请检查配置文件后重新检测。'}
-      return {version:1, providers, profile}
+  let settings = {}, invalid = new Set()
+  try {
+    if (hasSettings(filePath)) {
+      const {createAcpSettingsStore} = await import('dsh-pangea-companion')
+      const saved = await createAcpSettingsStore({filePath}).readForDiscovery(ids)
+      settings = saved.providers
+      invalid = saved.invalid
     }
+  } catch {
+    // An unreadable or redirected settings file must never supply commands.
+    // Keep the workbench available for viewing history and retrying discovery.
+    for (const id of ids) providers[id] = {available:false, resolution_status:'invalid_settings',
+      resolution_error:'无法读取 acp-runtime-v1.json，请检查配置文件及路径后重新检测。'}
+    return {version:1, providers, profile}
   }
+  for (const id of invalid) providers[id] = {available:false, resolution_status:'invalid_provider',
+    resolution_error:'此 Agent 的配置无效，请检查 acp-runtime-v1.json 后重新检测。'}
   if (profile || Object.keys(settings).length) {
     const {createAcpProcessBackend} = await import('dsh-pangea-acp/process')
     const backend = createAcpProcessBackend()
     try {
       await Promise.all(ids.map(async id => {
-        providers[id] = await resolveProvider(id, settings[id], env, backend, profile)
+        if (!invalid.has(id)) providers[id] = await resolveProvider(id, settings[id], env, backend, profile)
       }))
     } finally {
       await backend.dispose()
@@ -73,11 +79,33 @@ async function discoverAgents(env, input) {
   return {version:1, providers, profile}
 }
 
+// Recheck the user's PATH and saved command at the time of consent. An
+// explicit learning executable takes priority and gets identical path checks.
+async function precisionLauncher(env, discover) {
+  const id = 'pangea-opencode'
+  const {profile, providers} = await discover()
+  let provider = providers[id]
+  const command = env.PANGEA_PRECISION_OPENCODE?.trim()
+  if (command) {
+    const {createAcpProcessBackend} = await import('dsh-pangea-acp/process')
+    const backend = createAcpProcessBackend()
+    try { provider = await resolveProvider(id, {command}, env, backend, profile) }
+    finally { await backend.dispose() }
+  }
+  if (!provider?.available) throw Error('未找到可用的 OpenCode，请检查本机安装、用户 PATH 和 OpenCode 命令设置后重试')
+  const {desktopOpenCodeLauncher} = await import('dsh-pangea-acp/desktop')
+  return desktopOpenCodeLauncher(profile, provider, env)
+}
+
 // This runs under the instance lock, before the product ACP service starts.
 // Keep the profile private even when the client requests a fresh snapshot.
 export async function prepareAcpSettings(env, agentProfile) {
-  if (env.PANGEA_ACP_RUNTIME_CONFIG?.trim()) return
   const discover = () => discoverAgents(env, agentProfile)
+  if (agentProfile) {
+    const {installDesktopUserProfile} = await import('dsh-pangea-companion/desktop-user')
+    installDesktopUserProfile(agentProfile, () => precisionLauncher(env, discover))
+  }
+  if (env.PANGEA_ACP_RUNTIME_CONFIG?.trim()) return
   const {version, providers, profile} = await discover()
   if (profile) {
     const {installDesktopAgents} = await import('dsh-pangea-acp/desktop')

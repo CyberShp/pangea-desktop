@@ -109,6 +109,8 @@ export function attachUpdateController(win:BrowserWindow,home:string,current:str
     const ticket = ++revision
     const background = action==='startup'
     let interactive = !background
+    let importDetail = ''
+    const withImport = (message:string) => importDetail ? message+'\n\n'+importDetail : message
     if (interactive) active=true
     try {
       let source:string
@@ -136,7 +138,7 @@ export function attachUpdateController(win:BrowserWindow,home:string,current:str
       }
       if (ticket!==revision || win.isDestroyed()) return
       if (interactive) win.setProgressBar(2)
-      const candidate = action==='import' ? await checkInstaller(source,current,key) :
+      const candidate = action==='import' ? await checkInstaller(source,current,key,detail=>{importDetail=detail}) :
         await checkRelease(home,source,current,key,fetcher,!background)
       if (ticket!==revision || win.isDestroyed()) return
       if (background && !candidate) return
@@ -145,7 +147,7 @@ export function attachUpdateController(win:BrowserWindow,home:string,current:str
       if (!candidate) {
         const message=action==='import'?'此安装包没有比当前版本更新。同版本修复可退出工作台后直接运行安装包。':
           action==='check'?'当前更新源没有更高版本。':'已保存更新源，当前没有更高版本。'
-        await dialog.showMessageBox(win,{title,message,detail:source})
+        await dialog.showMessageBox(win,{title,message,detail:importDetail || source})
         return
       }
       const {version,packet} = candidate
@@ -178,7 +180,7 @@ export function attachUpdateController(win:BrowserWindow,home:string,current:str
         const answer = await dialog.showMessageBox(win,{
           title,type:'question',
           message:busy ? '任务还在运行或收尾。' : '已校验 '+version+'，现在安装吗？',
-          detail:busy ? '已保留安装包。请等待任务结束，再重试安装。' : '请先保存未提交的内容。工作台空闲后将退出，沿用现有程序和数据目录，安装完成后自动重新启动。',
+          detail:withImport(busy ? '已保留安装包。请等待任务结束，再重试安装。' : '请先保存未提交的内容。工作台空闲后将退出，沿用现有程序和数据目录，安装完成后自动重新启动。'),
           buttons:[busy?'重试安装':'退出并安装','稍后'],defaultId:1,cancelId:1,
         })
         if (answer.response!==0 || win.isDestroyed()) return
@@ -193,10 +195,10 @@ export function attachUpdateController(win:BrowserWindow,home:string,current:str
       if (!interactive || win.isDestroyed()) return
       win.setProgressBar(-1)
       await dialog.showMessageBox(win,{title,type:'error',message:'未能更新',
-        detail:error instanceof UpdateError ? error.message :
+        detail:withImport(error instanceof UpdateError ? error.message :
           (error as NodeJS.ErrnoException).code==='ENOSPC' ? '本机磁盘空间不足，请腾出空间后重试。' :
           action==='import' ? '无法读取或校验安装包，请选择完整的正式版 Setup.exe。' :
-          '请检查内网地址、目录权限和磁盘空间，再通过“设置 → 版本与升级”重试。'})
+          '请检查内网地址、目录权限和磁盘空间，再通过“设置 → 版本与升级”重试。')})
     } finally { if (interactive) { active=false; committing=false } }
   }
 

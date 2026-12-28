@@ -101,8 +101,12 @@ async function start(env, acp, agentProfile) {
       const {workspace} = await ctx.workspaceController.create({path:env.PANGEA_WORKSPACE_ROOT})
       if (!workspace.sessionIds.length) await ctx.sessionController.create({workspaceId:workspace.workspaceId})
     }
-    const selection = ctx.agentDefaultModel.currentSelection()
-    if (selection.provider || selection.model) throw new Error('UNEXPECTED_DEFAULT_MODEL')
+    let selection
+    try { selection = ctx.agentDefaultModel.currentSelection() }
+    catch { throw new Error('UNEXPECTED_DEFAULT_MODEL') }
+    if (!selection || typeof selection !== 'object' || selection.provider || selection.model) {
+      throw new Error('UNEXPECTED_DEFAULT_MODEL')
+    }
     const origin = ctx.webServer.getOrigin()
     const entries = []
     ctx.emit(ctx.webServer,'webserver/entry-url',origin,entries)
@@ -110,12 +114,11 @@ async function start(env, acp, agentProfile) {
     if (!entry || new URL(entry).origin !== origin) throw new Error('INVALID_ENTRY')
     await installCspEntry(ctx)
     const auth = await probe(entry)
-    const skills = await ctx.skills.list({cwd:process.cwd(),signal:AbortSignal.timeout(5000)})
-    const mcp = ctx.mcpManager.list()
-    if (!Array.isArray(skills) || !Array.isArray(mcp)) throw new Error('CAPABILITY_READ_FAILED')
+    // Skills and MCP inventories are optional and read on demand by their
+    // own pages or a run. Never wait for a provider to open historical work.
     const evidence = {
       firstRun, bundles, required, ...auth, modelConfigured:false,
-      skillCount:skills.length, mcpCount:mcp.length,
+      skillCount:null, mcpCount:null,
       ...(acp ? {acpProviders:ctx.pangeaAcp.listProviders()} : {}),
     }
     return { ctx, stop, evidence, entry }

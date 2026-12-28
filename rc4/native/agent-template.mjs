@@ -3,7 +3,7 @@ import {
   constants, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync,
   renameSync, unlinkSync, writeFileSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 // All pre-manifest builds used the same marker, including builds with different
 // rules. These are the only differing files in the shipped integration seeds.
@@ -102,7 +102,7 @@ function interrupted(bytes, markerHash) {
 
 // Reject unshipped modules in the two code directories. OpenCode's generated
 // package files and node_modules are outside these directories.
-function checkImports(work, files, sub, executable) {
+function checkImports(work, files, sub, executable, conflicts) {
   const dir = destination(work,sub)
   if (!stat(dir)) return false
   check(stat(dir).isDirectory())
@@ -111,9 +111,13 @@ function checkImports(work, files, sub, executable) {
     const rel = sub + '/' + item.name
     check(!item.isSymbolicLink())
     if (item.isDirectory()) {
-      if (item.name === '__pycache__' || checkImports(work,files,rel,executable)) hasCache = true
+      if (item.name === '__pycache__' || checkImports(work,files,rel,executable,conflicts)) hasCache = true
     } else if (executable.test(item.name)) {
-      check(Object.hasOwn(files,rel),'AGENT_TEMPLATE_UNMANAGED_CODE')
+      if (!Object.hasOwn(files,rel)) {
+        const current = hash(destination(work,rel))
+        check(current !== null,'AGENT_TEMPLATE_CHANGED')
+        conflicts.push({path:rel,code:'AGENT_TEMPLATE_UNMANAGED_CODE',current})
+      }
     }
   }
   return hasCache
@@ -122,7 +126,8 @@ function checkImports(work, files, sub, executable) {
 // Called under the instance lock and before loading any service. The installed
 // tree supplies all new content. The last committed marker and pending journal
 // authorize only replacement or retirement of unchanged managed files.
-export function installAgentTemplate(source, home) {
+function planTemplate(source, home) {
+  const conflicts = []
   const work = join(home,'work')
   const marker = join(home,'.seeded')
   check(stat(home)?.isDirectory() && stat(work)?.isDirectory() && stat(source)?.isDirectory())
@@ -161,7 +166,9 @@ export function installAgentTemplate(source, home) {
       if (managed) files[rel] = wanted
       const current = hash(dest)
       if (current === wanted) continue
-      check(current === null || trusted(rel,current),'AGENT_TEMPLATE_LOCAL_CHANGES')
+      if (current !== null && !trusted(rel,current)) {
+        conflicts.push({path:rel,code:'AGENT_TEMPLATE_LOCAL_CHANGES',current})
+      }
       updates.push({rel,src,wanted,current})
     }
   }
@@ -175,14 +182,85 @@ export function installAgentTemplate(source, home) {
     check(!keys.has(rel.toLowerCase()))
     const current = hash(destination(work,rel))
     if (current === null) continue
-    check(trusted(rel,current),'AGENT_TEMPLATE_LOCAL_CHANGES')
+    if (!trusted(rel,current)) conflicts.push({path:rel,code:'AGENT_TEMPLATE_LOCAL_CHANGES',current})
     known[rel] = current
     updates.push({rel,current,wanted:null})
   }
-  const hasPythonCache = checkImports(work,known,'src',/\.(?:pyw?|pyc|pyo|pyd|so|pth|zip)$/i)
-  checkImports(work,known,'.opencode/plugins',/\.(?:[cm]?[jt]s|node)$/i)
+  const hasPythonCache = checkImports(work,known,'src',/\.(?:pyw?|pyc|pyo|pyd|so|pth|zip)$/i,conflicts)
+  checkImports(work,known,'.opencode/plugins',/\.(?:[cm]?[jt]s|node)$/i,conflicts)
   const sha256 = digest(JSON.stringify(files))
   const after = JSON.stringify({version:1,sha256,files})+'\n'
+  conflicts.sort((a,b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+  const revision = digest(JSON.stringify([source,home,base,pending && digest(pending),sha256,conflicts]))
+  return {work,marker,base,journal,pending,files,updates,dirs,hasPythonCache,sha256,after,conflicts,revision}
+}
+
+// Only expose work-relative paths and a token bound to the actual bytes.
+// Even the conflict list is recomputed, never used as caller-supplied paths.
+export function preflightAgentTemplate(source, home) {
+  const {conflicts,revision} = planTemplate(source, home)
+  return {conflicts:conflicts.map(({path,code}) => ({path,code})),revision}
+}
+
+export function restoreAgentTemplate(source, home, review) {
+  const {work,conflicts,revision} = planTemplate(source, home)
+  check(review?.revision === revision && conflicts.length > 0,'AGENT_TEMPLATE_CHANGED')
+  const root = join(home,'template-backups')
+  const backupDir = join(root,randomUUID())
+  const copies = join(backupDir,'files')
+  const staged = []
+  // Complete and verify every backup before touching even one file under work.
+  try {
+    if (!stat(root)) mkdirSync(root,{mode:0o700})
+    check(stat(root).isDirectory())
+    mkdirSync(backupDir,{mode:0o700})
+    mkdirSync(copies,{mode:0o700})
+    for (const {path,current} of conflicts) {
+      const prior = read(destination(work,path))
+      check(prior && digest(prior) === current,'AGENT_TEMPLATE_CHANGED')
+      const target = destination(copies,path)
+      mkdirSync(dirname(target),{recursive:true,mode:0o700})
+      writeFileSync(target,prior,{flag:'wx',mode:0o600,flush:true})
+      check(hash(target) === current,'AGENT_TEMPLATE_BACKUP_FAILED')
+    }
+    writeFileSync(join(backupDir,'manifest.json'), JSON.stringify({version:1,revision,conflicts},null,2),
+      {flag:'wx',mode:0o600,flush:true})
+  } catch (error) {
+    if (error.message === 'AGENT_TEMPLATE_CHANGED') throw error
+    throw new Error('AGENT_TEMPLATE_BACKUP_FAILED',{cause:error})
+  }
+  check(planTemplate(source,home).revision === revision,'AGENT_TEMPLATE_CHANGED')
+  try {
+    for (const {path,current} of conflicts) {
+      const original = destination(work,path)
+      const tmp = join(backupDir,'.original-'+randomUUID())
+      check(hash(destination(copies,path)) === current && hash(original) === current,'AGENT_TEMPLATE_CHANGED')
+      renameSync(original,tmp)
+      staged.push({path,tmp})
+      check(hash(tmp) === current,'AGENT_TEMPLATE_CHANGED')
+    }
+    // The normal installer remains the only writer of active template data.
+    // Quarantined code never becomes a trusted hash in the update journal.
+    const result = installAgentTemplate(source,home)
+    for (const {tmp} of staged) {
+      try { unlinkSync(tmp) } catch { /* The verified backup is already durable. */ }
+    }
+    return {...result,backupDir}
+  } catch (error) {
+    for (const {path,tmp} of staged.reverse()) {
+      try {
+        const original = destination(work,path)
+        copyFileSync(tmp,original,constants.COPYFILE_EXCL)
+        unlinkSync(tmp)
+      } catch { /* Never overwrite a concurrent edit. Keep both originals in the backup. */ }
+    }
+    throw error
+  }
+}
+
+export function installAgentTemplate(source, home) {
+  const {work,marker,base,journal,pending,files,updates,dirs,hasPythonCache,sha256,after,conflicts} = planTemplate(source,home)
+  if (conflicts.length) throw new Error(conflicts[0].code)
   for (const path of dirs) mkdirSync(path,{mode:0o700})
   // Stage outside work so a kill never leaves importable fragments there.
   function replace(dest, expected, write) {

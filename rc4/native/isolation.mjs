@@ -1,6 +1,7 @@
 import { constants as fs, openSync, closeSync, fstatSync, renameSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import koffi from 'koffi'
+import { identityEnvironment, readDesktopIdentity } from './desktop-identity.mjs'
 import knowledgeSettings from './knowledge-env.cjs'
 
 import { mkdirSync, realpathSync, lstatSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs'
@@ -9,6 +10,7 @@ import { jobId, tryWindowsLock, windowsRuntimeEnvironment } from './windows-host
 
 const windows = process.platform === 'win32'
 export const installDir = realpathSync(import.meta.dirname)
+const desktopIdentity = readDesktopIdentity(installDir)
 export function instanceDir(name) {
   if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,60}$/i.test(name)
     || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(name)) throw new Error('INVALID_INSTANCE')
@@ -54,7 +56,14 @@ export function isolatedEnvironment(name, acp = false) {
     const knowledge = join(home, 'knowledge')
     ensureDirectory(knowledge)
     ensureDirectory(join(knowledge, 'tickets'))
-    Object.assign(env, knowledgeSettings(process.env), {
+    const settings = knowledgeSettings(process.env)
+    const localSkills = join(home, 'local-skills')
+    // Only create our own default. Never write to a deployment's existing mount.
+    if (!isAbsolute(settings.PANGEA_LOCAL_SKILLS_ROOT || '') || settings.PANGEA_LOCAL_SKILLS_ROOT === localSkills) {
+      settings.PANGEA_LOCAL_SKILLS_ROOT = localSkills
+      try { ensureDirectory(localSkills) } catch { delete settings.PANGEA_LOCAL_SKILLS_ROOT }
+    }
+    Object.assign(env, settings, identityEnvironment(desktopIdentity), {
       PANGEA_KNOWLEDGE_HOME: knowledge,
       PANGEA_PYTHON: windows ? join(installDir, '..', 'runtime', 'python', 'python.exe')
         : join(installDir, '..', 'runtime', 'env', 'bin', 'python'),

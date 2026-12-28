@@ -192,3 +192,77 @@ test('busy then retry: one verified download, exactly one confirmed shutdown, no
   assert.deepEqual(readFileSync(join(home,'updates',version,name)),payload)
   assert.equal(existsSync(join(home,'updates','pending.json')),false)
 })
+
+// Use a valid embedded proof even in the conflict tests. If the controller
+// silently ignored a sidecar, this would produce an install button.
+function embedProof({home,name,payload,assets}) {
+  const bytes=assets['release.json']
+  const length=Buffer.alloc(4)
+  length.writeUInt32LE(bytes.length)
+  const contents=Buffer.concat([payload,bytes,Buffer.from(assets['release.json.sig']),length,Buffer.from('PANGEA-OFFLINE-1')])
+  writeFileSync(join(home,name),contents)
+  return contents
+}
+
+test('import shows the signed source, selected file and manifest version for legacy sidecars and a single Setup',async t=>{
+  const f=setup(t)
+  const {home,name,version,events,update,payload}=f
+  await update('import')
+  const external=events.dialogs.pop()
+  assert.equal(external.buttons[0],'退出并安装')
+  assert.match(external.detail,/同目录的 release\.json 和 release\.json\.sig/)
+  assert.ok(external.detail.includes(name))
+  assert.ok(external.detail.includes('清单版本　'+version))
+  embedProof(f)
+  rmSync(join(home,'release.json'))
+  rmSync(join(home,'release.json.sig'))
+  await update('import')
+  const embedded=events.dialogs.pop()
+  assert.equal(embedded.buttons[0],'退出并安装')
+  assert.match(embedded.detail,/安装包内嵌清单与签名/)
+  assert.ok(embedded.detail.includes(name))
+  assert.ok(embedded.detail.includes('清单版本　'+version))
+  assert.deepEqual(readFileSync(join(home,'updates',version,name)),payload)
+  assert.equal(await savedSource(home),undefined)
+  assert.deepEqual(events.urls,[])
+  assert.equal(events.quit,0)
+})
+
+test('a stale sidecar, invalid signature or mismatched bytes block import and identify the conflicting files',async t=>{
+  const f=setup(t)
+  const {home,name,version,events,update,payload,assets}=f
+  await update('check')
+  const requests=events.urls.length
+  events.dialogs.length=0
+  const manifest=join(home,'release.json')
+  const signature=join(home,'release.json.sig')
+  const embedded=embedProof(f)
+  const rejected=async (reason,knownVersion=false)=>{
+    await update('import')
+    assert.equal(events.dialogs.length,1)
+    const failure=events.dialogs.pop()
+    assert.equal(failure.type,'error')
+    assert.equal(failure.buttons,undefined)
+    assert.match(failure.detail,reason)
+    assert.ok(failure.detail.includes(name))
+    assert.match(failure.detail,/同目录的 release\.json 和 release\.json\.sig/)
+    assert.ok(failure.detail.includes('清单版本　'+(knownVersion?version:'未确认')))
+    assert.equal(events.quit,0)
+    assert.equal(events.urls.length,requests)
+    assert.equal(await savedSource(home),DEFAULT_UPDATE_SOURCE)
+    assert.equal(existsSync(join(home,'updates',version,name)),false)
+    assert.equal(existsSync(join(home,'updates','pending.json')),false)
+  }
+  rmSync(signature)
+  await rejected(/缺少 release\.json\.sig。/)
+  writeFileSync(signature,assets['release.json.sig'])
+  rmSync(manifest)
+  await rejected(/缺少 release\.json。/)
+  writeFileSync(manifest,assets['release.json'])
+  writeFileSync(signature,'invalid')
+  await rejected(/签名无效/)
+  writeFileSync(signature,assets['release.json.sig'])
+  await rejected(new RegExp('大小.*'+payload.length+' 字节，实际为 '+embedded.length+' 字节'),true)
+  writeFileSync(join(home,name),Buffer.alloc(payload.length,0x41))
+  await rejected(/SHA-256 校验失败/,true)
+})

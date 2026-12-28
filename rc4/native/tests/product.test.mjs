@@ -108,25 +108,25 @@ test('real Remote and HTTP work stop at the upgrade gate, resume after release a
   await writeFile(join(installDir,'evidence','product.json'),JSON.stringify(proof,null,2)+'\n')
 })
 
-test('precision only grants selected inputs from work and rejects linked external references', async()=>{
-  const { checkedWorkInput, selectPrecisionInputs } = await import('../../../src/main/runtime/precision-selection.ts')
+test('precision grants directly selected external inputs and rejects redirected paths or scripts outside the project', async()=>{
+  const { selectPrecisionInputs } = await import('../../../src/main/runtime/precision-selection.ts')
   const { isolatedEnvironment } = await import('../isolation.mjs')
   const { symlink, readdir } = await import('node:fs/promises')
   const {HOME, PANGEA_KNOWLEDGE_HOME:home, PANGEA_WORKSPACE_ROOT:work} = isolatedEnvironment('select-'+randomUUID(),true)
-  const project=join(work,'automation')
+  const project=join(HOME,'external','automation')
   const scripts=join(project,'scripts')
   await mkdir(scripts,{recursive:true})
-  const topo=join(work,'topo.data')
+  const topo=join(HOME,'topo.data')
   await writeFile(topo,'{}')
-  const select=(...paths)=>async (_title,file)=>{
-    const name=paths.shift()
-    return name && checkedWorkInput(work,name,file)
-  }
+  const select=(...paths)=>async ()=>paths.shift()
   const out=join(HOME,'outside')
   await mkdir(out)
   await writeFile(join(out,'external.json'),'{}')
   await symlink(out,join(work,'link'),'junction')
-  await assert.rejects(selectPrecisionInputs(home,select(project,scripts,topo,join(work,'link','external.json'))),/工作目录/)
+  await assert.rejects(selectPrecisionInputs(home,select(project,scripts,topo,join(work,'link','external.json'))),/链接/)
+  await assert.rejects(selectPrecisionInputs(home,select(project,out,topo)),/脚本目录/)
+  await symlink(out,join(project,'escape'),'junction')
+  await assert.rejects(selectPrecisionInputs(home,select(project,join(project,'escape'),topo)),/链接/)
   assert.equal(await selectPrecisionInputs(home,select(project,scripts,topo),async()=>null),null)
   assert.deepEqual(await readdir(join(home,'tickets')),[])
   const choice=await selectPrecisionInputs(home,select(project,scripts,topo),async()=>false)
@@ -136,6 +136,10 @@ test('precision only grants selected inputs from work and rejects linked externa
   assert.equal(ticket.scripts,'scripts')
   assert.equal(ticket.topo,topo)
   assert.equal(ticket.trustedComparison,false)
+  const reference=join(out,'external.json')
+  const withRef=await selectPrecisionInputs(home,select(project,scripts,topo,reference),async()=>assert.fail('reference must not run scripts'))
+  assert.equal(withRef.validation,'external.json')
+  assert.equal(withRef.trustedComparison,false)
 })
 
 test('desktop Git profile reaches the real repository API without changing the workbench HOME', async t => {

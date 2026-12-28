@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parse } from 'yaml'
 import { isSkillName } from '@deepseek-ai/dsh-skill'
+import { directorySkills, liveSkillKey } from 'dsh-pangea-companion/skill-library'
 import { fingerprint } from './analysis-extensions.js'
 
 export class ExtensionError extends Error {
@@ -34,10 +35,11 @@ async function readFile(path) {
   } finally { await file.close() }
 }
 
-export async function skillRows(ctx, skills) {
+export async function skillRows(ctx, skills, signal) {
   const root = await rootPath()
   const entries = []
   for (const { name, description, path, provider, invocation } of skills) {
+    signal?.throwIfAborted()
     const row = { kind: 'skill', name, description, enabled: true }
     entries.push(row)
     // Other providers, symlinks and directory bundles remain native read-only
@@ -45,17 +47,24 @@ export async function skillRows(ctx, skills) {
     if (provider !== 'pangea-native' || !valid(name) || path !== activePath(root, name)) continue
     try {
       const text = await readFile(path)
-      const loaded = await ctx.skills.get(name, { signal: AbortSignal.timeout(5000) })
+      const loaded = await ctx.skills.get(name, { signal: signal ?? AbortSignal.timeout(5000) })
       if (loaded?.path !== path || !loaded.content || !text.trimEnd().endsWith(loaded.content)) continue
-      Object.assign(row, { id: fingerprint(['skill', path, text]), path, managed: true, eligible: invocation.modelInvocable })
+      Object.assign(row, { id: fingerprint(['skill', path, text]), path, managed: true, eligible: invocation.modelInvocable, liveKey: liveSkillKey(path, text) })
     } catch { /* file changed, unavailable or not a standalone file */ }
   }
+  signal?.throwIfAborted()
   for (const file of await readdir(root, { withFileTypes: true })) {
     const name = file.name.replace(/\.md\.disabled$/, '')
     if (!file.isFile() || name === file.name || !valid(name)) continue
     const path = join(root, file.name)
     const text = await readFile(path).catch(() => undefined)
     if (text !== undefined) entries.push({ kind: 'skill', name, id: fingerprint(['disabled', path, text]), path, enabled: false, managed: true })
+  }
+  // Directory packages remain in place. Registration is by file identity,
+  // without copying scripts or treating SKILL.md as a single-file install.
+  for (const {name, description, prefix, file, key, warning} of await directorySkills(process.env.PANGEA_DATA_ROOT)) {
+    entries.push({kind:'skill', name, description:warning || description, source:prefix + '目录包',
+      enabled:!warning, eligible:!warning, path:file, id:fingerprint(['package',file,key]), liveKey:warning ? undefined : key})
   }
   return entries
 }
@@ -103,7 +112,7 @@ export async function writeSkill(ctx, entries, input) {
   const enabled = add || update || action === 'enable'
   const path = activePath(root, name)
   const disabled = path + '.disabled'
-  if (!update && enabled && entries.some(s => s.kind === 'skill' && s.name === name && (s.enabled || add))) {
+  if (!update && enabled && entries.some(s => s.kind === 'skill' && !s.source && s.name === name && (s.enabled || add))) {
     throw new ExtensionError('已存在同名技能。', 409)
   }
   const backup = update && join(root, name + '.' + randomUUID() + '.bak')

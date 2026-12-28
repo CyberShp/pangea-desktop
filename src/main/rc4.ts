@@ -1,11 +1,14 @@
 /// <reference types="vite/client" />
 import splashHtml from './launch-splash.html?raw'
 import { productFrameScript, readyProductFrame } from './product-frame'
-import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
-import { lstatSync, mkdirSync, realpathSync, writeFileSync, statSync } from 'node:fs'
-import { join, relative, isAbsolute, dirname } from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { join, isAbsolute, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { maintenanceDialog, queueImport, type MaintenanceRequest } from './maintenance-dialog'
+import { openBuildLink } from './build-link'
+import { selectNativeInput } from './native-input'
 import { showPrecisionDialog } from './runtime/precision-dialog'
 import { installUpdateController, validUpdateAction } from './installed-update-menu'
 import { raiseWindowWithoutStealingFocus } from './window-raise'
@@ -82,6 +85,11 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
     chatPending = false
     return chat
   })
+  ipcMain.handle('pangea:open-build-link', (event,value:unknown)=>{
+    if (!product || check || event.sender!==web || event.senderFrame!==web.mainFrame ||
+        new URL(web.mainFrame.url).origin!==origin) return 'blocked'
+    return openBuildLink(value, url=>shell.openExternal(url))
+  })
   let securityAlerts = 0
   web.on('console-message',(details)=>{
     if (/Electron Security Warning|Content Security Policy|EvalError/i.test(details.message)) securityAlerts++
@@ -132,28 +140,20 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
   })
   async function choose(event: IpcMainInvokeEvent,kind: 'openFile' | 'openDirectory',purpose?: string){
     if (!canPick(event)) return null
-    const file=kind==='openFile'
-    if(file && (!['coverage','dts-file'].includes(purpose || '') || check)) return null
+    if (check && kind==='openFile') return null
     busy=true
-    counts.pickerRequests++
     try {
-      const work=join(home,'work')
-      if(check) {
-        if (suite==='spaces') return counts.pickerRequests===1?null:join(work,'demo-workspace')
-        return counts.pickerRequests===1 ? null : (suite==='ui' ? join(work,'sample-source') : work)
-      }
-      const answer=await dialog.showOpenDialog(win,{defaultPath:work,properties:[kind]})
-      if(answer.canceled || answer.filePaths.length!==1) return null
-      const path=realpathSync(answer.filePaths[0]!)
-      const rel=relative(realpathSync(work),path)
-      if(rel.startsWith('..')||isAbsolute(rel) || (file ? !statSync(path).isFile() : !statSync(path).isDirectory())) {
-        await dialog.showMessageBox(win,{message:'隔离实例只允许选择本次实验的 work 目录内的文件或文件夹。'})
-        return null
-      }
-      return path
+      return await selectNativeInput(kind, purpose, async options => {
+        counts.pickerRequests++
+        if (!check) return dialog.showOpenDialog(win, options)
+        // Exercise the production selection path with a source outside work.
+        const path = suite==='spaces' ? join(home,'demo-workspace')
+          : suite==='ui' ? join(home,'sample-source') : join(home,'work')
+        return {canceled:counts.pickerRequests===1,filePaths:[path]}
+      })
     } finally {busy=false}
   }
-  ipcMain.handle('native:pick-directory', event=>choose(event,'openDirectory'))
+  ipcMain.handle('native:pick-directory', (event,purpose)=>choose(event,'openDirectory',purpose))
   ipcMain.handle('pangea:pick-file', (event,purpose)=>choose(event,'openFile',purpose))
   step='loading'
   await win.loadURL(entry)
@@ -218,11 +218,21 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
     await sleep(650)
     if(counts.pickerRequests!==2) throw Error()
   }
-  if(check) writeFileSync(join(home,'workbench.png'),(await web.capturePage()).toPNG())
+  // --verify opens the actual installed workbench, not a disposable test profile.
+  if(check && !samePath(home,join(instances,'workbench'))) {
+    writeFileSync(join(home,'workbench.png'),(await web.capturePage()).toPNG())
+  }
   const evidence = {visibleChat,build:'electron-vite-pangea',kind:'rendered',result,errors,warnings,electron:process.versions.electron,...await readState(),...counts,policyApplied,securityAlerts}
   if (check && (!policyApplied || securityAlerts)) throw new Error('CSP_CHECK_FAILED')
   if(check) return finish(evidence,0)
   if (product && !check) {
+    let selecting = false
+    ipcMain.handle('pangea:legacy-import',async event=>{
+      if (selecting || event.sender!==web || event.senderFrame!==web.mainFrame ||
+          new URL(web.mainFrame.url).origin!==origin || !samePath(home,join(instances,'workbench'))) return
+      selecting = true
+      try { await queueImport(win,home) } finally { selecting = false }
+    })
     const update = installUpdateController(win,nativeRoot,home)
     if (update) ipcMain.handle('pangea:check-installed', (event,action,url) => {
       if (event.sender!==web || event.senderFrame!==web.mainFrame ||
@@ -235,13 +245,36 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
   splash = undefined
   process.send?.(evidence)
 }
-app.on('window-all-closed',()=>app.quit())
+let maintaining = false
+app.on('window-all-closed',()=>{ if (!maintaining) app.quit() })
 process.once('disconnect',()=>app.exit())
-process.once('message',(message: Launch)=>start(message).catch(async error=>{
-  if(check && win && !win.isDestroyed()) {
-    try { writeFileSync(join(home,'failed.png'), (await win.webContents.capturePage()).toPNG()) } catch {}
+async function launch(message:Launch|MaintenanceRequest) {
+  if ('kind' in message) {
+    if (message.kind!=='maintenance' || check || !samePath(home,join(instances,'workbench'))) throw Error('INVALID_MAINTENANCE')
+    maintaining = true
+    await app.whenReady()
+    const choice = await maintenanceDialog(home,message.payload)
+    finish({kind:'maintenance-result',choice},0)
+    return
   }
-  finish({kind:'failed',step,...counts,...(check?{error:redact(error.message),errors,warnings}:{})},1)
+  await start(message)
+}
+process.once('message',(message: Launch|MaintenanceRequest)=>launch(message).catch(async error=>{
+  let screenshot = false
+  if (check && !samePath(home,join(instances,'workbench')) && win && !win.isDestroyed()) {
+    try {
+      writeFileSync(join(home,'failed.png'), (await win.webContents.capturePage()).toPNG(), {mode:0o600})
+      screenshot = true
+    } catch { /* Reporting the original failure takes precedence. */ }
+  }
+  // Assertion messages often contain the full DOM, paths and session data.
+  // Only transfer a known category and the line of the packaged check.
+  const failureCode = error?.code === 'ERR_ASSERTION' ? 'UI_ASSERTION_FAILED'
+    : error?.message === 'TIMEOUT' ? 'UI_STEP_TIMEOUT'
+    : error?.message === 'CSP_CHECK_FAILED' ? 'CSP_CHECK_FAILED' : 'UI_CHECK_FAILED'
+  const frame = String(error?.stack ?? '').match(/^[ \t]+at .*[/\\]checks[/\\]([a-zA-Z]+)\.cjs:(\d+):\d+\)?$/m)
+  const sourceLine = frame && frame[1] === suite ? Number(frame[2]) : undefined
+  finish({kind:'failed',...(check ? {step,failureCode,sourceLine,screenshot} : {})},1)
 }))
 async function requestLaunch() {
   if (!check && process.argv.includes('--pangea-splash')) {

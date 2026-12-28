@@ -7,6 +7,10 @@ if (process.isMainFrame && window.location.origin === expected && /^http:\/\/127
   // rc.4 compiles its product name into DocumentTitle. Keep the native session
   // prefix and localize just the title in this isolated product window.
   if (process.argv.includes('--pangea-product')) {
+    contextBridge.exposeInMainWorld('__PANGEA_BUILD_LINK__', {
+      open: (url: string) => navigator.userActivation.isActive
+        ? ipcRenderer.invoke('pangea:open-build-link',url) : Promise.resolve('blocked'),
+    })
     contextBridge.exposeInMainWorld('dshDesktopDirectoryPicker', {
       precision: () => ipcRenderer.invoke('pangea:select-precision'),
     })
@@ -18,6 +22,7 @@ if (process.isMainFrame && window.location.origin === expected && /^http:\/\/127
       contextBridge.exposeInMainWorld('__PANGEA_SETUP__', {
         check:()=>check('check'), choose:()=>check('choose'), restore:()=>check('default'),
         importSetup:()=>check('import'), configure:(url:string)=>check('custom',url),
+        legacyImport:()=>navigator.userActivation.isActive && ipcRenderer.invoke('pangea:legacy-import'),
       })
     }
     contextBridge.exposeInMainWorld('__PANGEA_INITIAL_CHAT__', {
@@ -38,7 +43,7 @@ if (process.isMainFrame && window.location.origin === expected && /^http:\/\/127
       pick: ({purpose}: {purpose?: string} = {}) => ipcRenderer.invoke('pangea:pick-file', purpose),
     })
     contextBridge.exposeInMainWorld('__DSH_DIRECTORY_PICKER__', {
-      pick: () => ipcRenderer.invoke('native:pick-directory'),
+      pick: ({purpose}: {purpose?: string} = {}) => ipcRenderer.invoke('native:pick-directory', purpose),
     })
   }
 }

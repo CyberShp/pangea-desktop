@@ -335,3 +335,26 @@ test('import a Setup with signed sidecars, preserve HTTPS selection and always v
   await assert.rejects(select(),/release[.]json[.]sig/)
   assert.equal(await savedSource(home),DEFAULT_UPDATE_SOURCE)
 })
+
+test('a different signed manifest reports its verified version and expected installer, never a version from untrusted bytes',async t=>{
+  const {share,home,name,key,release,publish,source}=fixture(t)
+  const otherVersion='5.12.0'
+  const otherName='PANGEA-Desktop-Setup-'+otherVersion+'-x64.exe'
+  publish({version:otherVersion,package:{...release.package,name:otherName}})
+  const select=()=>checkInstaller(join(share,name),'5.0.0',key)
+  await assert.rejects(select(),error=>{
+    assert.match(error.message,/文件名与签名清单不符/)
+    assert.ok(error.message.includes(name))
+    assert.ok(error.message.includes(otherName))
+    assert.ok(error.message.includes('清单版本　'+otherVersion))
+    return true
+  })
+  writeFileSync(source,JSON.stringify({...release,version:'untrusted-value'}))
+  await assert.rejects(select(),error=>{
+    assert.match(error.message,/签名无效/)
+    assert.match(error.message,/清单版本　未确认/)
+    assert.doesNotMatch(error.message,/untrusted-value/)
+    return true
+  })
+  assert.equal(existsSync(join(home,'updates')),false)
+})

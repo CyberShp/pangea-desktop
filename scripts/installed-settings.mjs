@@ -4,7 +4,9 @@ import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export function installSettings(plugin, version) {
+export function installSettings(plugin, version, versions = {}) {
+  const components = [['工作台', versions.dshPangea], ['分析', versions.pangeaAgent], ['核验', versions.pangeaVerify]]
+    .map(([name, hash]) => name + ' ' + (/^[0-9a-f]{40}$/.test(hash || '') ? hash.slice(0,12) : '未知')).join(' · ')
   const file = join(plugin, 'lib/client.js')
   let client = readFileSync(file, 'utf8')
   if (createHash('sha256').update(client).digest('hex') !==
@@ -72,7 +74,10 @@ export function installSettings(plugin, version) {
             installed && button('导入更新包',()=>installed.importSetup(),false,'Upload'),
             h('p',null,'也可以在任务结束后退出工作台，双击安装包升级或修复。'),
             node('div','divider'),h('h3',null,'工作区会保留'),
-            h('p',null,'升级沿用原程序和数据目录，保留任务、报告和个人技能。'))))
+            h('p',null,'升级沿用原程序和数据目录，保留任务、报告和个人技能。'),
+            installed?.legacyImport && button('导入旧版数据',()=>installed.legacyImport(),false,'FolderOpen'),
+            h('h3',null,'当前组件'),
+            h('p',{style:{overflowWrap:'anywhere'},'data-pangea-component-versions':true},${JSON.stringify(components)}))))
 `)
   replace('      const versionCard = ', "      return node('section', 'pangea-ui pangea-settings-workspace',",`
       const versionCard = card('版本与升级', 'PANGEA Desktop '+current, 'PackageCheck', badge('Windows x64'),

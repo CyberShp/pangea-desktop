@@ -118,6 +118,22 @@ test('real host discovers a CLI without settings, reads login and models from us
     const methods = readFileSync(join(root,'user-wire.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line).method)
     assert.deepEqual(methods,Array(3).fill(['initialize','session/new']).flat())
     assert.equal(existsSync(settings),false)
+    mkdirSync(join(env.DSH_HOME,'dsh-pangea-companion'),{recursive:true})
+    const corrupted = JSON.stringify({version:1,providers:{
+      'pangea-opencode':{args:7, command:'bad-override-marker'},
+      'pangea-nga':{command:'nga',args:['acp']},
+    }})
+    writeFileSync(settings,corrupted)
+    const rescanned = await request({action:'rediscover'})
+    const broken = rescanned.providers.find(p => p.id === 'pangea-opencode')
+    assert.equal(broken.resolution_status,'invalid_provider')
+    assert.equal(broken.registered,false)
+    assert.doesNotMatch(JSON.stringify(rescanned),/bad-override-marker/)
+    assert.deepEqual(await listed(),['pangea-nga'])
+    assert.ok((await models('pangea-nga')).includes('fixture/test'))
+    assert.equal(readFileSync(settings,'utf8'),corrupted)
+    writeFileSync(settings,JSON.stringify({version:1,providers:{}}))
+    assert.deepEqual(await listed({action:'rediscover'}),['pangea-nga','pangea-opencode'])
   } finally {
     await host.stop()
   }
