@@ -224,9 +224,13 @@ export async function checkInstaller(path:string, current:string, keyPath:string
 }
 
 async function transfer(source:string, packet:Packet, progress:(fraction:number)=>void, temp?:string, payloadSize?:number) {
+  // A remote file stat on a mounted share may itself take a while.
+  if (temp) progress(0)
   const total = await isFile(source,installerLimit)
   requireUpdate(payloadSize === undefined ? total === packet.size : payloadSize === packet.size && total > payloadSize,
     '安装包大小不符，请检查更新源。')
+  // Only report cache verification when a plausible cached installer exists.
+  if (!temp) progress(0)
   let count = 0
   const hash = createHash('sha256')
   const stream = createReadStream(source,{end:packet.size-1})
@@ -235,7 +239,7 @@ async function transfer(source:string, packet:Packet, progress:(fraction:number)
       count += buffer.length
       requireUpdate(count <= packet.size, '安装包读取异常。')
       hash.update(buffer)
-      progress(count/packet.size)
+      if (count < packet.size) progress(count/packet.size)
       yield buffer
     }
   }
@@ -243,9 +247,16 @@ async function transfer(source:string, packet:Packet, progress:(fraction:number)
   else for await (const _ of chunks()) { /* verify a cached installer without rewriting it */ }
   requireUpdate(count === packet.size, '安装包读取长度与签名清单不符，未执行更新。')
   requireUpdate(hash.digest('hex') === packet.sha256, '安装包 SHA-256 校验失败，未执行更新。')
+  progress(1)
 }
 
-export async function stageRelease(home:string, release:Candidate, progress:(fraction:number)=>void, fetcher?:UpdateFetch) {
+export type StagePhase = 'download' | 'verify' | 'copy' | 'import'
+
+// Each phase has its own byte count. Copy/import hash the input in the same
+// pass. An HTTPS download needs a separate pass covering any resumed prefix.
+export async function stageRelease(home:string, release:Candidate,
+  progress:(fraction:number, phase:StagePhase)=>void, fetcher?:UpdateFetch) {
+  const report = (phase:StagePhase) => (fraction:number) => progress(fraction,phase)
   const {version, packet, file, bytes, signed} = release
   const root = await localDirectory(join(home,'updates'))
   const target = await localDirectory(join(root,version))
@@ -254,7 +265,7 @@ export async function stageRelease(home:string, release:Candidate, progress:(fra
   // actual selected file every time, even when a prior copy is available.
   if (!release.imported) {
     try {
-      await transfer(installer,packet,progress)
+      await transfer(installer,packet,report('verify'))
       await store(join(target,manifest),bytes)
       await store(join(target,signature),signed)
       return
@@ -264,15 +275,20 @@ export async function stageRelease(home:string, release:Candidate, progress:(fra
   }
   if (!isAbsolute(file)) {
     const temp=join(target,'.download-'+packet.sha256)
-    await downloadInstaller(transport(fetcher),new URL(file),temp,packet.size,progress)
+    await downloadInstaller(transport(fetcher),new URL(file),temp,packet.size,report('download'))
     // Hash the whole file, including all bytes from previous attempts.
-    try { await transfer(temp,packet,()=>{}) }
-    catch (error) { await unlink(temp).catch(()=>{}); throw error }
+    try { await transfer(temp,packet,report('verify')) }
+    catch (error) {
+      // Keep the completed transport on interruption. A retry rechecks all
+      // bytes; a proven mismatch must be removed before a fresh download.
+      if (error instanceof UpdateError) await unlink(temp).catch(()=>{})
+      throw error
+    }
     await rename(temp,installer)
   } else {
     const temp = join(target,'.download-'+randomUUID())
     try {
-      try { await transfer(file,packet,progress,temp,release.payloadSize) }
+      try { await transfer(file,packet,report(release.imported ? 'import' : 'copy'),temp,release.payloadSize) }
       catch(error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
           throw new UpdateError('找不到签名清单指定的安装包，请检查共享目录中的 '+packet.name+'。')

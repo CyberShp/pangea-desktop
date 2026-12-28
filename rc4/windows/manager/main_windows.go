@@ -38,7 +38,12 @@ func execute(mode string, args []string) error {
 	legacy := layout{filepath.Join(local, "Programs", "PANGEA"), filepath.Join(local, "PANGEA-Data")}
 	var l layout
 	switch mode {
-	case "--validate", "--install", "--uninstall":
+	case "--progress":
+		if len(args) != 0 || !strings.EqualFold(filepath.Base(exe), "manager.exe") {
+			return invalid
+		}
+		return watchSetup(filepath.Dir(exe))
+	case "--validate", "--install", "--install-update", "--uninstall":
 		if len(args) != 2 || !strings.EqualFold(filepath.Base(exe), "manager.exe") {
 			return invalid
 		}
@@ -80,12 +85,15 @@ func execute(mode string, args []string) error {
 		return e
 	}
 	defer syscall.CloseHandle(handle)
-	if mode == "--install" {
+	if mode == "--install" || mode == "--install-update" {
 		if err := ensureTree(l.root); err != nil {
 			return err
 		}
 		if err := ensureDir(l.dir("")); err != nil {
 			return err
+		}
+		if mode == "--install-update" {
+			return l.installWithProgress(exe, newInstallReporter(filepath.Dir(exe)))
 		}
 		return l.install(exe)
 	}
