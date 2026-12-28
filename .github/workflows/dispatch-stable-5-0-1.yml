@@ -1,0 +1,22 @@
+name: Dispatch PANGEA Desktop 5.0.1 once
+on:
+  push:
+    branches: [langgraph]
+    paths: ['.github/workflows/dispatch-stable-5-0-1.yml']
+permissions:
+  contents: read
+  actions: write
+jobs:
+  dispatch:
+    if: github.repository == 'CyberShp/pangea-desktop' && github.event.before == '12c0cdf064b3767706dbb4fe89fdb982fdc2d283' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check the pinned revision and request the stable Windows build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -eu
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/langgraph" --jq '.object.sha')" = "$GITHUB_SHA"
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref langgraph -f channel=release -f version=5.0.1
