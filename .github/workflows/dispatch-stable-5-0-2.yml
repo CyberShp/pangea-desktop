@@ -8,7 +8,7 @@ permissions:
   actions: write
 jobs:
   dispatch:
-    if: github.repository == 'CyberShp/pangea-desktop' && github.event.before == '9f003bea0239b43f08ca3d572eedba319e35abe7' && github.run_attempt == 1
+    if: github.repository == 'CyberShp/pangea-desktop' && github.event.before == '014dcee0da6020fc67e65c10e19c033dd9b1819b' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
