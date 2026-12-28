@@ -142,9 +142,10 @@ export async function downloadInstaller(fetcher:UpdateFetch, url:URL, path:strin
     async function restart() {
       await file.truncate(0)
       offset=0
+      progress(0)
     }
     if (offset > size) await restart()
-    if (offset) progress(offset/size)
+    else progress(offset/size)
     while (offset < size) {
       await request(fetcher,url,offset,async(response,read)=>{
         // If a proxy strips Range, a 200 response is a full replacement.

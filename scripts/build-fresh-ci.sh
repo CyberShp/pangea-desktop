@@ -36,7 +36,8 @@ npm run typecheck
 (cd rc4/windows && GO111MODULE=off go test project_git.go project_git_test.go agent_profile.go agent_profile_test.go)
 node --test test/release-fresh.test.mjs test/release-version-check.test.mjs test/windows-receipt.test.mjs \
   rc4/native/tests/identity-history.test.mjs rc4/native/tests/build-link.test.mjs rc4/native/tests/native-input.test.mjs rc4/native/tests/desktop-diagnostics.test.mjs rc4/native/tests/installed-workspace.test.mjs \
-  rc4/native/tests/project-git-channel.test.mjs rc4/native/tests/agent-path.test.mjs rc4/native/tests/stage.test.mjs rc4/native/tests/installed-update.test.mjs rc4/native/tests/installed-update-menu.test.mjs
+  rc4/native/tests/project-git-channel.test.mjs rc4/native/tests/agent-path.test.mjs rc4/native/tests/stage.test.mjs rc4/native/tests/installed-update.test.mjs rc4/native/tests/installed-update-menu.test.mjs \
+  rc4/native/tests/update-motion.test.mjs rc4/native/tests/product-frame.test.mjs
 npm run package:win -- --cache "$root/downloads" --out "$root/release-output"
 node scripts/rc4-inputs.mjs
 git diff --exit-code

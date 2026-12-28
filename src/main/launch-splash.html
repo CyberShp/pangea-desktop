@@ -2,58 +2,238 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-__NONCE__'; base-uri 'none'; form-action 'none'">
 <title>PANGEA Desktop</title>
 <style>
-  body {
-    margin:0; height:100vh; display:grid; place-content:center; justify-items:center;
-    overflow:hidden; user-select:none; -webkit-app-region:drag;
-    font-family:"Segoe UI","Microsoft YaHei UI",sans-serif; color:#102d55;
-    background:radial-gradient(ellipse at 48% 25%,#fff 10%,transparent 70%),
-               linear-gradient(138deg,#dcf3ff,#f1f7ff 45%,#dce9ff);
-  }
-  body::before, body::after {
-    content:""; position:absolute; width:400px; height:400px; border-radius:38%;
-    background:repeating-radial-gradient(ellipse at center,transparent 0 10px,#298ae528 11px,transparent 12px);
-    transform:scaleY(.68) rotate(35deg); mask-image:radial-gradient(closest-side,#000 28%,transparent);
-  }
-  body::before { left:-210px; bottom:-170px }
-  body::after { right:-210px; top:-170px }
-  .mark {
-    position:relative; width:78px; height:78px; border-radius:28%; overflow:hidden;
-    background:linear-gradient(130deg,#4bd6ff 1%,#1385ff 44%,#1435b6);
-    box-shadow:inset 0 1px 1px #fff8,0 12px 30px #0450ae33;
-  }
-  .mark i {
-    position:absolute; left:27%; top:41%; box-sizing:border-box; width:46%; height:46%;
-    border:1px solid #e2fbff; border-radius:22%; box-shadow:3px 3px 5px #1236b768;
-    background:linear-gradient(135deg,#f2ffff,#83dfff91);
-    transform:rotateX(56deg) rotateZ(45deg); animation:stack 2.3s ease-in-out infinite;
-  }
-  .mark i:nth-child(2) { top:25%; animation-delay:.12s }
-  .mark i:last-child { top:9%; animation-delay:.24s; background:linear-gradient(115deg,#fff,#ceeeff) }
-  h1 { font-size:28px; font-weight:650; margin:20px 0 8px; letter-spacing:5px; padding-left:5px }
-  p { font-size:13px; margin:0; letter-spacing:1px; color:#506884 }
-  .track { width:128px; height:3px; margin-top:24px; background:#ccdef3; border-radius:3px; overflow:hidden }
-  .track::after {
-    content:""; display:block; width:54%; height:100%; border-radius:3px;
-    background:linear-gradient(90deg,#32c8ea,#176de7); animation:sweep 1.55s ease-in-out infinite;
-  }
-  @keyframes stack {
-    0%,55%,100% { transform:translateY(0) rotateX(56deg) rotateZ(45deg) }
-    24% { transform:translateY(-5px) rotateX(56deg) rotateZ(45deg) }
-  }
-  @keyframes sweep { from { transform:translateX(-105%) } to { transform:translateX(190%) } }
-  @media (prefers-reduced-motion:reduce) {
-    .mark i,.track::after { animation:none }
-    .track::after { width:100% }
-  }
+ *{box-sizing:border-box}
+ body{margin:0;height:100vh;background:#000;color:#f8f9ff;overflow:hidden;user-select:none;
+   font:13px "Segoe UI","Microsoft YaHei UI",sans-serif;text-align:center;-webkit-app-region:drag}
+ main{position:relative;height:100%;display:flex;flex-direction:column;align-items:center}
+ #art{position:relative;flex:none;height:88%;aspect-ratio:1}
+ canvas,svg{position:absolute;inset:0;display:block;width:100%;height:100%}
+ h1{font-size:21px;line-height:1.1;font-weight:500;letter-spacing:.36em;padding-left:.36em;margin:-6px 0 0}
+ #details{display:none}
+ body[data-mode="update"] #art{height:61%}
+ body[data-mode="update"] h1{font-size:17px}
+ body[data-mode="update"] #details{display:block;width:74%;margin-top:17px}
+ #status{line-height:20px;white-space:nowrap;font-weight:500}
+ #amount{font-size:12px;color:#b0b4c4;font-variant-numeric:tabular-nums;line-height:18px}
+ #track{margin:12px auto 9px;width:75%;height:4px;border-radius:4px;background:#2e3039;overflow:hidden}
+ #bar{width:100%;height:100%;border-radius:inherit;background:#f3f5ff;transform-origin:left}
+ #track.pending #bar{width:42%;background:linear-gradient(90deg,transparent,#fff,transparent);animation:scan 1.7s ease-in-out infinite}
+ @keyframes scan{from{transform:translateX(-100%)}to{transform:translateX(245%)}}
+ @media(prefers-reduced-motion:reduce){#track.pending #bar{animation:none;margin:auto}}
 </style>
 </head>
-<body>
-  <div class="mark" aria-hidden="true"><i></i><i></i><i></i></div>
+<body data-mode="__MODE__">
+<main>
+  <div id="art" aria-hidden="true">
+    <svg id="fallback" viewBox="-165 -165 330 330" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="rain" x1="0" x2="1" y1=".8" y2=".1">
+          <stop stop-color="#36e8ff"/><stop offset=".29" stop-color="#405bff"/>
+          <stop offset=".55" stop-color="#bb35ff"/><stop offset=".78" stop-color="#ff367f"/><stop offset="1" stop-color="#ffb141"/>
+        </linearGradient>
+        <filter id="mist" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="13"/></filter>
+        <filter id="glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="4"/></filter>
+        <path id="p" d="M-69 72 L-44 -65 Q-43 -72 -34 -72 H21 C95 -72 86 29 11 29 H-22 L-31 72 Z M-14 -33 L-19 -9 H12 C39 -9 43 -33 17 -33 Z" fill-rule="evenodd"/>
+        <radialGradient id="flare"><stop stop-color="white"/><stop offset=".1" stop-color="#fffaff"/><stop offset=".32" stop-color="#cddcff" stop-opacity=".6"/><stop offset="1" stop-color="#628aff" stop-opacity="0"/></radialGradient>
+      </defs>
+      <g stroke="url(#rain)" fill="none" stroke-linejoin="round">
+        <use href="#p" stroke-width="28" filter="url(#mist)" opacity=".85"/>
+        <g id="ribbons" filter="url(#glow)">
+          <use href="#p" stroke-width="9" opacity=".85"/>
+          <use href="#p" stroke-width="6" opacity=".7"/>
+          <use href="#p" stroke-width="4" opacity=".9"/>
+        </g>
+        <use href="#p" stroke-width="5" fill="url(#rain)" fill-opacity=".22"/>
+        <use href="#p" stroke="#fff" stroke-opacity=".85" stroke-width="1.25"/>
+      </g>
+      <circle id="spark" r="31" fill="url(#flare)"/>
+    </svg>
+    <canvas id="surface"></canvas>
+  </div>
   <h1>PANGEA</h1>
-  <p role="status">正在启动测试工作台</p>
-  <div class="track" aria-hidden="true"></div>
+  <div id="details">
+    <div id="status" role="status">正在检查更新</div>
+    <div id="track" class="pending" role="progressbar" aria-label="当前阶段进度" aria-valuemin="0" aria-valuemax="100"><div id="bar"></div></div>
+    <div id="amount"></div>
+  </div>
+</main>
+<script nonce="__NONCE__">
+'use strict'
+const byId = id => document.getElementById(id)
+window.paintUpdate = ({label, amount, fraction}) => {
+  byId('status').textContent = label
+  byId('amount').textContent = amount
+  const track = byId('track')
+  track.classList.toggle('pending', fraction === null)
+  if (fraction === null) track.removeAttribute('aria-valuenow')
+  else track.setAttribute('aria-valuenow', String(Math.floor(fraction * 100)))
+  byId('bar').style.transform = fraction === null ? '' : 'scaleX(' + fraction + ')'
+}
+
+const vertex = `
+attribute vec2 pos;
+varying vec2 uv;
+void main(){
+  uv=pos*vec2(1.58,-1.58);
+  gl_Position=vec4(pos,0.,1.);
+}`
+const fragment = `
+precision highp float;
+varying vec2 uv;
+uniform float T;
+uniform vec2 pointer;
+float sq(float x){return x*x;}
+float G(float x){return 1./(1.+x*x);}
+float B(float x){return sq(G(x));}
+float box(float x,float y,float r){
+  return min(max(x,y),0.)+length(max(vec2(x,y),vec2(0.)))-r;
+}
+float shape(vec2 q){
+  float x=q.x+.186*q.y,y=q.y;
+  float a=box(abs(x+.377)-.106,abs(y-.025)-.645,.084);
+  float l=length(vec2(max(0.,x-.101),y+.207));
+  float b=box(max(-.40-x,l-.426),abs(y+.207)-.426,.08);
+  float h=box(max(-.113-x,l-.129),abs(y+.207)-.129,.078);
+  return max(-h,min(a,b)-sq(max(.166-abs(a-b),0.))/.664);
+}
+vec3 tint(float p){
+  return vec3(.025+1.54*sq(.5+.5*cos(p)),
+  .03+.41*sq(.5+.5*cos(p*2.+1.46)),
+  .026+1.45*sq(.5+.5*sin(p-.42)));
+}
+void main(){
+  float x=uv.x,y=uv.y,r=length(uv);
+  if(r>1.55){gl_FragColor=vec4(0.,0.,0.,1.);return;}
+  float u=x+.021*sin(4.*y+2.*T)+.012*sin(4.*x-3.*y-T)+.035*pointer.x;
+  float v=y+.018*sin(4.*x+T)+.01*cos(5.*y+3.*x-2.*T)+.035*pointer.y;
+  float d=shape(vec2(u,v));
+  float k=3.*x+2.6*y+2.*T;
+  float f=3.7*y-1.8*x-2.*T;
+  float hue=1.18-1.96*x+.31*y+.63*sin(2.*T-.9*y)+.50*cos(k);
+  vec3 col=tint(hue)*(.09*G(d/.28)+.06*B(d/.146));
+
+  // Offset the signed distance field to weave four translucent bands.
+  for(int i=0;i<4;i++){
+    float n=float(i);
+    float b=1.5707963*n+T*(mod(n,2.)>.5?1.:-1.);
+    float w=sin(3.*u+4.*v+2.*b+.7*sin(f-b));
+    float j=cos(4.*u-3.*v+b+.7*sin(k-b));
+    vec2 q=vec2(u+(.051+n*.036)*w+.098*cos(b),v+(.05+n*.045)*j+.071*sin(b));
+    float p=shape(q)-.048*n;
+    float strength=(.50+.32*cos(3.*x+2.*y+2.*T+n*4.))*(1.-.12*n);
+    float width=.064+.037*j;
+    float lum=(.35*B(p/.18)+.59*B(p/width)+.41*G(p/(width*.36)))*strength;
+    col+=lum*(tint(hue+.72*sin(f+2.*n)+n*.18)+.042);
+  }
+  for(int i=0;i<2;i++){
+    float n=float(i);
+    float l=T*(i==1?2.:-1.)+3.*n;
+    float xi=x+.102+.146*cos(l)+.09*sin(y*3.+l);
+    float yi=y+.076+.129*sin(l*2.)+.101*sin(x*3.-l);
+    vec2 z=vec2(xi*cos(l)+yi*sin(l),-xi*sin(l)+yi*cos(l));
+    float q=length(z*vec2(.86,1.46))-(.772+.138*cos(3.*x+2.*y+T*2.));
+    float sil=.405+.34*cos(4.*xi-2.*yi+3.*T+n*3.)+.16*sin(yi*6.+T);
+    float lum=max(0.,sil)*(.38*B(q/.17)+.46*G(q/.027)+.29*B((q+.097)/.064)+.155*B((q-.029)/.009));
+    col+=lum*(tint(hue+.77*sin(l+2.*y)+n*.52)+.08);
+  }
+  float hole=length(vec2(max(0.,abs(u+.186*v-.071)-.075),v+.207));
+  col*=1.-.84*B(hole/.161);
+  float edge=.43+.32*cos(5.*x+4.*y-2.*T)+.23*sin(4.*y-4.*x+T);
+  col+=tint(hue)*(.45*G(d/.075)+.84*G(d/.028)+.26*B(d/.15));
+  col+=edge*(1.08*G(d/.022)+.20*G(d/.064))+.43*G(d/.009);
+
+  // Chromatic separation, refracted inner surface and moving point light.
+  float refr=d+.042+.012*cos(4.*x+5.*y+2.*T);
+  float front=.3+.29*cos(-3.*T+u*5.+v*2.);
+  col+=front*vec3(.87*G((refr-.012)/.009),G(refr/.013),1.4*G((refr+.014)/.012));
+  if(d<0.){
+    float bend=sqrt(-d)*1.7;
+    float p=cos((u+v)*4.5+T*2.+sin(u*5.-T)+bend*3.2);
+    float q=G((p-.43)/.25);
+    col+=tint(hue+sin(f+bend))*(.09+.28*q)*B(d/.32)+q*.05;
+  }
+  vec2 source=vec2(.073+.39*cos(T-.68),-.22+.314*sin(T-.68))+.32*pointer;
+  vec2 delta=uv-source;
+  float rr=length(delta);
+  float intensity=.73+.43*cos(T*2.-1.1)+.19*sin(T+1.);
+  float light=intensity*(4.*B(rr/.035)+1.12*G(rr/.108)
+    +.67*G(delta.y*225.)*G(delta.x*8.)
+    +.36*G(delta.x*217.)*G(delta.y*8.));
+  float ring=(.18*G((rr-.89-.06*sin(T))/.018)
+    +.04*G((rr-1.-.054*sin(T))/.026))*(.6+.39*sin(4.*x+y*2.-T));
+  col+=light*vec3(1.,1.3,2.)+ring*intensity*vec3(.3,.61,1.);
+  float other=length(uv+source*1.2);
+  float ghost=.065*B(other/.104)+.033*B((other-.13)/.022);
+  col+=ghost*intensity*vec3(1.,1.1,1.52);
+  float gain=clamp((1.55-r)*3.3,0.,1.)/(1.+pow(r/1.37,8.));
+  gl_FragColor=vec4(1.-exp(-1.04*col*gain),1.);
+}`
+const surface=byId('surface'), fallback=byId('fallback')
+function gpu(){
+  const gl=surface.getContext('webgl',{alpha:false, antialias:false, powerPreference:'low-power',failIfMajorPerformanceCaveat:true})
+  if(!gl) return null
+  surface.width=surface.height=Math.min(640,Math.ceil(surface.clientHeight*Math.max(1.5,devicePixelRatio)))
+  gl.viewport(0,0,surface.width,surface.height)
+  const program=gl.createProgram()
+  for(const [type,src] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){
+    const sh=gl.createShader(type)
+    gl.shaderSource(sh,src)
+    gl.compileShader(sh)
+    if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))return null
+    gl.attachShader(program,sh)
+    gl.deleteShader(sh)
+  }
+  gl.linkProgram(program)
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS))return null
+  gl.useProgram(program)
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer())
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW)
+  const pos=gl.getAttribLocation(program,'pos')
+  gl.enableVertexAttribArray(pos)
+  gl.vertexAttribPointer(pos,2,gl.FLOAT,false,0,0)
+  const time=gl.getUniformLocation(program,'T')
+  return t=>{gl.uniform1f(time,t);gl.drawArrays(gl.TRIANGLES,0,3)}
+}
+function svg(t){
+  Array.from(byId('ribbons').children).forEach((el,i)=>{
+    const a=t*(i%2===0?1:-1)+i*2.094
+    el.setAttribute('transform','translate('+12*Math.cos(a)+' '+13*Math.sin(a)+') rotate('+9*Math.sin(a)+') scale('+(1+.08*Math.cos(2*a))+')')
+  })
+  byId('rain').setAttribute('gradientTransform','rotate('+35*Math.sin(t)+' .5 .5)')
+  byId('spark').setAttribute('cx',10+43*Math.cos(t-.68))
+  byId('spark').setAttribute('cy',-21+31*Math.sin(t-.68))
+}
+const reduce=matchMedia('(prefers-reduced-motion: reduce)')
+let draw=svg, frame=0, last=-100
+function useSVG(){
+  surface.style.display='none'
+  fallback.style.display='block'
+  draw=svg
+}
+function animate(now){
+  if(now-last>=(draw===svg?48:15)||reduce.matches){
+    draw(((now%6000)/6000+.055)*Math.PI*2)
+    last=now
+  }
+  if(!reduce.matches&&!document.hidden)frame=requestAnimationFrame(animate)
+}
+function resume(){
+  cancelAnimationFrame(frame)
+  last=-100
+  if(!document.hidden)animate(performance.now())
+}
+surface.addEventListener('webglcontextlost',useSVG)
+document.addEventListener('visibilitychange',resume)
+reduce.addEventListener('change',resume)
+try{
+  const render=reduce.matches?null:gpu()
+  if(render){draw=render;fallback.style.display='none'}
+  else useSVG()
+}catch{useSVG()}
+resume()
+</script>
 </body>
 </html>

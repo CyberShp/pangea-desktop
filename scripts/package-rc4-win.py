@@ -259,6 +259,9 @@ def installer(tree, hashes, output):
     with tempfile.TemporaryDirectory(dir=output) as scratch:
         archive = Path(scratch) / 'payload.zip'
         manager = Path(scratch) / 'manager.exe'
+        motion = Path(scratch) / 'motion.bmp'
+        run(DESKTOP, 'node', 'scripts/render-update-motion.mjs', str(motion))
+        check(motion.stat().st_size == 54 + 144 * 144 * 3 * 120, 'Unexpected update animation layout')
         with zipfile.ZipFile(archive,'x',zipfile.ZIP_DEFLATED,compresslevel=3) as out:
             for item in ['SHA256SUMS',*hashes]:
                 out.write(tree/item,'PANGEA/'+item)
@@ -275,9 +278,9 @@ def installer(tree, hashes, output):
         run(WIN/'manager','go','build','-buildvcs=false','-trimpath','-ldflags='+flags,'-o',manager,'.',
             GO111MODULE='off', GOOS='windows', GOARCH='amd64', CGO_ENABLED='0', GOPROXY='off', GOTOOLCHAIN='local')
         run(WIN,'makensis','-WX','-DVERSION='+version,'-DOUTPUT='+str(target),
-            '-DICON='+str(DESKTOP/'build/icon.ico'),'-DMANAGER='+str(manager),
+            '-DICON='+str(DESKTOP/'build/icon.ico'),'-DMANAGER='+str(manager),'-DMOTION='+str(motion),
             '-DPROGRAM_MB='+str((unpacked + 2 * manager.stat().st_size) // 1048576 + 8),
-            '-DTEMP_MB='+str((archive.stat().st_size + manager.stat().st_size) // 1048576 + 4),
+            '-DTEMP_MB='+str((archive.stat().st_size + manager.stat().st_size + motion.stat().st_size) // 1048576 + 4),
             '-DPAYLOAD='+str(archive),'setup.nsi')
         check(archive.stat().st_size < target.stat().st_size < 2**31, 'Unexpected installer size')
     receipt = sha(target)+'  '+name+'\n'
