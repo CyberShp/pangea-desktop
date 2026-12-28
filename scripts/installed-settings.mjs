@@ -19,7 +19,7 @@ export function installSettings(plugin, version, versions = {}) {
   const file = join(plugin, 'lib/client.js')
   let client = readFileSync(file, 'utf8')
   if (createHash('sha256').update(client).digest('hex') !==
-      '23eb2bfe87baa63c47e1304194a4cdad49e77f12b1c4df1a09e8f392904bfaaa') {
+      'cc37778368c880b4c8f75444a5b2c3d323811078a64e46c277a28feef0c18837') {
     throw Error('Review Desktop settings against the new dsh-pangea client before packaging.')
   }
   function replace(start,end,body='') {
@@ -58,7 +58,6 @@ export function installSettings(plugin, version, versions = {}) {
         [data-pangea-product-nav][data-pangea-nav-collapsed=true] [data-pangea-nav-brand] button:first-child {
           display:flex; width:34px; height:34px; justify-content:center;
         }
-        [data-pangea-page="workbench"] .b06-onboard .b06-breadcrumb > span:not(:last-child) { display: none; }
 `)
   replace('function NativeSpaces({ ctx, scope, view, ', 'useRemoteAccess }) {',
     'function NativeSpaces({ ctx, scope, view, service, ')

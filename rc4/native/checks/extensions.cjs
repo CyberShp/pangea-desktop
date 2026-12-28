@@ -111,6 +111,8 @@ module.exports = async ({ web, home, step, sleep, until, errors, counts }) => {
   const name = 'local-ui-' + Date.now().toString()
   const skillAction = action => `[data-ext-item="${name}"] [data-ext-action="${action}"]`
   step('skill-install')
+  // The page mounts before the catalog request supplies a revision.
+  await visible('[data-native-extensions=skill] input[type=file]:enabled')
   await run(`(() => {
     const data = new DataTransfer()
     data.items.add(new File([${JSON.stringify('---\nname: ' + name + '\ndescription: 本地技能管理核验\n---\nUI_SKILL_MARKER')}], 'SKILL.md', { type: 'text/markdown' }))

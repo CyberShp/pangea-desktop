@@ -51,12 +51,22 @@ async function offerImport(home:string, request:Extract<Maintenance,{action:'imp
         buttons:['复制导入','选择其他目录','暂不导入'],defaultId:2,cancelId:2})
       if (response===2) return 'dismiss'
       if (response===0) {
-        const progress = new BrowserWindow({show:false, width:460,height:186, resizable:false, closable:false,
+        const progress = new BrowserWindow({show:false, width:490,height:245, resizable:false, closable:false, backgroundColor:'#f2f5fb',
           webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,javascript:false}})
         try {
           progress.removeMenu()
           await progress.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(
-            '<meta charset=utf-8><title>PANGEA Desktop</title><main style="font:16px system-ui;margin:32px">正在复制旧版工作数据，请勿关闭应用。<p><progress style="width:100%"></progress></main>'))
+            `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+            <title>PANGEA Desktop</title>
+            <style>
+              body{font:14px/1.55 system-ui;color:#52637c;background:#f2f5fb;margin:0;min-height:100vh;display:grid}
+              main{margin:auto 20px;padding:24px 26px;border:1px solid #e0e7f1;border-radius:16px;background:white}
+              h1{font-size:20px;margin:0 0 6px;color:#14213b}p{margin:0}
+              progress{width:100%;height:8px;margin-top:18px;accent-color:#0868ee}
+            </style>
+            <main><h1>正在复制旧版工作数据</h1><p>导入完成前，请保持 PANGEA 打开。</p>
+            <progress aria-label="正在复制旧版工作数据"></progress></main></html>`))
           progress.show()
           await importLegacyData(info,home)
         } finally { progress.destroy() }

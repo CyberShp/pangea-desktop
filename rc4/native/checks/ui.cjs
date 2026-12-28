@@ -109,9 +109,19 @@ module.exports = async ({web, home, step, sleep, until, counts, errors}) => {
     await click('open-native-'+name,button(label,'[data-pangea-product-nav]'))
     await check('native-conversation-'+name,"!document.querySelector('[data-pangea-page]')")
     await sleep(750)
+    if (name==='files') {
+      // The native editor opens the project root. Follow the imported repository down to its file.
+      for (const folder of ['pangea-data', 'repositories', 'sample-source']) {
+        await click('open-'+folder, button(folder))
+      }
+      await check('native-source-file', '!!('+button('sample.js')+')')
+    }
     await screen('native-'+name)
     const body = await read('body')
-    if (name==='files') assert.match(body,/sample-source/)
+    if (name==='files') {
+      assert.match(body,/sample-source/)
+      assert.match(body,/sample\.js/)
+    }
     if (name==='terminal') assert.match(body,/\b(zsh|bash|sh)\b/)
     if (name==='browser') assert.match(body,/HTTP\(S\)|输入地址/)
     tools[name] = 'opened'

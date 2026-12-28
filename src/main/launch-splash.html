@@ -7,11 +7,12 @@
 <style>
  *{box-sizing:border-box}
  body{margin:0;height:100vh;background:#000;color:#f8f9ff;overflow:hidden;user-select:none;
-   font:13px "Segoe UI","Microsoft YaHei UI",sans-serif;text-align:center;-webkit-app-region:drag}
+   font:13px -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;text-align:center;-webkit-app-region:drag}
  main{position:relative;height:100%;display:flex;flex-direction:column;align-items:center}
  #art{position:relative;flex:none;height:88%;aspect-ratio:1}
  canvas,svg{position:absolute;inset:0;display:block;width:100%;height:100%}
  h1{font-size:21px;line-height:1.1;font-weight:500;letter-spacing:.36em;padding-left:.36em;margin:-6px 0 0}
+ body[data-mode="launch"] h1{font-size:28px;font-weight:670;letter-spacing:2px;padding-left:2px}
  #details{display:none}
  body[data-mode="update"] #art{height:61%}
  body[data-mode="update"] h1{font-size:17px}
