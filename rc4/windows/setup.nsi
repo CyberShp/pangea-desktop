@@ -24,8 +24,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "CyberShp"
 Var DataDir
 Var Existing
 Var RestartApp
-Var ProgramField
-Var DataField
+!include "locations.nsh"
 Var SpaceLabel
 Var SpaceText
 Var SpaceError
@@ -105,9 +104,7 @@ Function .onInit
     ${If} $DataDir == ""
       ReadRegStr $DataDir HKCU "${PREFS}" "LastDataLocation"
     ${EndIf}
-    ${If} $DataDir == ""
-      StrCpy $DataDir "$LOCALAPPDATA\PANGEA-Data"
-    ${EndIf}
+    !insertmacro DefaultDataDirectory "$LOCALAPPDATA\PANGEA-Data"
   ${EndIf}
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
@@ -168,27 +165,18 @@ Function RefreshSpace
   ${NSD_SetText} $SpaceLabel "$SpaceText"
 FunctionEnd
 
-Function PathChanged
-  Pop $0
-  Call RefreshSpace
-FunctionEnd
-
 Function BrowseProgram
   Pop $0
-  nsDialogs::SelectFolderDialog "选择程序安装目录" "$INSTDIR"
-  Pop $0
-  ${If} $0 != error
-    ${NSD_SetText} $ProgramField "$0"
-  ${EndIf}
+  nsDialogs::SelectFolderDialog "选择程序的上级目录，自动补全 PANGEA" "$INSTDIR"
+  Push $ProgramField
+  Call ApplyFolder
 FunctionEnd
 
 Function BrowseData
   Pop $0
-  nsDialogs::SelectFolderDialog "选择工作数据目录" "$DataDir"
-  Pop $0
-  ${If} $0 != error
-    ${NSD_SetText} $DataField "$0"
-  ${EndIf}
+  nsDialogs::SelectFolderDialog "选择 PANGEA-Data 的上级目录或已有工作数据目录" "$DataDir"
+  Push $DataField
+  Call ApplyFolder
 FunctionEnd
 
 Function ChooseLocations
@@ -217,13 +205,11 @@ Function ChooseLocations
   ${NSD_CreateBrowseButton} -50u 46u 50u 16u "浏览…"
   Pop $0
   ${NSD_OnClick} $0 BrowseData
-  ${NSD_CreateLabel} 0 69u 100% 25u "请选择两个互不包含的独立目录。可使用新目录、空目录或原有的 PANGEA 工作数据目录。"
+  ${NSD_CreateLabel} 0 69u 100% 25u "浏览时自动补全 PANGEA 和 PANGEA-Data，也可输入完整路径。$\r$\n单独指定的数据目录和已有工作区不会随程序目录改变。"
   Pop $0
   ${NSD_CreateLabel} 0 97u 100% 42u ""
   Pop $SpaceLabel
-  ${NSD_OnChange} $ProgramField PathChanged
-  ${NSD_OnChange} $DataField PathChanged
-  Call RefreshSpace
+  Call BindLocations
   nsDialogs::Show
 FunctionEnd
 
