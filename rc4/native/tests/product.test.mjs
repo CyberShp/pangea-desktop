@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { readFile, writeFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { startHost } from '../launcher.mjs'
 import { browserCookie, readWorkspace } from '../probe.mjs'
 import { instanceDir, installDir } from '../isolation.mjs'
@@ -134,4 +136,47 @@ test('precision only grants selected inputs from work and rejects linked externa
   assert.equal(ticket.scripts,'scripts')
   assert.equal(ticket.topo,topo)
   assert.equal(ticket.trustedComparison,false)
+})
+
+test('desktop Git profile reaches the real repository API without changing the workbench HOME', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'pangea-git-http-'))
+  const previous = process.env.PANGEA_RC4_INSTANCE_ROOT
+  process.env.PANGEA_RC4_INSTANCE_ROOT = join(root,'instances')
+  t.after(async () => {
+    if (previous === undefined) delete process.env.PANGEA_RC4_INSTANCE_ROOT
+    else process.env.PANGEA_RC4_INSTANCE_ROOT = previous
+    await rm(root,{recursive:true,force:true})
+  })
+  const home = join(root,'用户 home'), seed = join(root,'seed')
+  await mkdir(home)
+  await mkdir(seed)
+  const projectGitProfile = {
+    HOME:home, USERPROFILE:home, PATH:process.env.PATH, GIT_CONFIG_NOSYSTEM:'1',
+    GIT_SSH_COMMAND:'false', SSH_AUTH_SOCK:'fixture-socket',
+  }
+  const git = (...args) => execFileSync('git',args,{
+    cwd:seed, encoding:'utf8', windowsHide:true,
+    env:{...process.env, ...projectGitProfile, GIT_CONFIG_GLOBAL:''},
+  }).trim()
+  git('init','-q','-b','main')
+  await writeFile(join(seed,'app.c'),'int test;\n')
+  git('add','app.c')
+  git('-c','user.name=Test','-c','user.email=test@example.test','commit','-q','-m','seed')
+  const url = 'ssh://git@127.0.0.1:1/fixture.git'
+  const config = `[url "${seed.replaceAll('\\','/')}"]\n  insteadOf = ${url}\n`
+  await writeFile(join(home,'.gitconfig'),config)
+  const host = await startHost({instance:'workbench',acp:true,projectGitProfile})
+  try {
+    const {request,work,args} = await connect(host)
+    assert.equal(work.path,join(instanceDir('workbench'),'work'))
+    assert.doesNotMatch(JSON.stringify(host.evidence), /fixture-socket/)
+    const repositories = '/api/pangea-companion/repositories'+args
+    const branches = await (await request(repositories,{action:'remote-branches',git_url:url})).json()
+    assert.equal(branches.status,'ok',branches.error)
+    assert.equal(branches.branches[0].name,'main')
+    const result = await (await request(repositories,{action:'import',git_url:url,repository_name:'fixture',base_ref:'main'})).json()
+    assert.equal(result.status,'ok',result.error)
+    assert.equal(result.repository.source.commit,git('rev-parse','HEAD'))
+    assert.equal(await readFile(join(home,'.gitconfig'),'utf8'),config)
+  } finally { await host.stop() }
 })

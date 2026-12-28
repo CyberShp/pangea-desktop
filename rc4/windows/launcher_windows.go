@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
@@ -13,11 +15,12 @@ import (
 	"unsafe"
 )
 
-func message(text string, style uintptr) {
+func message(text string, style uintptr) uintptr {
 	user := syscall.NewLazyDLL(filepath.Join(os.Getenv("SystemRoot"), "System32", "user32.dll"))
 	title, _ := syscall.UTF16PtrFromString("PANGEA Desktop")
 	body, _ := syscall.UTF16PtrFromString(text)
-	user.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), style)
+	result, _, _ := user.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), style)
+	return result
 }
 
 // The launcher owns an independent, non-inheritable job handle. Attach before
@@ -45,6 +48,21 @@ func containLauncher() bool {
 }
 
 func main() {
+	// OpenSSH spawns this executable with a single prompt and reads stdout.
+	// Always terminate here, even for unsupported prompts or a cancelled dialog.
+	if os.Getenv("PANGEA_PROJECT_ASKPASS") == "1" {
+		const yesNoWarningDefaultNo = 0x04 | 0x30 | 0x100 | 0x10000
+		const idYes = 6
+		if len(os.Args) == 2 && firstHostPrompt(os.Args[1]) {
+			text := "首次连接此 Git 服务器，请向管理员核对主机地址、端口和指纹。确认一致后选择“是”，SSH 会保存主机公钥。\r\n\r\n" + os.Args[1]
+			if message(text, yesNoWarningDefaultNo) == idYes {
+				if _, err := io.WriteString(os.Stdout, "yes\n"); err == nil {
+					return
+				}
+			}
+		}
+		os.Exit(1)
+	}
 	token := os.Getenv("PANGEA_BOOT_TOKEN")
 	quiet := token != "" || (len(os.Args) == 2 && (os.Args[1] == "--check" || os.Args[1] == "--check-dual-start"))
 	// A stable data root, separate from all portable builds. Self-tests create separate instances.
@@ -100,6 +118,14 @@ func main() {
 		}
 	}
 	if mode == "--open" {
+		// The real Git profile is a one-shot private input, never the launch
+		// environment of Node, the Electron process or a background agent.
+		input, err := json.Marshal(projectGitProfile(exe))
+		if err != nil {
+			os.Exit(1)
+		}
+		cmd.Stdin = bytes.NewReader(input)
+		cmd.Env = append(cmd.Env, "PANGEA_GIT_PROFILE_STDIN=1")
 		for _, key := range []string{
 			"PANGEA_TEAM_CONNECTION", "PANGEA_TEAM_KNOWLEDGE_DIR", "PANGEA_TEAM_KNOWLEDGE_ROLE", "PANGEA_TEAM_KNOWLEDGE_ID",
 			"PANGEA_REQUIRE_TERMINAL_PROOF", "PANGEA_REQUIRE_VERIFIED_GUIDES",

@@ -178,7 +178,7 @@ def assemble(tmp, tree, args):
     for file in (SRC / 'checks').glob('*.cjs'):
         copy(file, native / 'checks' / file.name)
     run(DESKTOP, 'go', 'build', '-buildvcs=false','-trimpath','-ldflags=-s -w -H=windowsgui',
-        '-o', tree / 'PANGEA.exe', WIN / 'launcher_windows.go', GOOS='windows', GOARCH='amd64',
+        '-o', tree / 'PANGEA.exe', WIN / 'launcher_windows.go', WIN / 'project_git.go', GOOS='windows', GOARCH='amd64',
         CGO_ENABLED='0', GOPROXY='off', GOTOOLCHAIN='local')
     copy(tree / 'PANGEA.exe', tree / 'PANGEA-Check.exe')
     copy(WIN / 'README.md', tree / 'README.md')
@@ -194,6 +194,8 @@ def assemble(tmp, tree, args):
       const acp = createRequire(import.meta.resolve('dsh-pangea-acp'))
       acp.resolve('@agentclientprotocol/sdk/dist/schema/zod.gen.js')
       await import('dsh-pangea-acp')
+      const {installProjectGitProfile} = await import('dsh-pangea-companion/project-git')
+      if (typeof installProjectGitProfile !== 'function') throw Error('Missing desktop Git adapter')
       for(const name of Object.keys(JSON.parse(readFileSync('package.json')).dependencies))
         if(name.startsWith('dsh-pangea')) import.meta.resolve(name)
       adaptEntry(readFileSync('node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/index-DhwETCdw.js'))

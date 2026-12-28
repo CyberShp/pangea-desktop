@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { boot } from './boot.mjs'
 import { reserveUpdate } from './installed-update.mjs'
 if (!process.send) throw new Error('HOST_NEEDS_PRIVATE_IPC')
@@ -26,6 +27,18 @@ process.on('message', message => {
 })
 
 try {
+  // Request after installing our IPC listener. Repeated for a replacement
+  // worker after a crash. No profile is supplied to self-tests or verification.
+  if (process.argv[2] === 'workbench' && process.argv[3] === 'acp') {
+    const received = once(process, 'message', {signal:AbortSignal.timeout(15000)})
+    process.send({kind:'request-project-git'})
+    const [message] = await received
+    if (message?.kind !== 'project-git') throw Error('GIT_PROFILE_TRANSFER_FAILED')
+    if (message.profile) {
+      const {installProjectGitProfile} = await import('dsh-pangea-companion/project-git')
+      installProjectGitProfile(message.profile)
+    }
+  }
   running = await boot({
     instance:process.argv[2], acp:process.argv[3] === 'acp',
     onProfileClaimed:()=>{ if (process.connected) process.send({kind:'profile-claimed'}) },

@@ -7,7 +7,7 @@ import { isolatedEnvironment, installDir } from './isolation.mjs'
 
 // Only the supervising parent receives the private login URL. Child output is
 // counted, never copied into logs, including partial output before an abort.
-export async function startHost({instance='local', acp=false, onProfileClaimed}={}) {
+export async function startHost({instance='local', acp=false, onProfileClaimed, projectGitProfile}={}) {
   const env = isolatedEnvironment(instance,acp)
   const child = fork(join(installDir,'host-worker.mjs'), [instance, acp?'acp':'base'], {
     env, cwd:env.HOME, windowsHide:true, execArgv:[], stdio:['ignore','pipe','pipe','ipc'],
@@ -35,6 +35,12 @@ export async function startHost({instance='local', acp=false, onProfileClaimed}=
   try {
     const ready = new Promise((resolve,reject) => {
       child.on('message', message => {
+        if (message.kind === 'request-project-git' && instance === 'workbench' && acp) {
+          child.send({kind:'project-git', profile:projectGitProfile}, error => {
+            if (error) reject(new Error('GIT_PROFILE_TRANSFER_FAILED'))
+          })
+          projectGitProfile = undefined
+        }
         if (message.kind === 'profile-claimed') {
           try { onProfileClaimed?.() } catch (error) { reject(error) }
         }

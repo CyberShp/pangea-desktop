@@ -1,4 +1,4 @@
-// The packaged launcher passes just a private data parent and SystemRoot.
+// The launch environment is isolated even when project Git uses a user profile.
 // A normal reopen always selects the same workbench as the first launch.
 import { basename, dirname, join, isAbsolute, resolve, relative } from 'node:path'
 import { writeFileSync, appendFileSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
@@ -18,6 +18,19 @@ function directory(path) {
 }
 
 const modes = new Set(['--open','--self-test','--check-dual-start','--verify'])
+
+async function readProjectGitProfile(mode) {
+  if (mode !== '--open' || process.env.PANGEA_GIT_PROFILE_STDIN !== '1') return
+  delete process.env.PANGEA_GIT_PROFILE_STDIN
+  const chunks = []
+  for await (const chunk of process.stdin) chunks.push(chunk)
+  try {
+    const profile = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (profile && typeof profile === 'object' && !Array.isArray(profile) &&
+        Object.values(profile).every(v => typeof v === 'string')) return profile
+  } catch { /* Do not include JSON parser excerpts in the startup log. */ }
+  throw Error('INVALID_GIT_PROFILE')
+}
 
 export async function runPortable(base, mode, progress) {
   if (!modes.has(mode)) throw Error('UNKNOWN_MODE')
@@ -41,7 +54,8 @@ export async function runPortable(base, mode, progress) {
         config.providers?.['pangea-opencode']?.command !== join(lab,'bin','opencode.cmd')) throw Error('INVALID_DUAL_FIXTURE')
   }
   let confirmed = false
-  await superviseHost({instance,acp:true},async (host,attempt,desktop)=>{
+  const projectGitProfile = await readProjectGitProfile(mode)
+  await superviseHost({instance,acp:true,projectGitProfile},async (host,attempt,desktop)=>{
     const {firstRun,recovery={resumed:[],skipped:[]}} = host.evidence
     progress({stage:'host',attempt,firstRun,hostPid:host.pid,recovery})
     if (initialTest && (attempt || !firstRun)) throw Error('INVALID_DUAL_RETRY')
