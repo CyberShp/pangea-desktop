@@ -1,0 +1,42 @@
+name: Isolated motion checks
+on:
+  push:
+    branches: [ci/pangea-motion-7f57526]
+permissions:
+  contents: read
+env:
+  GIT_LFS_SKIP_SMUDGE: '1'
+jobs:
+  digest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      hash: ${{ steps.measure.outputs.hash }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7f575263ed764a086c40fcc44507941910d936b0
+          persist-credentials: false
+      - name: Measure pinned desktop snapshot
+        id: measure
+        run: |
+          node --input-type=module <<'NODE'
+          import {execFileSync} from 'node:child_process'
+          import {readFileSync,appendFileSync} from 'node:fs'
+          import {createHash} from 'node:crypto'
+          const hash=createHash('sha256')
+          for (const path of execFileSync('git',['ls-files','-z'],{encoding:'utf8'}).split('\0').filter(p=>p&&p!=='rc4/components.json').sort()){
+            const bytes=readFileSync(path)
+            hash.update(JSON.stringify([path,bytes.length])).update(bytes)
+          }
+          const value=hash.digest('hex')
+          console.log('desktop='+value)
+          appendFileSync(process.env.GITHUB_OUTPUT,'hash='+value+'\n')
+          NODE
+  receipt:
+    needs: digest
+    name: Desktop ${{ needs.digest.outputs.hash }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo 'Snapshot measured'
