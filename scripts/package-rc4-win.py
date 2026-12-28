@@ -170,7 +170,7 @@ def assemble(tmp, tree, args):
     run(DESKTOP, 'node', 'scripts/product-agent-assets.mjs', STAGE / 'runtime/agent', agent)
     install_modules(tmp, native, args.offline)
     copy(DESKTOP / 'build/pangea-update-public-key.pem', native / 'update-public-key.pem')
-    for f in ('installed-update.mjs','acp-settings.mjs','agent-template.mjs','auto-resume.mjs','boot.mjs','csp-entry.mjs','desktop.mjs','host-worker.mjs','isolation.mjs','knowledge-env.cjs',
+    for f in ('installed-update.mjs','acp-settings.mjs','agent-path.mjs','agent-template.mjs','auto-resume.mjs','boot.mjs','csp-entry.mjs','desktop.mjs','host-worker.mjs','isolation.mjs','knowledge-env.cjs',
               'launcher.mjs','portable.mjs','probe.mjs','windows-host.mjs','package.json','web.patch.yml',
               'out/main/index.js','out/preload/index.cjs','checks/package.mjs','checks/business.mjs','checks/case/start.mjs',
               'tests/windows-host.test.mjs','tests/agent-template.test.mjs'):
@@ -178,7 +178,7 @@ def assemble(tmp, tree, args):
     for file in (SRC / 'checks').glob('*.cjs'):
         copy(file, native / 'checks' / file.name)
     run(DESKTOP, 'go', 'build', '-buildvcs=false','-trimpath','-ldflags=-s -w -H=windowsgui',
-        '-o', tree / 'PANGEA.exe', WIN / 'launcher_windows.go', WIN / 'project_git.go', GOOS='windows', GOARCH='amd64',
+        '-o', tree / 'PANGEA.exe', WIN / 'launcher_windows.go', WIN / 'project_git.go', WIN / 'agent_profile.go', GOOS='windows', GOARCH='amd64',
         CGO_ENABLED='0', GOPROXY='off', GOTOOLCHAIN='local')
     copy(tree / 'PANGEA.exe', tree / 'PANGEA-Check.exe')
     copy(WIN / 'README.md', tree / 'README.md')
@@ -194,6 +194,8 @@ def assemble(tmp, tree, args):
       const acp = createRequire(import.meta.resolve('dsh-pangea-acp'))
       acp.resolve('@agentclientprotocol/sdk/dist/schema/zod.gen.js')
       await import('dsh-pangea-acp')
+      const {installDesktopAgents} = await import('dsh-pangea-acp/desktop')
+      if (typeof installDesktopAgents !== 'function') throw Error('Missing desktop ACP adapter')
       const {installProjectGitProfile} = await import('dsh-pangea-companion/project-git')
       if (typeof installProjectGitProfile !== 'function') throw Error('Missing desktop Git adapter')
       for(const name of Object.keys(JSON.parse(readFileSync('package.json')).dependencies))

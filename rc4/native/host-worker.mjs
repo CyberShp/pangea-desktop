@@ -27,20 +27,22 @@ process.on('message', message => {
 })
 
 try {
+  let agentProfile
   // Request after installing our IPC listener. Repeated for a replacement
   // worker after a crash. No profile is supplied to self-tests or verification.
   if (process.argv[2] === 'workbench' && process.argv[3] === 'acp') {
     const received = once(process, 'message', {signal:AbortSignal.timeout(15000)})
-    process.send({kind:'request-project-git'})
+    process.send({kind:'request-desktop-profiles'})
     const [message] = await received
-    if (message?.kind !== 'project-git') throw Error('GIT_PROFILE_TRANSFER_FAILED')
-    if (message.profile) {
+    if (message?.kind !== 'desktop-profiles') throw Error('DESKTOP_PROFILE_TRANSFER_FAILED')
+    agentProfile = message.agentProfile
+    if (message.projectGitProfile) {
       const {installProjectGitProfile} = await import('dsh-pangea-companion/project-git')
-      installProjectGitProfile(message.profile)
+      installProjectGitProfile(message.projectGitProfile)
     }
   }
   running = await boot({
-    instance:process.argv[2], acp:process.argv[3] === 'acp',
+    instance:process.argv[2], acp:process.argv[3] === 'acp', agentProfile,
     onProfileClaimed:()=>{ if (process.connected) process.send({kind:'profile-claimed'}) },
   })
   if (!process.connected || closing) await running.stop()

@@ -1,5 +1,5 @@
-// Version-local host launcher. Do not resolve node or an agent
-// via the caller's PATH, cmd, file associations or the working directory.
+// Version-local host launcher. Start bundled Node by absolute path. Only
+// the host's dedicated agent resolver receives the user's discovery paths.
 package main
 
 import (
@@ -118,9 +118,12 @@ func main() {
 		}
 	}
 	if mode == "--open" {
-		// The real Git profile is a one-shot private input, never the launch
-		// environment of Node, the Electron process or a background agent.
-		input, err := json.Marshal(projectGitProfile(exe))
+		// One private pipe, two separate scopes. Neither becomes the host's
+		// environment. Keep Git and SSH settings out of ACP workers.
+		input, err := json.Marshal(map[string]map[string]string{
+			"git":   projectGitProfile(exe),
+			"agent": agentProfile(),
+		})
 		if err != nil {
 			os.Exit(1)
 		}

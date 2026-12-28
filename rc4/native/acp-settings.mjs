@@ -1,7 +1,9 @@
 import { lstatSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { agentSearchProfile } from './agent-path.mjs'
 
-const ids = ['pangea-nga', 'pangea-codeagent', 'pangea-opencode']
+const commands = {'pangea-nga':'nga','pangea-codeagent':'codeagent','pangea-opencode':'opencode'}
+const ids = Object.keys(commands)
 const windows = process.platform === 'win32'
 const comparable = path => windows ? path.toLowerCase() : path
 const inside = (root, path) => {
@@ -9,8 +11,7 @@ const inside = (root, path) => {
   return !isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep)
 }
 
-// Only the current isolated profile is an input. Upgrade import deliberately
-// omits runtime commands. Never follow a redirected profile or a settings link.
+// Saved overrides belong to this instance. Never follow a redirected profile or settings link.
 function hasSettings(file) {
   for (const path of [dirname(file), file]) {
     const info = lstatSync(path, {throwIfNoEntry:false})
@@ -21,53 +22,68 @@ function hasSettings(file) {
   return true
 }
 
-async function resolveSaved(setting, env, backend) {
-  const command = typeof setting?.command === 'string' ? setting.command.trim() : ''
-  if (!command || setting.available === false) return {available:false}
+async function resolveProvider(id, setting, env, backend, profile) {
+  const saved = typeof setting?.command === 'string' ? setting.command.trim() : ''
+  const command = saved || (profile && commands[id])
+  if (!command || setting?.available === false) return {available:false}
   // Only restore editable fields. Re-resolve on every boot instead of trusting
   // a stale resolved_command, provider environment or login status from disk.
-  const base = {command, args:setting.args, login_status:'not_checked', version_status:'not_checked'}
+  const base = {command, args:setting?.args ?? ['acp'], login_status:'not_checked', version_status:'not_checked'}
   try {
     if (windows && (/^[\\/]/.test(command) || /[:]/.test(command.slice(2)))) throw Error('INVALID_PATH')
-    const file = await backend.resolveExecutable(command, {PATH:env.PATH, PATHEXT:env.PATHEXT})
+    const file = await backend.resolveExecutable(command, {PATH:profile?.PATH ?? env.PATH, PATHEXT:env.PATHEXT})
     if ((windows && !/\.(?:exe|com|cmd|bat)$/i.test(file)) ||
         inside(env.HOME, file) || inside(env.HOME, realpathSync.native(file))) throw Error('INVALID_PATH')
     return {...base, available:true, resolved_command:file, resolution_status:'resolved',
       launcher_kind:windows && /\.(cmd|bat)$/i.test(file) ? 'windows-batch' : 'direct'}
   } catch {
     return {...base, available:false, resolution_status:'not_found',
-      resolution_error:'请填写当前隔离实例目录以外、可执行的本机 Agent 启动命令绝对路径。'}
+      resolution_error:'未找到可用的本机 Agent 命令。请确认该程序已安装并加入当前用户 PATH，然后重新检测。'}
   }
 }
 
-// Called under the instance lock, after the host enters isolation. The ACP
-// service snapshots providers before Companion registers the settings route.
-export async function prepareAcpSettings(env) {
-  if (env.PANGEA_ACP_RUNTIME_CONFIG?.trim()) return
+// An explicit integration config owns the complete session. A normal desktop
+// launch can discover missing providers. Self-tests never use a login profile.
+async function discoverAgents(env, input) {
+  const profile = await agentSearchProfile(env, input)
   const providers = Object.fromEntries(ids.map(id => [id,{available:false}]))
   const filePath = join(env.DSH_HOME,'dsh-pangea-companion','acp-runtime-v1.json')
+  let settings = {}
   if (hasSettings(filePath)) {
     const {createAcpSettingsStore} = await import('dsh-pangea-companion')
-    const {createAcpProcessBackend} = await import('dsh-pangea-acp/process')
-    let saved
     try {
-      saved = await createAcpSettingsStore({filePath}).read()
+      settings = (await createAcpSettingsStore({filePath}).read()).providers
     } catch {
-      // Invalid JSON or a bad schema must not prevent access to the workbench.
-      // Do not reflect parser output or edit the user's original file on boot.
       for (const id of ids) providers[id] = {available:false, resolution_status:'invalid_settings',
-        resolution_error:'无法读取已保存的 Agent 配置，所有 Agent 已停用。请检查配置文件，或在高级启动设置中重新填写并保存。'}
-    }
-    if (saved) {
-      const backend = createAcpProcessBackend()
-      try {
-        for (const id of ids) providers[id] = await resolveSaved(saved.providers[id], env, backend)
-      } finally {
-        await backend.dispose()
-      }
+        resolution_error:'无法读取 acp-runtime-v1.json，请检查配置文件后重新检测。'}
+      return {version:1, providers, profile}
     }
   }
-  const encoded = JSON.stringify({version:1, providers})
+  if (profile || Object.keys(settings).length) {
+    const {createAcpProcessBackend} = await import('dsh-pangea-acp/process')
+    const backend = createAcpProcessBackend()
+    try {
+      await Promise.all(ids.map(async id => {
+        providers[id] = await resolveProvider(id, settings[id], env, backend, profile)
+      }))
+    } finally {
+      await backend.dispose()
+    }
+  }
+  return {version:1, providers, profile}
+}
+
+// This runs under the instance lock, before the product ACP service starts.
+// Keep the profile private even when the client requests a fresh snapshot.
+export async function prepareAcpSettings(env, agentProfile) {
+  if (env.PANGEA_ACP_RUNTIME_CONFIG?.trim()) return
+  const discover = () => discoverAgents(env, agentProfile)
+  const {version, providers, profile} = await discover()
+  if (profile) {
+    const {installDesktopAgents} = await import('dsh-pangea-acp/desktop')
+    installDesktopAgents({profile, discover})
+  }
+  const encoded = JSON.stringify({version, providers})
   env.PANGEA_ACP_RUNTIME_CONFIG = encoded
   process.env.PANGEA_ACP_RUNTIME_CONFIG = encoded
 }

@@ -7,7 +7,7 @@ import { containWindowsHost } from './windows-host.mjs'
 import { probe } from './probe.mjs'
 import { installCspEntry } from './csp-entry.mjs'
 
-export async function boot({instance='local', acp=false, onProfileClaimed}={}) {
+export async function boot({instance='local', acp=false, onProfileClaimed, agentProfile}={}) {
   const manifest = path => JSON.parse(readFileSync(join(installDir,path,'package.json'),'utf8'))
   const dsh = manifest('node_modules/@deepseek-ai/dsh').version
   if (dsh !== manifest('.').dependencies['@deepseek-ai/dsh']) throw Error('DSH_VERSION_MISMATCH')
@@ -17,7 +17,7 @@ export async function boot({instance='local', acp=false, onProfileClaimed}={}) {
   try {
     // Only the owner of this profile may start Electron against its user data.
     onProfileClaimed?.()
-    const host = await start(env, acp)
+    const host = await start(env, acp, instance === 'workbench' ? agentProfile : undefined)
     host.evidence.dsh = dsh
     if (acp && release.previousPid) {
       // The profile is still exclusively held. A failure to resume a task
@@ -49,10 +49,10 @@ export async function boot({instance='local', acp=false, onProfileClaimed}={}) {
   }
 }
 
-async function start(env, acp) {
+async function start(env, acp, agentProfile) {
   if (acp) {
     const {prepareAcpSettings} = await import('./acp-settings.mjs')
-    await prepareAcpSettings(env)
+    await prepareAcpSettings(env, agentProfile)
     const {hasPythonCache} = installAgentTemplate(join(installDir,'..','runtime','agent'),env.HOME)
     // Keep development Python off cwd, user site and work/__pycache__.
     // Embedded Windows Python already imports from the read-only bundle.

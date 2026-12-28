@@ -7,7 +7,7 @@ import { test } from 'node:test'
 
 // Run the shipped parent and its real fork/IPC path with small stand-ins for
 // Electron and DSH. A replacement host must receive the same profile privately.
-test('only project Git sees launcher input, including after a worker restart', t => {
+test('Git and external agents receive separate private profiles, including after a worker restart', t => {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), 'project-git-'))
   t.after(() => rmSync(dir, { recursive:true, force:true }))
   const fixture = (name, src) => writeFileSync(join(dir, name), src)
@@ -20,7 +20,7 @@ test('only project Git sees launcher input, including after a worker restart', t
   fixture(plugin + '/profile.mjs', `
     export let installed = false
     export function installProjectGitProfile(profile) {
-      if (profile.HOME !== 'private-用户' || profile.SSH_AUTH_SOCK !== 'private-socket') throw Error('INVALID_PROFILE')
+      if (profile.HOME !== 'private-用户' || profile.SSH_AUTH_SOCK !== 'private-socket' || profile.NGA_HOME) throw Error('INVALID_PROFILE')
       installed = true
     }
   `)
@@ -31,7 +31,9 @@ test('only project Git sees launcher input, including after a worker restart', t
   fixture('installed-update.mjs', 'export function requestUpdate() {} export function reserveUpdate() {}')
   fixture('boot.mjs', `
     import {installed} from 'dsh-pangea-companion/project-git'
-    export async function boot() {
+    export async function boot({agentProfile}) {
+      if (installed !== !!agentProfile || (installed && (agentProfile.HOME !== 'private-用户' ||
+        agentProfile.NGA_HOME !== 'private-nga' || agentProfile.SSH_AUTH_SOCK))) throw Error('AGENT_SCOPE')
       if (JSON.stringify([process.env,process.argv]).includes('private-')) throw Error('LEAK')
       return {stop:async()=>{}, evidence:{installed}}
     }
@@ -54,7 +56,8 @@ test('only project Git sees launcher input, including after a worker restart', t
     if (process.platform === 'win32') env.SystemRoot = process.env.SystemRoot
     const child = spawnSync(process.execPath, ['portable.mjs', mode], {
       cwd:dir, env, timeout:15000, windowsHide:true, encoding:'utf8',
-      input:JSON.stringify({HOME:'private-用户',SSH_AUTH_SOCK:'private-socket'}),
+      input:JSON.stringify({git:{HOME:'private-用户',SSH_AUTH_SOCK:'private-socket'},
+        agent:{HOME:'private-用户',NGA_HOME:'private-nga'}}),
     })
     const log = readFileSync(join(base,readdirSync(base).find(f=>f.endsWith('.jsonl'))),'utf8')
     assert.doesNotMatch(child.stdout + child.stderr + log, /private-/)

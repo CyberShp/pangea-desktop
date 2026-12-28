@@ -134,7 +134,7 @@ opencode.cmd acp --help
 <li>点击 <strong>刷新模型</strong>，选择刚才测试过的模型，确认页面显示 <strong>已确认模型：具体模型 ID</strong>。</li>
 <li>完成后文的小范围分析创建，在 <strong>执行详情与 Agent 会话</strong> 中确认有新消息、工具活动和阶段产物。</li>
 </ol>
-<p>若 Desktop 找不到执行器，打开 <strong>Agent Runtime → 高级启动设置与诊断</strong>，核对 <strong>绝对路径</strong> 和 <strong>命令解析</strong>。需要自定义路径时，将 <code>Get-Command</code> 查到的 <code>.exe</code> 或 <code>.cmd</code> 路径填入 <strong>启动命令</strong>，**启动参数（每行一个）**填 <code>acp</code>。点击 <strong>保存配置</strong>；在没有运行中的分析时，按提示 <strong>立即重启 Harness</strong>，再刷新模型。Harness 是承载分析的后台进程。启动命令不要填成 npm 的 <code>.ps1</code> 文件。</p>
+<p>Windows 安装版会自动查找当前用户的 NGA、CodeAgent 和 OpenCode，沿用各自的登录状态及模型配置。找不到执行器时，确认本机命令已加入 PATH，再点击“重新检测”。</p>
 <div class="table-scroll"><table>
 <thead>
 <tr>
@@ -630,10 +630,10 @@ git -C &quot;D:\Code\storage&quot; status --short
 <h2 id="按现象排查问题">按现象排查问题</h2>
 <p>先记下<strong>所在页面、完整错误文字、发生时间、任务与 Run 编号</strong>，再按下面的分支处理。“重试读取”只刷新页面数据；“继续分析”会恢复任务执行，二者用途不同。</p>
 <h3 id="找不到执行器">找不到执行器</h3>
-<p><strong>现象：</strong> 创建页提示“所选外部 Agent 尚未加载”或“未找到命令”。打开 <strong>Agent Runtime → 高级启动设置与诊断</strong>，查看命令解析和绝对路径。</p>
+<p>创建页显示“暂无可用的外部 Agent”，或目标 Agent 显示“未就绪”。</p>
 <ol>
 <li>在 PowerShell 执行 <code>Get-Command -CommandType Application opencode</code>。也找不到时，回到执行器安装步骤处理安装或 PATH，随后重新打开 PowerShell。</li>
-<li>PowerShell 能找到，但 Desktop 路径为空或仍是旧路径时，重新启动 Desktop；自定义安装则填写实际 <code>.exe</code> / <code>.cmd</code> 路径与参数 <code>acp</code>，保存后在无运行任务时重启 Harness。</li>
+<li>PowerShell 能找到命令后，回到执行设置，点击“重新检测”。如果刚调整过登录或模型配置目录的环境变量，退出并重新打开 PANGEA。</li>
 <li>命令能找到，但 <code>opencode.cmd acp --help</code> 不存在时，检查安装代际和版本。不要反复创建分析来测试命令是否可用。</li>
 </ol>
 <p><strong>恢复标志：</strong> 执行器已加载，刷新模型成功，具体模型可选且得到确认。仍失败时提供 Desktop 版本、执行器版本、命令解析结果、隐藏用户名后的路径和错误摘要。</p>
