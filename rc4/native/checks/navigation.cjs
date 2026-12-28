@@ -17,14 +17,22 @@ module.exports = async ({web, win, sleep, step, home, until, errors, counts}) =>
   }
   const click = async (name,q) => {
     step('click-'+name)
-    const point = await until(() => js(`(() => {
-      const b = ${query(q)}
-      if (!b || b.disabled || b.closest('[inert]') || !b.offsetWidth) return null
-      b.scrollIntoView({block:'nearest', behavior:'instant'})
-      const r=b.getBoundingClientRect()
-      const x=Math.round(r.x+r.width/2),y=Math.round(r.y+r.height/2)
-      return b.contains(document.elementFromPoint(x,y)) && {x,y}
-    })()`))
+    // During the drawer transition the button can pass the hit test and
+    // still move between the pointer measurement and the native click.
+    let previous
+    const point = await until(async () => {
+      const hit = await js(`(() => {
+        const b = ${query(q)}
+        if (!b || b.disabled || b.closest('[inert]') || !b.offsetWidth) return null
+        b.scrollIntoView({block:'nearest', behavior:'instant'})
+        const r=b.getBoundingClientRect()
+        const x=Math.round(r.x+r.width/2),y=Math.round(r.y+r.height/2)
+        return b.contains(document.elementFromPoint(x,y)) && {x,y}
+      })()`)
+      const stable = hit && previous?.x===hit.x && previous.y===hit.y
+      previous = hit
+      return stable && hit
+    })
     web.sendInputEvent({type:'mouseMove', ...point})
     for (const type of ['mouseDown','mouseUp']) web.sendInputEvent({type, ...point, button:'left', clickCount:1})
     await sleep(350)
@@ -63,8 +71,13 @@ module.exports = async ({web, win, sleep, step, home, until, errors, counts}) =>
   step('knowledge-picker')
   assert.equal(await js('typeof window.dshDesktopDirectoryPicker?.precision'), 'function')
   assert.equal(await js('window.dshDesktopDirectoryPicker.precision()'), null)
-  await nav('home','PANGEA')
+  // A small display starts on the icon rail. Exercise it on wide runners too.
+  if (await js(query(rail)+'.dataset.pangeaNavCollapsed!=="true"')) await nav('collapse-from-knowledge','收起导航')
+  await wait('compact-rail',rail+'[data-drawer=false][data-pangea-nav-collapsed=true]')
+  await nav('compact-home','PANGEA')
   await wait('workbench-return','[data-pangea-page=workbench]')
+  await nav('expand-after-home','展开导航')
+  await wait('expanded-after-home',rail+'[data-pangea-nav-collapsed=false]')
   step('new-session-from-navigation')
   await nav('new-session','新建会话')
   await wait('chat','[data-pangea-hero]')
@@ -109,7 +122,8 @@ module.exports = async ({web, win, sleep, step, home, until, errors, counts}) =>
   await click('history','[data-pangea-spaces=workspaces] [data-space-action=history]')
   await wait('history','[data-pangea-spaces=sessions]')
   await brand()
-  await nav('home','PANGEA')
+  await nav('history-home','PANGEA')
+  await wait('workbench-from-history','[data-pangea-page=workbench]')
   step('narrow-workbench')
   win.setSize(710,780)
   await wait('narrow-sidebar',rail+'[data-drawer=true]')

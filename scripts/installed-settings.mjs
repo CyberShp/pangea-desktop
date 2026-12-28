@@ -25,6 +25,14 @@ export function installSettings(plugin, version, versions = {}) {
   // Keep the live import status, without the retired sidebar path preceding it.
   replace('        [data-pangea-product-content] { height: 100%; }', '        [data-pangea-native-models]', `
         [data-pangea-product-content] { height: 100%; }
+        /* The installed shell removes the separate workbench link. Keep the
+           home mark and the expand toggle reachable on the 56px rail. */
+        [data-pangea-product-nav][data-pangea-nav-collapsed=true] [data-pangea-nav-brand] {
+          flex-direction:column; height:auto; gap:4px; padding:8px 0 4px;
+        }
+        [data-pangea-product-nav][data-pangea-nav-collapsed=true] [data-pangea-nav-brand] button:first-child {
+          display:flex; width:34px; height:34px; justify-content:center;
+        }
         [data-pangea-page="workbench"] .b06-onboard .b06-breadcrumb > span:not(:last-child) { display: none; }
 `)
   replace('function NativeSpaces({ ctx, scope, view, ', 'useRemoteAccess }) {',
