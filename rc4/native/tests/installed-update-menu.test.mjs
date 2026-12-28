@@ -11,21 +11,21 @@ import { DEFAULT_UPDATE_SOURCE, savedSource } from '../../../src/main/installed-
 
 // Run the real update controller and real signed-file checks. Replace only
 // the OS dialogs, proxy transport and host IPC in this isolated test worker.
-const electron = { app:{}, dialog:{}, session:{}, net:{}, Menu:{buildFromTemplate:list=>list} }
+const electron = { app:{}, dialog:{}, session:{}, net:{} }
 globalThis.pangeaMenuFixture = electron
 const hooks = registerHooks({resolve(id,context,next) {
   if (id !== 'electron') return next(id,context)
-  const source = 'export const {app,dialog,session,Menu,net}=globalThis.pangeaMenuFixture'
+  const source = 'export const {app,dialog,session,net}=globalThis.pangeaMenuFixture'
   return {shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(source)}
 }})
-const { attachUpdateMenu, validUpdateAction } = await import('../../../src/main/installed-update-menu.ts')
+const { attachUpdateController, validUpdateAction } = await import('../../../src/main/installed-update-menu.ts')
 hooks.deregister()
 delete globalThis.pangeaMenuFixture
 
 function setup(t) {
   const home = realpathSync(mkdtempSync(join(tmpdir(),'pangea-menu-')))
   const win = Object.assign(new EventEmitter(),{
-    isDestroyed:()=>false, setMenu(menu){ this.menu=menu }, setTitle(){}, getTitle:()=>'', setProgressBar(){}
+    isDestroyed:()=>false, setMenu(){ assert.fail('Settings must not reattach the native menu') }, setTitle(){}, getTitle:()=>'', setProgressBar(){}
   })
   t.after(()=>{ win.emit('closed'); rmSync(home,{recursive:true,force:true}) })
   const key = join(home,'key.pem')
@@ -86,7 +86,7 @@ function setup(t) {
     return {response:events.answers.shift()??1}
   }
   electron.app.quit=()=>events.quit++
-  const update=attachUpdateMenu(win,home,'5.0.0',key)
+  const update=attachUpdateController(win,home,'5.0.0',key)
   return {home,update,win,network,events,assets,version,name,payload}
 }
 

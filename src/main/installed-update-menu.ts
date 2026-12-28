@@ -1,4 +1,4 @@
-import { app, dialog, Menu, net, session, type BrowserWindow } from 'electron'
+import { app, dialog, net, session, type BrowserWindow } from 'electron'
 import { Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -88,14 +88,14 @@ function requestInstall(version:string):Promise<Outcome> {
   })
 }
 
-export function installUpdateMenu(win:BrowserWindow, nativeRoot:string, home:string) {
+export function installUpdateController(win:BrowserWindow, nativeRoot:string, home:string) {
   if (process.platform !== 'win32' || basename(home)!=='workbench') return
   const info = JSON.parse(readFileSync(join(nativeRoot,'..','..','versions.json'),'utf8'))
   if (info.profile !== 'installed' || info.platform !== 'win32-x64') return
-  return attachUpdateMenu(win,home,info.version,join(nativeRoot,'update-public-key.pem'))
+  return attachUpdateController(win,home,info.version,join(nativeRoot,'update-public-key.pem'))
 }
 
-export function attachUpdateMenu(win:BrowserWindow,home:string,current:string,key:string) {
+export function attachUpdateController(win:BrowserWindow,home:string,current:string,key:string) {
   const title = 'PANGEA Desktop '+current
   let active = false, committing = false, revision = 0
   let transport:UpdateFetch | undefined
@@ -200,21 +200,8 @@ export function attachUpdateMenu(win:BrowserWindow,home:string,current:string,ke
     } finally { if (interactive) { active=false; committing=false } }
   }
 
-  win.setMenu(Menu.buildFromTemplate([
-    {label:'更新',submenu:[
-      {label:title,enabled:false},
-      {label:'检查更新…',click:()=>void update('check')},
-      {label:'导入更新包…',click:()=>void update('import')},
-      {label:'恢复默认内网源',click:()=>void update('default')},
-      {label:'选择共享目录更新源…',click:()=>void update('choose')},
-      {type:'separator'},{label:'退出',role:'quit'}
-    ]},
-    {label:'编辑',role:'editMenu'},
-    {label:'视图',submenu:[
-      {label:'放大',role:'zoomIn'},{label:'缩小',role:'zoomOut'},{label:'实际大小',role:'resetZoom'},
-      {type:'separator'},{label:'全屏',role:'togglefullscreen'}
-    ]}
-  ]))
+  // The Settings page calls this controller via IPC. Keep the background
+  // check independent of the window's native menu.
   const timer = setTimeout(()=>{ if (!revision) void update('startup') },15000)
   timer.unref()
   win.once('closed',()=>clearTimeout(timer))

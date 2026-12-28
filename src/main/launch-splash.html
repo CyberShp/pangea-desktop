@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>PANGEA Desktop</title>
+<style>
+  body {
+    margin:0; height:100vh; display:grid; place-content:center; justify-items:center;
+    overflow:hidden; user-select:none; -webkit-app-region:drag;
+    font-family:"Segoe UI","Microsoft YaHei UI",sans-serif; color:#102d55;
+    background:radial-gradient(ellipse at 48% 25%,#fff 10%,transparent 70%),
+               linear-gradient(138deg,#dcf3ff,#f1f7ff 45%,#dce9ff);
+  }
+  body::before, body::after {
+    content:""; position:absolute; width:400px; height:400px; border-radius:38%;
+    background:repeating-radial-gradient(ellipse at center,transparent 0 10px,#298ae528 11px,transparent 12px);
+    transform:scaleY(.68) rotate(35deg); mask-image:radial-gradient(closest-side,#000 28%,transparent);
+  }
+  body::before { left:-210px; bottom:-170px }
+  body::after { right:-210px; top:-170px }
+  .mark {
+    position:relative; width:78px; height:78px; border-radius:28%; overflow:hidden;
+    background:linear-gradient(130deg,#4bd6ff 1%,#1385ff 44%,#1435b6);
+    box-shadow:inset 0 1px 1px #fff8,0 12px 30px #0450ae33;
+  }
+  .mark i {
+    position:absolute; left:27%; top:41%; box-sizing:border-box; width:46%; height:46%;
+    border:1px solid #e2fbff; border-radius:22%; box-shadow:3px 3px 5px #1236b768;
+    background:linear-gradient(135deg,#f2ffff,#83dfff91);
+    transform:rotateX(56deg) rotateZ(45deg); animation:stack 2.3s ease-in-out infinite;
+  }
+  .mark i:nth-child(2) { top:25%; animation-delay:.12s }
+  .mark i:last-child { top:9%; animation-delay:.24s; background:linear-gradient(115deg,#fff,#ceeeff) }
+  h1 { font-size:28px; font-weight:650; margin:20px 0 8px; letter-spacing:5px; padding-left:5px }
+  p { font-size:13px; margin:0; letter-spacing:1px; color:#506884 }
+  .track { width:128px; height:3px; margin-top:24px; background:#ccdef3; border-radius:3px; overflow:hidden }
+  .track::after {
+    content:""; display:block; width:54%; height:100%; border-radius:3px;
+    background:linear-gradient(90deg,#32c8ea,#176de7); animation:sweep 1.55s ease-in-out infinite;
+  }
+  @keyframes stack {
+    0%,55%,100% { transform:translateY(0) rotateX(56deg) rotateZ(45deg) }
+    24% { transform:translateY(-5px) rotateX(56deg) rotateZ(45deg) }
+  }
+  @keyframes sweep { from { transform:translateX(-105%) } to { transform:translateX(190%) } }
+  @media (prefers-reduced-motion:reduce) {
+    .mark i,.track::after { animation:none }
+    .track::after { width:100% }
+  }
+</style>
+</head>
+<body>
+  <div class="mark" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1>PANGEA</h1>
+  <p role="status">正在启动测试工作台</p>
+  <div class="track" aria-hidden="true"></div>
+</body>
+</html>

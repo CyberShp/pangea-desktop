@@ -7,7 +7,7 @@ import { containWindowsHost } from './windows-host.mjs'
 import { probe } from './probe.mjs'
 import { installCspEntry } from './csp-entry.mjs'
 
-export async function boot({instance='local', acp=false}={}) {
+export async function boot({instance='local', acp=false, onProfileClaimed}={}) {
   const manifest = path => JSON.parse(readFileSync(join(installDir,path,'package.json'),'utf8'))
   const dsh = manifest('node_modules/@deepseek-ai/dsh').version
   if (dsh !== manifest('.').dependencies['@deepseek-ai/dsh']) throw Error('DSH_VERSION_MISMATCH')
@@ -15,6 +15,8 @@ export async function boot({instance='local', acp=false}={}) {
   const hostJob = process.platform === 'win32' && acp ? containWindowsHost() : undefined
   const release = claimProfile(env.HOME, hostJob, {recover:acp})
   try {
+    // Only the owner of this profile may start Electron against its user data.
+    onProfileClaimed?.()
     const host = await start(env, acp)
     host.evidence.dsh = dsh
     if (acp && release.previousPid) {

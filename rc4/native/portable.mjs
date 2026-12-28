@@ -4,7 +4,7 @@ import { basename, dirname, join, isAbsolute, resolve, relative } from 'node:pat
 import { writeFileSync, appendFileSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { superviseHost } from './launcher.mjs'
-import { openDesktop } from './desktop.mjs'
+import { openDesktop, prepareDesktop } from './desktop.mjs'
 
 function directory(path) {
   if (!path || !isAbsolute(path) || resolve(path) !== path || dirname(path) === path) throw Error('INVALID_PORTABLE_ROOT')
@@ -41,7 +41,7 @@ export async function runPortable(base, mode, progress) {
         config.providers?.['pangea-opencode']?.command !== join(lab,'bin','opencode.cmd')) throw Error('INVALID_DUAL_FIXTURE')
   }
   let confirmed = false
-  await superviseHost({instance,acp:true},async (host,attempt)=>{
+  await superviseHost({instance,acp:true},async (host,attempt,desktop)=>{
     const {firstRun,recovery={resumed:[],skipped:[]}} = host.evidence
     progress({stage:'host',attempt,firstRun,hostPid:host.pid,recovery})
     if (initialTest && (attempt || !firstRun)) throw Error('INVALID_DUAL_RETRY')
@@ -52,14 +52,14 @@ export async function runPortable(base, mode, progress) {
       const start = await createCase({host,home,root:lab})
       initialChat = {taskId:start.task_id,sessionId:start.chat_id,workspaceId:start.workspaceId}
     }
-    await openDesktop(host,{instance,check:verify,initialChat,onRendered:meta=>{
+    await openDesktop(host,{instance,desktop,check:verify,initialChat,onRendered:meta=>{
       progress({stage:'window',...meta})
       if (token && !confirmed && meta.policyApplied && !meta.securityAlerts) {
         writeFileSync(join(base,'.ready-'+token),token,{flag:'wx',mode:0o600,flush:true})
         confirmed=true
       }
     }})
-  })
+  },{prepareDesktop:mode==='--open' ? prepareDesktop : undefined})
   return {closed:true}
 }
 

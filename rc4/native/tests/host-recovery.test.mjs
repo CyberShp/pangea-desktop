@@ -178,7 +178,16 @@ async function crashOwnHost(host, profile) {
 test('real base DSH restarts after SIGKILL, keeps its profile, and exits cleanly', async () => {
   const profile = fresh()
   const seen = []
-  const result = await superviseHost({ instance: profile.instance, acp: false }, async (host, attempt) => {
+  const events = []
+  const prepareDesktop = instance => {
+    assert.equal(instance, profile.instance)
+    assert.ok(existsSync(profile.marker))
+    events.push('prepare')
+    return {dispose:async()=>events.push('dispose')}
+  }
+  const result = await superviseHost({ instance: profile.instance, acp: false }, async (host, attempt, desktop) => {
+    assert.ok(desktop)
+    events.push('serve')
     assert.equal(attempt, seen.length)
     seen.push(host.pid)
     if (attempt === 0) {
@@ -192,7 +201,8 @@ test('real base DSH restarts after SIGKILL, keeps its profile, and exits cleanly
     assert.deepEqual(profile.previous(), [String(seen[0])])
     assert.equal(read(profile.marker), String(host.pid))
     return 'reconnected'
-  })
+  }, {prepareDesktop})
+  assert.deepEqual(events, ['prepare','serve','dispose','prepare','serve','dispose'])
   assert.equal(result, 'reconnected')
   assert.equal(seen.length, 2)
   assert.equal(existsSync(profile.marker), false)
@@ -236,9 +246,26 @@ test('failed bootstrap rolls back the stale PID without retrying or entering ser
     name: 'isolated-recovery-test', private: true, dependencies: {}, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
   }))
   write(join(dir, 'cordis.patch.yml'), '[]')
-  await assert.rejects(superviseHost({ instance: profile.instance, acp: false }, () => assert.fail('unexpected readiness')), /MISSING_BUNDLE/)
+  const events = []
+  const prepareDesktop = () => {
+    events.push('prepare')
+    return {dispose:async()=>events.push('dispose')}
+  }
+  await assert.rejects(superviseHost({ instance: profile.instance, acp: false },
+    () => assert.fail('unexpected readiness'), {prepareDesktop}), /MISSING_BUNDLE/)
+  assert.deepEqual(events,['prepare','dispose'])
   assert.equal(read(profile.marker), String(dead))
   assert.deepEqual(profile.previous(), [String(dead)])
+})
+
+test('a rejected second launch cannot start another Electron on the same profile', async () => {
+  const profile = fresh()
+  const release = claimProfile(profile.home)
+  try {
+    await assert.rejects(superviseHost({instance:profile.instance,acp:true},
+      () => assert.fail('unexpected readiness'),
+      {prepareDesktop:()=>assert.fail('unexpected second desktop')}), /INSTANCE_LOCKED/)
+  } finally { release() }
 })
 
 test('uncaught nonzero exit preserves the dead owner for the next start', () => {

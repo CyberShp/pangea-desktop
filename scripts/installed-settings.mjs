@@ -17,6 +17,22 @@ export function installSettings(plugin, version) {
     if (first < 0 || last < 0) throw Error('Missing settings boundary: '+start)
     client = client.slice(0,first)+body+client.slice(last)
   }
+  // The desktop sidebar already has a home button (the PANGEA mark) and
+  // a project switcher in the header. Keep history reachable in that switcher.
+  replace("      group('工作空间',", "      group('测试与分析',")
+  // Keep the live import status, without the retired sidebar path preceding it.
+  replace('        [data-pangea-product-content] { height: 100%; }', '        [data-pangea-native-models]', `
+        [data-pangea-product-content] { height: 100%; }
+        [data-pangea-page="workbench"] .b06-onboard .b06-breadcrumb > span:not(:last-child) { display: none; }
+`)
+  replace('function NativeSpaces({ ctx, scope, view, ', 'useRemoteAccess }) {',
+    'function NativeSpaces({ ctx, scope, view, service, ')
+  replace("      h('div', { className: 'pg-space-toolbar' },", "        !managing && h('div', { className: 'pg-space-tabs'", `      h('div', { className: 'pg-space-toolbar' },
+        managing && h(SpaceAction, {
+          action: 'history', label: '历史会话', icon: 'chat', variant: 'accent', disabled: pending,
+          onClick: () => service.openPage(scope, 'sessions'),
+        }),
+`)
   replace('    function updateStatusCopy(', '    const settingsIcons = ')
   replace('      const bridge = globalThis.dshDesktop','      const openModels = ',`
       const [section, setSection] = React.useState('general')

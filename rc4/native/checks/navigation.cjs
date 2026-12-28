@@ -35,11 +35,15 @@ module.exports = async ({web, win, sleep, step, home, until, errors, counts}) =>
     assert.match(win.getTitle(), /PANGEA/)
     assert.match(await js('document.title'), /PANGEA/)
     assert.equal(await js('document.querySelectorAll("[data-pangea-product-nav]").length'), 1)
+    const removed = '[aria-label="工作空间"], [data-destination=workbench], [data-destination=sessions], [data-destination=workspaces]'
+    assert.equal(await js(query(rail) + '.querySelectorAll(' + JSON.stringify(removed) + ').length'), 0)
+    if (process.platform==='win32') assert.equal(win.isMenuBarVisible(), false)
   }
   step('initial-navigation')
   await wait('[data-pangea-page=workbench]')
   await sleep(900)
   await brand()
+  assert.doesNotMatch(await js('document.body.innerText'), /工作空间/)
   const bounds = await js(`(() => {
     const nav = document.querySelector('[data-pangea-product-nav]').getBoundingClientRect()
     const main = document.querySelector('[data-pangea-page]').getBoundingClientRect()
@@ -55,7 +59,7 @@ module.exports = async ({web, win, sleep, step, home, until, errors, counts}) =>
   await wait('[data-pangea-page=knowledge] [data-testid=knowledge-workspace]')
   assert.equal(await js('typeof window.dshDesktopDirectoryPicker?.precision'), 'function')
   assert.equal(await js('window.dshDesktopDirectoryPicker.precision()'), null)
-  await nav('工作台')
+  await nav('PANGEA')
   await wait('[data-pangea-page=workbench]')
   step('new-session-from-navigation')
   await nav('新建会话')
@@ -97,8 +101,10 @@ module.exports = async ({web, win, sleep, step, home, until, errors, counts}) =>
   step('project-switcher')
   await click('button[data-pangea-project]')
   await wait('[data-pangea-spaces=workspaces]')
+  await click('[data-pangea-spaces=workspaces] [data-space-action=history]')
+  await wait('[data-pangea-spaces=sessions]')
   await brand()
-  await nav('工作台')
+  await nav('PANGEA')
   step('narrow-workbench')
   win.setSize(710,780)
   await wait(rail+'[data-drawer=true]')
@@ -107,10 +113,11 @@ module.exports = async ({web, win, sleep, step, home, until, errors, counts}) =>
   if (!await closed()) await nav('收起导航')
   await until(closed)
   await shot('narrow')
-  for (const [label,view] of [['会话','sessions'], ['工作区','workspaces'], ['MCP','mcp'], ['Skills','skills'], ['工作台','workbench']]) {
+  const drawerPages = [['真机核验','execution'], ['团队知识库','knowledge'], ['MCP','mcp'], ['Skills','skills'], ['PANGEA','workbench']]
+  for (const [label,view] of drawerPages) {
     step('drawer-'+view)
     await click('[data-pangea-leading]')
-    if(view==='sessions') await shot('drawer')
+    if(view==='execution') await shot('drawer')
     await nav(label)
     await wait('[data-pangea-page='+view+']')
     await until(closed)
@@ -126,5 +133,5 @@ module.exports = async ({web, win, sleep, step, home, until, errors, counts}) =>
   await brand()
   assert.deepEqual(errors, [])
   assert.equal(counts.requestsBlocked,0)
-  return {bounds, title:win.getTitle(), chat:true, settingsLinks:2, drawerPages:5}
+  return {bounds, title:win.getTitle(), chat:true, settingsLinks:2, drawerPages:drawerPages.length}
 }

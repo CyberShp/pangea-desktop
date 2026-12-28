@@ -51,6 +51,8 @@ module.exports = async ({web, home, step, sleep, until, counts, errors}) => {
   await check('metadata-ready', "document.querySelector('[data-pangea-system-state]')?.innerText.includes('数据空间已就绪')")
   await click('collapse-nav', button('收起导航'))
   await check('nav-collapsed', "document.querySelector('[data-pangea-product-nav]')?.dataset.pangeaNavCollapsed==='true'")
+  assert.equal(await js(`document.querySelector('[data-pangea-product-nav]').querySelectorAll(
+    '[aria-label="工作空间"], [data-destination=workbench], [data-destination=sessions], [data-destination=workspaces]').length`),0)
   await click('expand-nav',button('展开导航'))
   await check('nav-expanded', "document.querySelector('[data-pangea-product-nav]')?.dataset.pangeaNavCollapsed==='false'")
   await screen('onboarding')
@@ -101,7 +103,7 @@ module.exports = async ({web, home, step, sleep, until, counts, errors}) => {
   await check('models-open', "document.querySelector('[data-pangea-native-models]')?.innerText.trim().length>12")
   await screen('models')
   seen.models = (await read('[data-pangea-native-models]')).slice(0,96)
-  await visit('工作台','workbench')
+  await visit('PANGEA','workbench')
   const tools = {}
   for (const [name,label] of Object.entries({files:'文件',terminal:'终端',browser:'浏览器'})) {
     await click('open-native-'+name,button(label,'[data-pangea-product-nav]'))

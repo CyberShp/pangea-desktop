@@ -33,8 +33,11 @@ test('Electron renders PANGEA on DSH and reopens real workspace and session iden
     assert.equal(cold.evidence.workspaceCount,1)
     assert.deepEqual(cold.evidence.acpProviders,[])
     proof.window=await openDesktop(cold,{instance,check:true})
-    assert.equal(proof.window.bridge,true)
-    assert.equal(proof.window.files,true)
+    // Windows and macOS use native pickers. A headless Linux integration
+    // host advertises browse, which must never gain a native file bridge.
+    if (process.platform !== 'linux') assert.equal(cold.evidence.picker,'native')
+    assert.equal(proof.window.bridge,cold.evidence.picker==='native')
+    assert.equal(proof.window.files,cold.evidence.picker==='native')
     assert.deepEqual(proof.window.errors,[])
     assert.equal(proof.window.policyApplied,true)
     assert.equal(proof.window.securityAlerts,0)
@@ -68,6 +71,13 @@ test('Electron renders PANGEA on DSH and reopens real workspace and session iden
     const ids=rows=>rows.map(row=>[row.workspaceId,row.path,row.sessionIds])
     assert.deepEqual(ids(resumed),ids(snapshot))
     proof.workspaceAndSessionIdsPreserved=true
+    const space = resumed.find(row=>row.path===join(home,'work'))
+    const initialChat = {workspaceId:space.workspaceId,sessionId:space.sessionIds[0],taskId:'check-reopen'}
+    const conversation = await openDesktop(warm,{instance,check:true,initialChat})
+    assert.equal(conversation.visibleChat,initialChat.sessionId)
+    const stale = await openDesktop(warm,{instance,check:true,initialChat:{...initialChat,workspaceId:'missing'}})
+    assert.equal(stale.visibleChat,undefined)
+    assert.equal(stale.kind,'rendered')
   }finally {
     proof.secondExit=await warm.stop()
     assert.deepEqual(proof.secondExit.outputBytes,{stdout:0,stderr:0})

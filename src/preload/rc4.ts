@@ -33,10 +33,12 @@ if (process.isMainFrame && window.location.origin === expected && /^http:\/\/127
       if (title) new MutationObserver(showProduct).observe(title, {childList:true, subtree:true, characterData:true})
     }, {once:true})
   }
-  contextBridge.exposeInMainWorld('__PANGEA_FILE_PICKER__', {
-    pick: ({purpose}: {purpose?: string} = {}) => ipcRenderer.invoke('pangea:pick-file', purpose),
-  })
-  contextBridge.exposeInMainWorld('__DSH_DIRECTORY_PICKER__', {
-    pick: () => ipcRenderer.invoke('native:pick-directory'),
-  })
+  if (process.argv.includes('--pangea-native-picker')) {
+    contextBridge.exposeInMainWorld('__PANGEA_FILE_PICKER__', {
+      pick: ({purpose}: {purpose?: string} = {}) => ipcRenderer.invoke('pangea:pick-file', purpose),
+    })
+    contextBridge.exposeInMainWorld('__DSH_DIRECTORY_PICKER__', {
+      pick: () => ipcRenderer.invoke('native:pick-directory'),
+    })
+  }
 }

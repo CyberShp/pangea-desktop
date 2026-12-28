@@ -1,10 +1,13 @@
+/// <reference types="vite/client" />
+import splashHtml from './launch-splash.html?raw'
+import { productFrameScript, readyProductFrame } from './product-frame'
 import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { lstatSync, mkdirSync, realpathSync, writeFileSync, statSync } from 'node:fs'
 import { join, relative, isAbsolute, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { showPrecisionDialog } from './runtime/precision-dialog'
-import { installUpdateMenu, validUpdateAction } from './installed-update-menu'
+import { installUpdateController, validUpdateAction } from './installed-update-menu'
 import { raiseWindowWithoutStealingFocus } from './window-raise'
 
 const nativeRoot = realpathSync.native(join(import.meta.dirname, '..', '..'))
@@ -27,6 +30,7 @@ for(const key of ['userData','sessionData','logs','crashDumps'] as const) {
 app.commandLine.appendSwitch('disable-features','Translate')
 if(check) app.dock?.hide()
 let win: BrowserWindow
+let splash: BrowserWindow | undefined
 let step='ready'
 const suite = check && process.argv.find(arg=>arg.startsWith('--suite='))?.slice(8)
 const warnings: string[] = []
@@ -37,15 +41,35 @@ function finish(message: unknown, code: number){
   if (!process.connected) return app.exit(code)
   process.send?.(message, undefined, undefined, () => app.exit(code))
 }
+async function showSplash() {
+  await app.whenReady()
+  splash = new BrowserWindow({
+    title:'PANGEA Desktop', width:480, height:300, show:false, frame:false,
+    resizable:false, maximizable:false, closable:false, backgroundColor:'#eef6ff',
+    webPreferences:{sandbox:true, contextIsolation:true, nodeIntegration:false, partition:'pangea-splash'},
+  })
+  if (process.platform !== 'darwin') splash.removeMenu()
+  splash.webContents.setWindowOpenHandler(()=>({action:'deny'}))
+  splash.webContents.on('will-navigate',event=>event.preventDefault())
+  const current = splash
+  current.once('ready-to-show',()=>{
+    if (splash === current) raiseWindowWithoutStealingFocus(current,process.platform,()=>app.isActive())
+  })
+  await current.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(splashHtml))
+}
+
 async function start({chat,entry,picker,product,inlineScripts}: Launch) {
   await app.whenReady()
   const {origin} = new URL(entry)
   if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw Error()
   step='window'
-  win = new BrowserWindow({title:'PANGEA · 测试工作台',show:false,width:1320,height:900,webPreferences:{
+  win = new BrowserWindow({title:'PANGEA · 测试工作台',show:false,width:1320,height:900,backgroundColor:'#f3f4f6',webPreferences:{
     preload:join(nativeRoot,'out','preload','index.cjs'), contextIsolation:true, nodeIntegration:false,sandbox:true,
-    partition:'pangea-isolated',backgroundThrottling:false,additionalArguments:[...(picker==='native'?['--pangea-origin='+origin]:[]), ...(product?['--pangea-product']:[])],
+    partition:'pangea-isolated',backgroundThrottling:false,additionalArguments:[
+      '--pangea-origin='+origin, ...(picker==='native'?['--pangea-native-picker']:[]), ...(product?['--pangea-product']:[]),
+    ],
   }})
+  if (product && process.platform !== 'darwin') win.removeMenu()
   if(product) win.on('page-title-updated',(event,title)=>{
     event.preventDefault()
     win.setTitle(title.replace(/DeepSeek Harness$/i,'PANGEA') || 'PANGEA')
@@ -134,8 +158,8 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
   step='loading'
   await win.loadURL(entry)
   step='renderer'
-  async function until(condition: () => unknown) {
-    const deadline=Date.now()+18000
+  async function until(condition: () => unknown, timeout=18000) {
+    const deadline=Date.now()+timeout
     do {
       const result = await condition()
       if(result) return result
@@ -153,23 +177,30 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
     workspaceButton:!!document.querySelector('button[aria-label="添加工作区"],button[aria-label="Add workspace" i]'),
     text:document.body.innerText.length,
   })`)
+  let visibleChat: string | undefined
+  if (product) {
+    step='pangea'
+    // A stale recovery handoff falls back to the workbench in the plugin.
+    // Never reveal the temporary DSH composer or an unrelated conversation.
+    await until(async()=>{
+      const frame = await web.executeJavaScript(productFrameScript)
+      if (!readyProductFrame(frame, chatPending ? undefined : chat?.sessionId)) return false
+      visibleChat = frame.sessionId
+      return true
+    }, 36000) // Preserve the previous renderer + navigation startup budgets.
+  }
   let result
   if (suite) {
     if (!['ui','extensions','inspect','restart','spaces','restoreSpaces','navigation'].includes(suite)) throw Error('INVALID_SUITE')
     step='suite-'+suite
     result=await loadCheck(join(nativeRoot, 'checks', suite+'.cjs'))({web,win,home,step:(name: string)=>{step=name},sleep,until,counts,errors})
   }
-  const state = suite ? await readState() : await until(async()=>{
+  const state = suite || product ? await readState() : await until(async()=>{
     const s=await readState()
-    return s.cleanURL && (product || s.workspaceButton) && s.buttons>8 && s.text>50 && s
+    return s.cleanURL && s.workspaceButton && s.buttons>8 && s.text>50 && s
   })
   if(state.backend!==picker||state.bridge!==(picker==='native')) throw Error()
-  if (product && !suite) {
-    step='pangea'
-    await until(()=>web.executeJavaScript(`!!document.querySelector('[data-pangea-product-nav], [data-pangea-leading]')`))
-    if(check && !chat) await until(()=>web.executeJavaScript(`!!document.querySelector('[data-pangea-page]')`))
-    if(check) await sleep(1500)
-  }
+  if (!state.cleanURL) throw Error('UNCLEAN_ENTRY')
   if(check && !suite && state.bridge && !product) {
     step='picker-dismiss'
     await sleep(800)
@@ -187,36 +218,21 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
     await sleep(650)
     if(counts.pickerRequests!==2) throw Error()
   }
-  if (!check) raiseWindowWithoutStealingFocus(win, process.platform, () => app.isActive())
-  // Observe the native view without sending navigation commands or capturing text.
-  let visibleChat: string | undefined
-  if (chat && product) {
-    const readVisible = () => web.executeJavaScript(`(() => {
-      const shown = node => !!node.offsetWidth && !!node.offsetHeight && !node.closest('[inert]')
-      const visible = selector => [...document.querySelectorAll(selector)].filter(shown)
-      const views=visible('[data-conversation-content][data-conversation-region="chat"][data-conversation-session]')
-      if (views.length!==1 || visible('[data-pangea-page]').length || !visible('textarea,[contenteditable="true"]').length) return
-      return views[0].dataset.conversationSession
-    })()`)
-    // Keep the window usable if a discussion was archived between startup and render.
-    const deadline = Date.now()+18000
-    do {
-      if (await readVisible() === chat.sessionId) { visibleChat=chat.sessionId; break }
-      await sleep(125)
-    } while (Date.now()<deadline)
-  }
   if(check) writeFileSync(join(home,'workbench.png'),(await web.capturePage()).toPNG())
   const evidence = {visibleChat,build:'electron-vite-pangea',kind:'rendered',result,errors,warnings,electron:process.versions.electron,...await readState(),...counts,policyApplied,securityAlerts}
   if (check && (!policyApplied || securityAlerts)) throw new Error('CSP_CHECK_FAILED')
   if(check) return finish(evidence,0)
   if (product && !check) {
-    const update = installUpdateMenu(win,nativeRoot,home)
+    const update = installUpdateController(win,nativeRoot,home)
     if (update) ipcMain.handle('pangea:check-installed', (event,action,url) => {
       if (event.sender!==web || event.senderFrame!==web.mainFrame ||
           new URL(web.mainFrame.url).origin!==origin || !validUpdateAction(action,url)) return
       return update(action,url)
     })
   }
+  raiseWindowWithoutStealingFocus(win, process.platform, () => app.isActive())
+  splash?.destroy()
+  splash = undefined
   process.send?.(evidence)
 }
 app.on('window-all-closed',()=>app.quit())
@@ -227,4 +243,12 @@ process.once('message',(message: Launch)=>start(message).catch(async error=>{
   }
   finish({kind:'failed',step,...counts,...(check?{error:redact(error.message),errors,warnings}:{})},1)
 }))
-process.send?.({kind:'request'})
+async function requestLaunch() {
+  if (!check && process.argv.includes('--pangea-splash')) {
+    // A failed decorative window must not prevent the real workbench opening.
+    try { await showSplash() }
+    catch { /* Destroy the hidden splash together with the main-window handoff. */ }
+  }
+  process.send?.({kind:'request'})
+}
+void requestLaunch()

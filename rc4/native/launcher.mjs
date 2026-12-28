@@ -7,7 +7,7 @@ import { isolatedEnvironment, installDir } from './isolation.mjs'
 
 // Only the supervising parent receives the private login URL. Child output is
 // counted, never copied into logs, including partial output before an abort.
-export async function startHost({instance='local', acp=false}={}) {
+export async function startHost({instance='local', acp=false, onProfileClaimed}={}) {
   const env = isolatedEnvironment(instance,acp)
   const child = fork(join(installDir,'host-worker.mjs'), [instance, acp?'acp':'base'], {
     env, cwd:env.HOME, windowsHide:true, execArgv:[], stdio:['ignore','pipe','pipe','ipc'],
@@ -35,6 +35,9 @@ export async function startHost({instance='local', acp=false}={}) {
   try {
     const ready = new Promise((resolve,reject) => {
       child.on('message', message => {
+        if (message.kind === 'profile-claimed') {
+          try { onProfileClaimed?.() } catch (error) { reject(error) }
+        }
         if (message.kind === 'ready') resolve(message)
         if (message.kind === 'error') reject(new Error(message.reason))
         if (message.kind === 'stopped') { stopped=true; acknowledged=message.updateId }
@@ -59,22 +62,28 @@ export async function startHost({instance='local', acp=false}={}) {
 
 // Supervise a ready DSH host, never repeat a failed bootstrap, an explicit
 // shutdown or a failed UI operation. Dispose the old UI before reconnecting.
-export async function superviseHost(options, serve, {signal}={}) {
+export async function superviseHost(options, serve, {signal, prepareDesktop}={}) {
   for (let attempt=0; attempt<2; attempt++) {
     if (signal?.aborted) return
-    const host = await startHost(options)
+    let desktop
+    const host = await startHost({...options, onProfileClaimed:()=>{
+      if (!signal?.aborted) desktop ??= prepareDesktop?.(options.instance)
+    }}).catch(async error=>{
+      await desktop?.dispose()
+      throw error
+    })
     let stop
     const cancel = () => { stop ??= host.stop(); stop.catch(()=>{}) }
     signal?.addEventListener('abort',cancel,{once:true})
     let failure, result
     try {
-      if (!signal?.aborted) result = await serve(host,attempt)
+      if (!signal?.aborted) result = await serve(host,attempt,desktop)
     } catch (error) {
       failure = error
     } finally {
       signal?.removeEventListener('abort',cancel)
       if (!host.exited && !host.closing) cancel()
-      await stop
+      await Promise.all([stop, desktop?.dispose()])
     }
     if (signal?.aborted) return
     if (host.exited && !host.closing && host.exited.code !== 0) {
@@ -89,7 +98,7 @@ export async function superviseHost(options, serve, {signal}={}) {
 
 if (import.meta.main) {
   const args=process.argv.slice(2)
-  const {openDesktop,isCheckSuite} = await import('./desktop.mjs')
+  const {openDesktop,isCheckSuite,prepareDesktop} = await import('./desktop.mjs')
   if (args.some(flag=>!['--acp','--smoke','--check-ui','--observe-window'].includes(flag) &&
       !flag.startsWith('--instance=') && !(flag.startsWith('--suite=') && isCheckSuite(flag.slice(8))))) {
     console.error('UNKNOWN_MODE')
@@ -98,15 +107,16 @@ if (import.meta.main) {
   const instance = args.find(flag=>flag.startsWith('--instance='))?.slice(11) ?? 'local'
   const controller = new AbortController()
   for (const sig of ['SIGINT','SIGTERM']) process.once(sig,()=>controller.abort())
-  await superviseHost({instance,acp:args.includes('--acp')},async (host,attempt)=>{
+  const interactive = args.includes('--acp') && !args.includes('--smoke') && !args.includes('--check-ui')
+  await superviseHost({instance,acp:args.includes('--acp')},async (host,attempt,desktop)=>{
     const { inlineScripts, ...publicEvidence } = host.evidence
     console.log(JSON.stringify({event:'host-ready',attempt,...publicEvidence}))
     if (!args.includes('--smoke')) {
       const result = await openDesktop(host,{
-        instance, check:args.includes('--check-ui'), suite:args.find(flag=>flag.startsWith('--suite='))?.slice(8),
+        instance, desktop, check:args.includes('--check-ui'), suite:args.find(flag=>flag.startsWith('--suite='))?.slice(8),
         onRendered: args.includes('--observe-window') ? meta=>console.log(JSON.stringify({event:'window-ready',...meta})) : undefined,
       })
       console.log(JSON.stringify(result))
     }
-  },{signal:controller.signal})
+  },{signal:controller.signal, prepareDesktop:interactive ? prepareDesktop : undefined})
 }

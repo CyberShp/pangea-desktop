@@ -35,12 +35,19 @@ module.exports = async ({web, home, step, sleep, until, counts, errors}, restore
   }
   const rail = '[data-pangea-product-nav]'
   const page = id => '[data-pangea-spaces="' + id + '"]'
-  const nav = async (label, id) => {
-    await click('nav-' + id, rail + ' button[aria-label="' + label + '"]')
-    await wait('ready-' + id, query(page(id)) + '?.offsetWidth > 0')
+  const workspace = async () => {
+    // Native chat has no project header. Return via the PANGEA mark first.
+    if (!await js(query('button[data-pangea-project]') + '?.offsetWidth')) {
+      await click('open-product', rail + ' button[aria-label=PANGEA]')
+    }
+    await click('open-project-switcher', 'button[data-pangea-project]')
+    await wait('ready-workspaces', query(page('workspaces')) + '?.offsetWidth > 0')
   }
-  const workspace = () => nav('工作区', 'workspaces')
-  const sessions = () => nav('会话', 'sessions')
+  const sessions = async () => {
+    await workspace()
+    await action(page('workspaces'), 'history')
+    await wait('ready-sessions', query(page('sessions')) + '?.offsetWidth > 0')
+  }
   const action = (selector, key) => click('action-' + key, selector + ' [data-space-action="' + key + '"]')
   const editText = async (selector, value) => {
     await click('focus-' + selector, selector)
@@ -145,7 +152,7 @@ module.exports = async ({web, home, step, sleep, until, counts, errors}, restore
   await wait('live-again', text(row, sessionName))
   await click('new-conversation', rail + ' button[aria-label=新建会话]')
   await chat()
-  await click('back-to-workbench', rail + ' button[aria-label=工作台]')
+  await click('back-to-workbench', rail + ' button[aria-label=PANGEA]')
   await wait('returned', "!!document.querySelector('[data-pangea-page=workbench]')")
   await checkShell()
   assert.deepEqual(errors, [])

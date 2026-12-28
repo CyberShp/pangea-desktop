@@ -26,7 +26,10 @@ process.on('message', message => {
 })
 
 try {
-  running = await boot({instance:process.argv[2], acp:process.argv[3] === 'acp'})
+  running = await boot({
+    instance:process.argv[2], acp:process.argv[3] === 'acp',
+    onProfileClaimed:()=>{ if (process.connected) process.send({kind:'profile-claimed'}) },
+  })
   if (!process.connected || closing) await running.stop()
   else process.send({kind:'ready', entry:running.entry, evidence:running.evidence})
 } catch(error) {

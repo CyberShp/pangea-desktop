@@ -6,27 +6,47 @@ import { isolatedEnvironment, installDir } from './isolation.mjs'
 
 export const isCheckSuite = suite => ['ui','extensions','inspect','restart','spaces','restoreSpaces','navigation'].includes(suite)
 
-export async function openDesktop(host,{instance,check=false,suite,onRendered,initialChat}) {
-  const resumed = host.evidence.recovery?.resumed
-  const chat = initialChat ?? (resumed?.length === 1 ? resumed[0].chat : undefined)
+// The local splash and the authenticated workbench share one Electron process.
+// Either side may finish first. Never pass a login URL to the splash.
+export function prepareDesktop(instance) {
+  return spawnDesktop(instance, {product:true, splash:true})
+}
+
+function spawnDesktop(instance, {check=false,suite,splash=false,product}) {
   const env = isolatedEnvironment(instance,false)
   // Display the same model in the native consent dialog. Team access stays on the host.
-  if (!check && host.evidence.acpProviders && process.env.PANGEA_PRECISION_MODEL?.trim()) {
+  if (!check && product && process.env.PANGEA_PRECISION_MODEL?.trim()) {
     env.PANGEA_PRECISION_MODEL = process.env.PANGEA_PRECISION_MODEL.trim()
   }
   const electron = process.platform === 'win32'
     ? join(installDir,'.vendor','electron','electron.exe')
     : join(installDir,'.vendor','electron','Electron.app','Contents','MacOS','Electron')
   const cli = [join(installDir,'out','main','index.js'),'--user-data-dir='+join(env.HOME,'electron'), '--disable-background-networking', '--disable-crash-reporter']
+  if (splash) cli.push('--pangea-splash')
   if (check) cli.push('--check-ui')
   if (check && suite) {
     if (!isCheckSuite(suite)) throw Error('INVALID_SUITE')
     cli.push('--suite='+suite)
   }
   const window = spawn(electron,cli,{env,cwd:env.HOME,stdio:['ignore','ignore','ignore','ipc']})
-  const ended=once(window,'exit').then(([code,signal])=>({code,signal}))
+  const ended=once(window,'exit').then(([code,signal])=>({code,signal}),()=>({code:1,signal:null}))
+  const requested = Promise.withResolvers()
+  window.once('message', message=>{
+    if (message.kind==='request') requested.resolve()
+  })
+  async function dispose() {
+    if (window.exitCode===null && window.signalCode===null && window.pid) window.kill('SIGKILL')
+    await ended
+  }
+  return {window,ended,requested:requested.promise,dispose}
+}
+
+export async function openDesktop(host,{instance,check=false,suite,onRendered,initialChat,desktop}) {
+  const resumed = host.evidence.recovery?.resumed
+  const chat = initialChat ?? (resumed?.length === 1 ? resumed[0].chat : undefined)
+  const {window,ended,requested} = desktop ?? spawnDesktop(instance,{check,suite,product:!!host.evidence.acpProviders})
   let evidence, updating=false, offered, confirmed
-  // Bound a blank startup without imposing a deadline on an active session.
+  // Host recovery has a separate budget. Start the renderer deadline only now.
   const startup = setTimeout(()=>{
     if (!evidence && window.exitCode===null) window.kill('SIGKILL')
   }, 120000)
@@ -44,12 +64,15 @@ export async function openDesktop(host,{instance,check=false,suite,onRendered,in
     if (message.kind==='install-update' && !updating && !check && instance==='workbench' &&
         process.platform==='win32' && evidence?.kind==='rendered') void install(message)
     if (message.kind==='update-confirmed' && offered===message.id) confirmed=offered
-    if(message.kind==='request') window.send({chat,entry:host.entry,picker:host.evidence.picker,inlineScripts:host.evidence.inlineScripts,product:!!host.evidence.acpProviders})
     if(message.kind==='rendered' && !evidence) {
       clearTimeout(startup)
       onRendered?.({electronPid:window.pid,visibleChat:message.visibleChat,policyApplied:message.policyApplied,securityAlerts:message.securityAlerts})
     }
     if(message.kind==='rendered' || message.kind==='failed') evidence=message
+  })
+  requested.then(()=>{
+    if (window.connected) window.send({chat,entry:host.entry,picker:host.evidence.picker,
+      inlineScripts:host.evidence.inlineScripts,product:!!host.evidence.acpProviders},()=>{})
   })
   const done = check ? Promise.race([ended, sleep(95000,null,{ref:false})]) : ended
   host.exit.then(()=>{ if(window.exitCode===null) window.kill('SIGTERM') })

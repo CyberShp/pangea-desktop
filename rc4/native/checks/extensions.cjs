@@ -127,7 +127,8 @@ module.exports = async ({ web, home, step, sleep, until, errors, counts }) => {
   await visible(skillAction('grant'))
   const slashCatalog = async active => {
     step('slash-' + (active ? 'visible' : 'removed'))
-    await nav('会话')
+    await click('button[data-pangea-project]')
+    await click('[data-pangea-spaces=workspaces] [data-space-action=history]')
     await click('[data-pangea-spaces=sessions] [data-current=true] [data-space-action=open]')
     step('slash-input-visible')
     await visible('[contenteditable=true],textarea')
@@ -168,7 +169,7 @@ module.exports = async ({ web, home, step, sleep, until, errors, counts }) => {
   await visible(skillAction('disable'))
   await visible(skillAction('grant'))
   await screenshot('skill-reenabled')
-  await nav('工作台')
+  await nav('PANGEA')
   await visible('[data-pangea-page=workbench]')
   assert.deepEqual(errors, [])
   assert.equal(counts.requestsBlocked, 0)
