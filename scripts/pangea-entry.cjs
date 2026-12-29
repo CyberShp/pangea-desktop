@@ -25,7 +25,19 @@ function main() {
   if (!check) Object.assign(env, require('../rc4/native/knowledge-env.cjs')(process.env))
   const flags = check ? ['--check-ui','--instance=check-'+randomUUID()] : ['--instance=workbench']
   const child = spawn(join(bin,'node'), [join(native,'launcher.mjs'),'--acp',...flags], {
-    cwd:native, env, stdio:'inherit',
+    cwd:native, env, stdio:check ? 'inherit' : ['inherit','inherit','inherit','ipc'],
+  })
+  // The macOS development shell has an isolated HOME as well. Forward only
+  // these two profiles over private IPC, never in a renderer/Agent environment.
+  if (!check) child.once('message', message => {
+    if (message?.kind !== 'request-workbench-profiles') return
+    const select = keys => Object.fromEntries(keys.filter(k => typeof process.env[k] === 'string').map(k => [k,process.env[k]]))
+    const projectGitProfile = select(['HOME','USERPROFILE','PATH','XDG_CONFIG_HOME',
+      'SSH_AUTH_SOCK','SSH_AGENT_PID','SSH_ASKPASS','SSH_ASKPASS_REQUIRE','DISPLAY','GIT_SSH','GIT_SSH_COMMAND',
+      'GIT_SSH_VARIANT','GIT_ASKPASS','GIT_CONFIG_GLOBAL','GIT_CONFIG_SYSTEM','GIT_CONFIG_NOSYSTEM',
+      'HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','GIT_SSL_CAINFO','GIT_SSL_CAPATH','SSL_CERT_FILE','SSL_CERT_DIR'])
+    const codeHubProfile = select(['PANGEA_CODEHUB_TOKEN','PANGEA_CODEHUB_API_URL'])
+    child.send({kind:'workbench-profiles',projectGitProfile,codeHubProfile})
   })
   for (const sig of ['SIGINT','SIGTERM']) process.once(sig, () => child.kill(sig))
   if (electron) {

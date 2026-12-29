@@ -7,7 +7,7 @@ import { isolatedEnvironment, installDir } from './isolation.mjs'
 
 // Only the supervising parent receives the private login URL. Child output is
 // counted, never copied into logs, including partial output before an abort.
-export async function startHost({instance='local', acp=false, onProfileClaimed, projectGitProfile, agentProfile}={}) {
+export async function startHost({instance='local', acp=false, onProfileClaimed, projectGitProfile, agentProfile, codeHubProfile}={}) {
   const env = isolatedEnvironment(instance,acp)
   const child = fork(join(installDir,'host-worker.mjs'), [instance, acp?'acp':'base'], {
     env, cwd:env.HOME, windowsHide:true, execArgv:[], stdio:['ignore','pipe','pipe','ipc'],
@@ -36,10 +36,10 @@ export async function startHost({instance='local', acp=false, onProfileClaimed, 
     const ready = new Promise((resolve,reject) => {
       child.on('message', message => {
         if (message.kind === 'request-desktop-profiles' && instance === 'workbench' && acp) {
-          child.send({kind:'desktop-profiles', projectGitProfile, agentProfile}, error => {
+          child.send({kind:'desktop-profiles', projectGitProfile, agentProfile, codeHubProfile}, error => {
             if (error) reject(new Error('DESKTOP_PROFILE_TRANSFER_FAILED'))
           })
-          projectGitProfile = agentProfile = undefined
+          projectGitProfile = agentProfile = codeHubProfile = undefined
         }
         if (message.kind === 'profile-claimed') {
           try { onProfileClaimed?.() } catch (error) { reject(error) }
@@ -114,7 +114,17 @@ if (import.meta.main) {
   const controller = new AbortController()
   for (const sig of ['SIGINT','SIGTERM']) process.once(sig,()=>controller.abort())
   const interactive = args.includes('--acp') && !args.includes('--smoke') && !args.includes('--check-ui')
-  await superviseHost({instance,acp:args.includes('--acp')},async (host,attempt,desktop)=>{
+  const profiles = {}
+  if (interactive && instance === 'workbench' && process.send) {
+    const received = once(process,'message',{signal:AbortSignal.timeout(15000)})
+    process.send({kind:'request-workbench-profiles'})
+    const [message] = await received
+    if (message?.kind !== 'workbench-profiles') throw Error('DESKTOP_PROFILE_TRANSFER_FAILED')
+    profiles.projectGitProfile = message.projectGitProfile
+    profiles.codeHubProfile = message.codeHubProfile
+    process.disconnect()
+  }
+  await superviseHost({instance,acp:args.includes('--acp'),...profiles},async (host,attempt,desktop)=>{
     const { inlineScripts, ...publicEvidence } = host.evidence
     console.log(JSON.stringify({event:'host-ready',attempt,...publicEvidence}))
     if (!args.includes('--smoke')) {

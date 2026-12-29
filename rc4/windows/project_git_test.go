@@ -61,3 +61,18 @@ func TestFirstHostPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestCodeHubSeparateProfile(t *testing.T) {
+	t.Setenv("PANGEA_CODEHUB_TOKEN", "test-mr")
+	t.Setenv("PANGEA_CODEHUB_API_URL", "https://code.example/api/v4")
+	t.Setenv("SSH_AUTH_SOCK", "socket")
+	profile := codeHubProfile()
+	if len(profile) != 2 || profile["PANGEA_CODEHUB_TOKEN"] != "test-mr" || profile["PANGEA_CODEHUB_API_URL"] == "" {
+		t.Fatal("unexpected CodeHub profile")
+	}
+	for key := range profile {
+		if projectGitProfile("git")[key] != "" || agentProfile()[key] != "" {
+			t.Fatal("CodeHub credentials crossed the adapter boundary")
+		}
+	}
+}

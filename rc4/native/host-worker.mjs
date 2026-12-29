@@ -36,6 +36,10 @@ try {
     const [message] = await received
     if (message?.kind !== 'desktop-profiles') throw Error('DESKTOP_PROFILE_TRANSFER_FAILED')
     agentProfile = message.agentProfile
+    if (message.codeHubProfile?.PANGEA_CODEHUB_TOKEN) {
+      const {installCodeHubProfile} = await import('dsh-pangea-companion/codehub-profile')
+      installCodeHubProfile(message.codeHubProfile)
+    }
     if (message.projectGitProfile) {
       const {installProjectGitProfile} = await import('dsh-pangea-companion/project-git')
       installProjectGitProfile(message.projectGitProfile)

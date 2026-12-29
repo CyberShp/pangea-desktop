@@ -1,4 +1,4 @@
-// Only the designated Git and external Agent adapters receive user profiles.
+// Only the designated Git, CodeHub and external Agent adapters receive user profiles.
 // A normal reopen always selects the same workbench as the first launch.
 import { basename, dirname, join, isAbsolute, resolve, relative } from 'node:path'
 import { writeFileSync, appendFileSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
@@ -25,10 +25,12 @@ async function readDesktopProfiles(mode) {
   const chunks = []
   for await (const chunk of process.stdin) chunks.push(chunk)
   try {
-    const {git, agent} = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    const {git, agent, codehub = {}} = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     const valid = value => value && typeof value === 'object' && !Array.isArray(value)
       && Object.values(value).every(item => typeof item === 'string')
-    if (valid(git) && valid(agent)) return {projectGitProfile:git, agentProfile:agent}
+    if (valid(git) && valid(agent) && valid(codehub)) {
+      return {projectGitProfile:git, agentProfile:agent, codeHubProfile:codehub}
+    }
   } catch { /* Do not include JSON parser excerpts in the startup log. */ }
   throw Error('INVALID_DESKTOP_PROFILES')
 }

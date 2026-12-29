@@ -118,11 +118,12 @@ func main() {
 		}
 	}
 	if mode == "--open" {
-		// One private pipe, two separate scopes. Neither becomes the host's
+		// One private pipe with separate scopes. None becomes the host's
 		// environment. Keep Git and SSH settings out of ACP workers.
 		input, err := json.Marshal(map[string]map[string]string{
-			"git":   projectGitProfile(exe),
-			"agent": agentProfile(),
+			"git":     projectGitProfile(exe),
+			"agent":   agentProfile(),
+			"codehub": codeHubProfile(),
 		})
 		if err != nil {
 			os.Exit(1)

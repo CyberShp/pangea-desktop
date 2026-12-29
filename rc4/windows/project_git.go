@@ -45,3 +45,14 @@ func firstHostPrompt(prompt string) bool {
 	}
 	return false
 }
+
+// API authentication is independent of SSH and Git credential helpers.
+func codeHubProfile() map[string]string {
+	profile := map[string]string{}
+	for _, key := range []string{"PANGEA_CODEHUB_TOKEN", "PANGEA_CODEHUB_API_URL"} {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			profile[key] = value
+		}
+	}
+	return profile
+}
