@@ -20,6 +20,8 @@ export function installSettings(plugin, version, versions = {}) {
   let client = readFileSync(file, 'utf8')
   // Keep the pinned client and the reviewed build-form CSS revision compatible.
   const reviewed = [
+    // Workbench navigation, motion and business panel presentation.
+    '99b759bd456c7394220e6390e798265d230795a3e43d8f07daef5b6a424bb427',
     '6d452d7af85b437dfd0b6b907136562c28e1986b041c33664acb7cc109501957',
     'adb99f3cc4464f95239e6aa0befbb4354930d80430a432e84e651976f81cce0d',
   ]
@@ -88,7 +90,7 @@ export function installSettings(plugin, version, versions = {}) {
         node('div', 'settings-main-cols',
           h('section', {className:'panel settings-update-card','data-pangea-update-state':'installed'},
             node('div', 'settings-version-hero', h(ProductMark), node('div', '', h('h3', null, 'PANGEA Desktop'),
-              h('p',null, '当前版本 ',h('strong',null,current), ' · Windows x64'))),
+              h('p',null, '当前版本 ',h('strong',null,current), installed ? ' · Windows x64' : ' · 本地运行'))),
             h('h3',{className:'settings-update-title'},'内网更新'),
             h('p',{className:'settings-update-description'},installed
               ? '启动后自动检查新版本。默认通过内网 HTTPS 下载，支持断点续传。下载和重启前都会请你确认。'
@@ -118,10 +120,10 @@ export function installSettings(plugin, version, versions = {}) {
             h('p',{style:{overflowWrap:'anywhere'},'data-pangea-component-versions':true},${JSON.stringify(components)}))))
 `)
   replace('      const versionCard = ', "      return node('section', 'pangea-ui pangea-settings-workspace',",`
-      const versionCard = card('版本与升级', 'PANGEA Desktop '+current, 'PackageCheck', badge('Windows x64'),
-        null,'通过内网检查更新或导入本地安装包。', button('管理版本',()=>setSection('update')))
+      const versionCard = card('版本与升级', 'PANGEA Desktop '+current, 'PackageCheck', badge(installed ? 'Windows x64' : '本地运行'),
+        null, installed ? '通过内网检查更新或导入本地安装包。' : '查看当前组件与安装版升级说明。', button('管理版本',()=>setSection('update')))
       const help = node('aside','panel settings-help',h('h2',{className:'panel-title'},'设置作用范围'),
-        h('p',null,'分析使用外部 Agent，在新建分析中选择并检查就绪状态。讨论助手使用这里配置的内部模型。两类配置分别生效。'))
+        h('p',null,'分析执行器和讨论助手各自使用独立的模型配置。更换讨论模型不会影响分析任务。'))
 `)
   writeFileSync(file,client)
 }

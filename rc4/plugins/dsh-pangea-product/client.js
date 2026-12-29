@@ -133,6 +133,83 @@ window.__ModuleLoader__.load({
       [data-native-extensions] .ext-chooser:hover { background:var(--pangea-blue-soft); color:var(--pangea-link) }
       [data-native-extensions] .ext-chooser input { position:absolute; inset:0; opacity:0; width:100%; height:100%; cursor:pointer }
       [data-native-extensions] .ext-chooser:has(:disabled) { opacity:.55; cursor:default }
+      [data-native-extensions]:is([data-native-extensions=skill],[data-native-extensions=mcp]) {
+        container:extensions / inline-size;
+        & .ext-box { margin-top:16px; padding:clamp(18px,2.1cqw,26px); border-radius:16px }
+        & .ext-bar > h1 { font-size:25px }
+        & .ext-box h2 { font-size:17px }
+        & .ext-info { font-size:13px; line-height:1.65 }
+        & .ext-rows { margin-top:14px }
+        & .ext-item { padding:15px 10px; margin:0; border-color:#e8eff8; background:transparent }
+        & .ext-item:is(:hover,:focus-within) { border-radius:11px; background:#f5faff; border-color:transparent }
+        & .ext-item:hover + .ext-item { border-color:transparent }
+        & .ext-item .ext-stack:empty { display:none }
+        & .ext-skill-filter { display:flex; flex-wrap:wrap; gap:9px; align-items:center; min-width:0; color:var(--pangea-muted); font-size:13px; font-variant-numeric:tabular-nums }
+        & .ext-search { flex:1 1 195px; min-width:0; width:220px; max-width:100%; color:var(--pangea-ink); background:#f9fbff }
+        & .ext-no-results { padding:30px 12px; text-align:center; background:#f6faff; border-radius:12px; display:grid; justify-items:center; gap:12px }
+        & .ext-box:has(.ext-art) { border-color:#cee3fb; background:var(--ext-cover,linear-gradient(117deg,#f4faff,#e0f0ff 84%,#d6eaff)) }
+        & .ext-art { display:block; flex:none; pointer-events:none; margin:-10px 2px -8px -8px; filter:drop-shadow(0 6px 8px #2767b312) }
+        & .ext-chooser { gap:7px; cursor:pointer; font-size:13px }
+        & .ext-chooser svg { color:#1b70dd }
+        & .ext-tile { padding:3px 8px }
+        & [data-custom-servers] > p {
+          padding:30px 16px; background:#f8fbff; border:1px dashed #ccdef8; color:var(--pangea-muted);
+          line-height:1.65; font-size:14px; border-radius:12px; margin-block:12px 0;
+        }
+        & [data-custom-servers] h3 { margin-block:0 }
+        & [data-custom-servers] { margin-top:24px; padding-top:22px }
+        & [data-custom-servers]:has([data-custom-server-page]) { margin-top:12px; padding:0 }
+        & [data-custom-server-page] { max-width:790px; margin-block:0 6px }
+        & [data-custom-server-page] h3 { margin-bottom:10px; font-size:19px }
+        & [data-custom-server-page] [class$="_form"] { gap:15px }
+        & [data-custom-server-page] [class$="_wrap"]:focus-within { border-color:#3389fa; box-shadow:0 0 0 3px #1480fb12 }
+        & .ext-register { background:#fff; border:1px solid var(--pangea-line); padding:14px 21px; margin-top:13px }
+        & [data-ext-action]:is(button,label) { box-sizing:border-box; gap:7px; display:inline-flex; align-items:center; justify-content:center; min-height:36px; font-size:13px }
+        & [data-ext-action=install]:enabled { background:var(--pg-glow),linear-gradient(#2080ff,#0868ed); border-color:#126fee; box-shadow:0 3px 8px #0e5adc20; color:white }
+      }
+      [data-native-extensions=skill] {
+        & .ext-box:has(.ext-art) { display:flow-root }
+        & .ext-box > .ext-art { float:right; margin:-2px 4px 6px 14px }
+        & .ext-box:has(.ext-art) .ext-info:last-child { margin-top:10px; color:#4a6585; font-size:12px }
+      }
+      [data-native-extensions=mcp] .ext-box:has(.ext-art) {
+        --ext-cover:linear-gradient(107deg,#e8f5ff,#f5faff) 0 0 / 100% 114px no-repeat,white;
+        & .ext-bar:has(.ext-art) { min-height:70px; gap:12px }
+        & .ext-copy { flex:1 1 185px }
+        & [data-custom-servers] { border-color:#d2e5f9 }
+      }
+      [data-native-extensions] :is(.ext-search,select.ext-action):focus {
+        background:white; outline:none; border-color:#438bfa; box-shadow:0 0 0 3px #157bff14;
+      }
+      [data-native-extensions=bindings] [data-flow] .flow-summary { border-radius:10px; padding-inline:10px; margin-inline:0 }
+      [data-native-extensions=bindings] [data-flow] .flow-summary:is(:hover,:focus-within,:has([aria-expanded=true])) { background:#f4f9ff }
+      [data-native-extensions=bindings] [data-flow] .flow-form { background:#f0f6ff; border:1px solid #deebff }
+      @container extensions (max-width:800px) {
+        [data-native-extensions=mcp] .ext-box .ext-art { width:102px; margin-right:0 }
+        [data-native-extensions=skill] .ext-box > .ext-art { width:114px; margin-top:-10px }
+      }
+      @container extensions (max-width:685px) {
+        [data-native-extensions]:is([data-native-extensions=mcp],[data-native-extensions=skill]) .ext-box .ext-art { display:none }
+        [data-native-extensions=mcp] .ext-box:has(.ext-art) { --ext-cover:linear-gradient(#edf7ff,white 72%) }
+      }
+      @media (prefers-reduced-motion:no-preference) {
+        :root:not([data-pangea-motion=quiet]) [data-native-extensions] {
+          & .ext-art g { transition:translate .48s var(--pg-settle,ease-out) }
+          & .ext-box:is(:hover,:focus-within) .ext-art-front { translate:0 -8px }
+          & .ext-box:is(:hover,:focus-within) .ext-art-middle { translate:0 -3px }
+          & .ext-box:is(:hover,:focus-within) .ext-art-left { translate:8px 0 }
+          & .ext-box:is(:hover,:focus-within) .ext-art-right { translate:-8px 0 }
+          & .ext-box, & .flow-form, & .ext-no-results, & [data-custom-server-page] { animation:pg-settle .29s var(--pg-settle,ease-out) backwards }
+          & :is(.ext-action,.ext-search,.ext-item,.flow-summary,.ext-stack button) {
+            transition:color .16s,background-color .16s,border-color .2s,box-shadow .22s,scale .22s,translate .26s var(--pg-settle,ease-out);
+          }
+          & :is(.ext-action,.ext-stack button,.ext-chooser):active:not(:disabled) { scale:.976 }
+          & .ext-action svg { transition:translate .28s ease-out,rotate .5s var(--pg-spring,ease-out); transform-origin:center }
+          & [data-ext-action=refresh]:hover:enabled svg { rotate:200deg }
+          & [data-ext-action=back]:hover:enabled svg { translate:-3px 0 }
+          & .ext-chooser:hover svg { translate:0 -1px; rotate:-8deg }
+        }
+      }
     `
     const bar = (...children) => h('div', { className: 'ext-bar' }, ...children)
     const stack = (...children) => h('div', { className: 'ext-stack' }, ...children)
@@ -526,6 +603,54 @@ window.__ModuleLoader__.load({
           view.ssh && h(SshPanel,{selection:view.ssh,refresh,pending,revision:view})))
     }
 
+    // Product-owned artwork stays outside the native connector fields.
+    function extensionArt(skills) {
+      const path = (d, fill, stroke = 'none') => h('path',{d,fill,stroke})
+      const trace = (d,stroke) => path(d,'none',stroke)
+      const tile = (x,y,ink,light) => h('g',{transform:`translate(${x} ${y})`},
+        path('M0 0 25 -14 50 0V6L25 20 0 6Z',ink),
+        path('M25 14 50 0V6L25 20Z','#0d5acf'),
+        path('M0 0 25 -14 50 0 25 14Z',light,'#fff'))
+      const point = (cx,cy,r=2.5) => h('circle',{cx,cy,r,fill:'#fff',stroke:'#74b2ff'})
+      return h('svg',{className:'ext-art',viewBox:'0 0 180 94',fill:'none',width:160,height:84,'aria-hidden':true,strokeWidth:1.4,strokeLinejoin:'round',strokeLinecap:'round'},
+        h('path',{d:'M7 55H27L42 40H57M175 39H150L134 55H120M24 23H54L70 38M127 65H139L149 76H167',stroke:'#8abaff',opacity:.57}),
+        point(7,55),point(175,39),point(24,23),point(167,76),
+        h('ellipse',{cx:90,cy:67,rx:54,ry:12,fill:'#2d7ee9',opacity:.09}),
+        skills ? h('g',null,
+          tile(63,56,'#2688ff','#86c8ff'),
+          h('g',{className:'ext-art-middle'},tile(63,46,'#4da9ff','#e2f5ff')),
+          h('g',{className:'ext-art-front'},
+            tile(63,36,'#7ebfff','#f9fdff'),
+            path('M88 26Q89 33 100 35Q89 36 88 43Q86 36 76 35Q86 33 88 26','#207eff'),
+            path('M121 10Q122 21 132 22Q122 24 121 34Q119 24 109 22Q119 21 121 10','#ffb451','#fff'),
+            trace('M57 21v8m-4-4h8','#449cf7')))
+        : h('g',null,
+          h('path',{d:'M75 45H106',stroke:'#4ea3fe',strokeDasharray:'3 4'}),
+          h('g',{className:'ext-art-left'},
+            path('M38 38 56 28 78 40V57L60 67 38 55Z','#237cef'),
+            path('M38 38 56 28 78 40 60 50Z','#f5fcff','#fff'),
+            path('M60 50 78 40V57L60 67Z','#0a58c8'),
+            h('path',{d:'M65 54l14 8m-6-13 14 8',stroke:'#a5d6ff',strokeWidth:4}),
+            trace('M65 53l14 8m-6-13 14 8','#fafcff')),
+          h('g',{className:'ext-art-right'},
+            path('M102 37 120 27 143 40V57L125 67 102 54Z','#1797af'),
+            path('M102 37 120 27 143 40 125 50Z','#eaffff','#fff'),
+            path('M102 37 125 50V67L102 54Z','#43c9c1'),
+            trace('M109 46v7m8-2.5v7','#fff'),
+            trace('M127 39l-4 2-6-3 4-2','#22a59e'))))
+    }
+    function extensionGlyph(kind) {
+      const paths = {
+        refresh:'M20 10a8 8 0 1 0-2 7M20 4v6h-6',
+        back:'M20 12H4m7-7-7 7 7 7',
+        folder:'M3 18V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
+        zip:'M5 3h14v18H5ZM11 3v2m2 1v2m-2 1v2m2 1v2m-3 3h4',
+        md:'M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h4',
+        clear:'m6 6 12 12M18 6 6 18',
+      }
+      return Object.hasOwn(paths,kind) && h('svg',{width:16,height:16,viewBox:'0 0 24 24',stroke:'currentColor',fill:'none',strokeWidth:1.75,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true},h('path',{d:paths[kind]}))
+    }
+
     function Catalog({ kind, renderFactorySlot, centralized }) {
       const skills = kind === 'skill'
       const [view, setView] = useState({ entries: [] })
@@ -599,9 +724,9 @@ window.__ModuleLoader__.load({
       }, [view, skills, pending, refresh])
       const button = (action, label, onClick, disabled = false) => h('button', {
         type: 'button', 'data-ext-action': action, className: 'ext-action', disabled: pending || disabled, onClick
-      }, label)
+      }, extensionGlyph(action), label)
       function choose(mode, label) {
-        return h('label', {className:'ext-action ext-chooser','data-ext-action':mode}, label,
+        return h('label', {className:'ext-action ext-chooser','data-ext-action':mode}, extensionGlyph(mode), label,
           h('input', {type:'file', disabled:pending, 'aria-label':label,
             ...(mode === 'folder' ? {webkitdirectory:'',multiple:true} : {accept:mode === 'md' ? '.md' : '.zip'}),
             onChange:e=>{
@@ -666,14 +791,16 @@ window.__ModuleLoader__.load({
       const needle = skills && query.trim().toLowerCase()
       const matching = needle ? entries.filter(({ name, description, source }) =>
         [name, source, description, builtins.get(name)].some(text => typeof text === 'string' && text.toLowerCase().includes(needle))) : entries
-      const catalogRows = h('div', { style:{ marginTop:16 } }, ...matching.map(row),
-        needle && !matching.length && info('没有匹配的技能，请换个关键词。'))
+      const catalogRows = h('div', { className:'ext-rows' }, ...matching.map(row),
+        needle && !matching.length && h('div',{className:'ext-no-results'},
+          info('没有匹配的技能。'), button('clear','清除筛选',()=>setQuery(''))),
+        skills && !entries.length && !needle && info('还没有安装技能。可在上方选择文件夹、ZIP 或 Markdown 文件。'))
       const servers = server.kind === 'list'
       const unavailable = h('p', { role:'status' }, '正在连接 MCP 管理服务…')
       const failure = view.unavailable?.[kind]
       const ready = view.revision !== undefined && !failure
       const connector = !skills && ready && card(
-        bar(servers && title('服务器', '连接本地命令或远程服务，为会话添加工具。'),
+        bar(servers && extensionArt(false),servers && title('服务器', '连接本地命令或远程服务，为会话添加工具。'),
           servers ? stack(
             renderFactorySlot('pangea.mcp.import', {}),
             renderFactorySlot('pangea.mcp.add', { setView:setServer })) : button('back', '返回服务器列表', () => setServer({ kind:'list' }))),
@@ -689,7 +816,8 @@ window.__ModuleLoader__.load({
           skills ? '正在读取已安装的技能…' : '正在读取 MCP 服务器…',
           h('i', { 'aria-hidden':true }), h('i', { 'aria-hidden':true })),
         skills && ready ? card(
-          title('安装技能', '带脚本的技能请选择文件夹或 ZIP。选择上级目录可批量安装，单独选择 Markdown 仅导入说明文件。'),
+          extensionArt(true),
+          title('安装技能', '选择文件夹或 ZIP 安装完整技能。选择上级目录可批量安装，单独选择 Markdown 只导入说明。'),
           h('div', { className:'ext-choose' },
             choose('folder','选择文件夹'), choose('zip','选择 ZIP'), choose('md','单文件技能'),
             !conflicts && button('install', pending && selection ? '处理中…' : '安装技能', () => install(), !selection)),
@@ -712,8 +840,10 @@ window.__ModuleLoader__.load({
         !centralized && !skills && servers && view.ssh && h(SshPanel,{selection:view.ssh,pending,refresh,revision:view}),
         skills && ready ? card(bar(
           title('已安装技能', '启用的单文件技能和已注册的目录包可供分析和真机核验按需使用。会话中输入 / 可调用单文件技能。'),
-          h('input', { type:'search', className:'ext-search', 'aria-label':'搜索技能', placeholder:'搜索技能名称或说明',
-            value:query, onChange:event=>setQuery(event.target.value) })), catalogRows) :
+          h('div', { className:'ext-skill-filter' },
+            h('span', { role:'status' },needle ? matching.length+' / '+entries.length+' 项' : '共 '+entries.length+' 项'),
+            h('input', { type:'search', className:'ext-search', 'aria-label':'搜索技能', placeholder:'搜索技能名称或说明',
+            value:query, onChange:event=>setQuery(event.target.value) }))), catalogRows) :
           servers && entries.length > 0 && card(title(centralized ? '服务状态' : '分析服务', centralized ? '可在设置中的「流程绑定」为各分析场景选择服务。' : '新分析自动使用已连接且支持转发的服务。默认可选，设为必需后，服务不可用会阻止分析启动。已有任务保留原选择。'), catalogRows))
     }
     exports.inject = ['slots', 'pangea']

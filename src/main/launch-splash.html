@@ -27,10 +27,12 @@
  #waiting{display:none;position:absolute;bottom:12px;left:50%;transform:translateX(-50%);border-radius:16px;
    padding:5px 13px;color:#103566;background:#f5f8fcf2;font-size:12px}
  body[data-mode="launch"].waiting #waiting{display:block}
+ body[data-motion="quiet"] video { display:none }
+ body[data-motion="quiet"] #track.pending #bar { animation:none; margin:auto }
  @media(prefers-reduced-motion:reduce){video{display:none} #track.pending #bar{animation:none;margin:auto}}
 </style>
 </head>
-<body data-mode="__MODE__">
+<body data-mode="__MODE__" data-motion="__MOTION__">
 <main>
   <div id="art" role="img" aria-label="PANGEA · 万家灯火">
     <video aria-hidden="true" muted playsinline preload="auto" tabindex="-1" disablepictureinpicture disableremoteplayback poster="__POSTER__" src="__CLIP__"></video>
@@ -56,7 +58,7 @@ function play() {
       clip.pause()
       resolve()
     }
-    if (reduce.matches || clip.error) return finish()
+    if (document.body.dataset.motion === 'quiet' || reduce.matches || clip.error) return finish()
     clip.addEventListener('error', finish, {once:true})
     clip.addEventListener('ended', finish, {once:true})
     clip.muted = true

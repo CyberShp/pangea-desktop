@@ -216,3 +216,23 @@ test('the launch page keeps a still city on media failure or reduced motion and 
     }finally{window.happyDOM.close()}
   }
 })
+
+test('application motion preference suppresses launch and update films on a standard-motion system',async()=>{
+  for (const mode of ['launch','update']) {
+    const page=decodeURIComponent(motionURL(html.replace('__MOTION__','quiet'),mode).split(',')[1])
+    const window=new Window({settings:{disableJavaScriptEvaluation:true}})
+    try {
+      const {document}=window
+      document.write(page)
+      const clip=document.querySelector('video')
+      let plays=0
+      clip.play=async()=>{plays++}
+      runInNewContext(document.querySelector('script').textContent,{
+        document,window,performance,devicePixelRatio:1,setTimeout(){},matchMedia:()=>({matches:false})
+      })
+      if(mode==='launch')await window.playLaunch()
+      assert.equal(plays,0)
+      assert.equal(clip.hidden,true)
+    } finally { window.happyDOM.close() }
+  }
+})

@@ -32,15 +32,44 @@ module.exports=async ({web,home,step,sleep,until,errors})=>{
   await screenshot('report-panel')
   assert.match(details,/TLS recovery fixture/i)
   assert.match(details,/固定恢复 fixture/)
+  // Recent reports opens the saved report directly. Also exercise the
+  // roundtrip via the task overview before inspecting the underlying HTML.
+  const report = "document.querySelector('[data-pangea-page=analysis] .b03-report-layout')"
+  const visibleReport = () => js(`!!${report}?.getClientRects().length`)
+  await until(visibleReport)
+  const direct = await js(`${report}.innerText`)
+  assert.match(direct,/固定恢复 fixture/)
+  assert.match(direct,/未进行模型审核/)
+  assert.match(direct,/report\.html/)
+  assert.match(direct,/report\.md/)
+  step('task-overview')
+  await press("document.querySelector('[data-pangea-page=analysis] .pangea-back-button[aria-label=返回任务概览]')")
+  await until(async()=>!(await visibleReport()))
+  await screenshot('restored-overview')
   step('report-file')
   await press("[...document.querySelectorAll('[data-pangea-page=analysis] button')].find(b=>b.innerText.trim()==='查看分析报告')")
+  await until(visibleReport)
   await sleep(2200)
   await screenshot('report-open')
-  const opened = await js("document.body.innerText.slice(-620)")
+  const opened = await js(`${report}.innerText`)
   assert.deepEqual(errors,[])
   assert.match(opened,/固定恢复 fixture/)
   assert.match(opened,/未进行模型审核/)
   assert.match(opened,/report\.html/)
   assert.match(opened,/report\.md/)
-  return {restored:true,reportVisible:true,reviewed:false}
+  step('saved-html')
+  const open = "document.querySelector('[data-pangea-page=analysis] .b03-report-page-action')"
+  await press(open)
+  const article = "document.querySelector('dialog.pangea-report-reader[open] article:not([hidden])')"
+  await until(()=>js(`!!${article}?.getClientRects().length`))
+  const text = await js(`${article}.innerText`)
+  assert.match(text,/固定恢复 fixture/)
+  assert.match(text,/未执行模型审核/)
+  await screenshot('report-html')
+  step('close-reader')
+  await press("document.querySelector('dialog.pangea-report-reader[open] > header button.btn')")
+  await until(()=>js(`!document.querySelector('dialog.pangea-report-reader[open]') && document.activeElement===${open}`))
+  assert.equal(await visibleReport(),true)
+  assert.deepEqual(errors,[])
+  return {restored:true,reportVisible:true,reviewed:false,htmlOpened:true,focusRestored:true}
 }

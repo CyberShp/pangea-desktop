@@ -7,6 +7,15 @@ if (process.isMainFrame && window.location.origin === expected && /^http:\/\/127
   // rc.4 compiles its product name into DocumentTitle. Keep the native session
   // prefix and localize just the title in this isolated product window.
   if (process.argv.includes('--pangea-product')) {
+    const display = process.argv.find(arg=>arg.startsWith('--pangea-motion='))
+    if (display) contextBridge.exposeInMainWorld('__PANGEA_DISPLAY__', {
+      reduced: display === '--pangea-motion=quiet',
+      favorites: (scope: string) => ipcRenderer.invoke('pangea:read-favorites',scope),
+      saveFavorites: (scope: string, ids: string[]) => navigator.userActivation.isActive
+        ? ipcRenderer.invoke('pangea:save-favorites',scope,ids) : Promise.resolve(false),
+      reduceMotion: (value: boolean) => navigator.userActivation.isActive
+        ? ipcRenderer.invoke('pangea:reduce-motion',value) : Promise.resolve(false),
+    })
     // Only the installed product receives this instance's managed work directory.
     // The current chat may have been opened in an unrelated external project.
     const work = process.argv.find(arg=>arg.startsWith('--pangea-workbench='))?.split('=')[1]

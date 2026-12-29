@@ -13,6 +13,7 @@ import { createRequire } from 'node:module'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { maintenanceDialog, queueImport, type MaintenanceRequest } from './maintenance-dialog'
 import { openBuildDirectory, openBuildLink } from './build-link'
+import { displayPreferences } from './display-preferences'
 import { selectNativeInput } from './native-input'
 import { showPrecisionDialog } from './runtime/precision-dialog'
 import { installUpdateController, validUpdateAction } from './installed-update-menu'
@@ -40,10 +41,11 @@ if(check) app.dock?.hide()
 let win: BrowserWindow
 let splash: BrowserWindow | undefined
 let opening: Promise<void> | undefined
+const savedDisplay = check ? null : displayPreferences(app.getPath('userData'))
 
 // Inline only the active film. The Windows distribution ships a single main bundle.
-function motionPage(launch: boolean) {
-  return splashHtml.replace('__CITY__', city).replace('__POSTER__', launch ? chip : city)
+function motionPage(launch: boolean, reduced = false) {
+  return splashHtml.replace('__MOTION__', reduced ? 'quiet' : 'full').replace('__CITY__', city).replace('__POSTER__', launch ? chip : city)
     .replace('__CLIP__', launch ? launchClip : updateClip)
 }
 let step='ready'
@@ -61,7 +63,7 @@ async function showSplash() {
   splash = motionWindow()
   const current = splash
   // Keep the host handshake and the hidden workbench loading in parallel.
-  opening = playOpening(current, motionPage(true), () => {
+  opening = playOpening(current, motionPage(true, (await savedDisplay)?.reduced), () => {
     if (splash === current) raiseWindowWithoutStealingFocus(current, process.platform, () => app.isActive())
   })
 }
@@ -71,9 +73,11 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
   const {origin} = new URL(entry)
   if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw Error()
   step='window'
-  win = new BrowserWindow({title:'PANGEA · 测试工作台',show:false,width:1320,height:900,backgroundColor:'#f3f4f6',webPreferences:{
+  const display = product ? await savedDisplay : null
+  win = new BrowserWindow({title:'PANGEA · 测试工作台',show:false,width:1320,height:900,backgroundColor:'#f1f6fc',webPreferences:{
     preload:join(nativeRoot,'out','preload','index.cjs'), contextIsolation:true, nodeIntegration:false,sandbox:true,
     partition:'pangea-isolated',backgroundThrottling:false,additionalArguments:[
+      ...(display ? [display.reduced ? '--pangea-motion=quiet' : '--pangea-motion=full'] : []),
       '--pangea-origin='+origin, ...(picker==='native'?['--pangea-native-picker']:[]), ...(product?['--pangea-product',
         '--pangea-workbench='+encodeURIComponent(join(home,'work'))]:[]),
     ],
@@ -84,6 +88,16 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
     win.setTitle(title.replace(/DeepSeek Harness$/i,'PANGEA') || 'PANGEA')
   })
   const web=win.webContents
+  if (display) {
+    const trusted = (event: IpcMainInvokeEvent) => event.sender===web && event.senderFrame===web.mainFrame &&
+      new URL(web.mainFrame.url).origin===origin
+    ipcMain.handle('pangea:read-favorites', (event, scope: unknown) =>
+      trusted(event) ? display.favorites(scope) : null)
+    ipcMain.handle('pangea:save-favorites', (event, scope: unknown, ids: unknown) =>
+      trusted(event) && display.setFavorites(scope, ids))
+    ipcMain.handle('pangea:reduce-motion', (event, value: unknown) =>
+      trusted(event) && display.setReduced(value))
+  }
   let chatPending = !!chat && product
   ipcMain.handle('pangea:initial-chat', event=>{
     if (!chatPending || event.sender !== web || event.senderFrame !== web.mainFrame ||
@@ -246,7 +260,7 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
       selecting = true
       try { await queueImport(win,home) } finally { selecting = false }
     })
-    const update = installUpdateController(win,nativeRoot,home,()=>updateView(win,motionPage(false)))
+    const update = installUpdateController(win,nativeRoot,home,()=>updateView(win,motionPage(false, display?.reduced)))
     if (update) ipcMain.handle('pangea:check-installed', (event,action,url) => {
       if (event.sender!==web || event.senderFrame!==web.mainFrame ||
           new URL(web.mainFrame.url).origin!==origin || !validUpdateAction(action,url)) return
