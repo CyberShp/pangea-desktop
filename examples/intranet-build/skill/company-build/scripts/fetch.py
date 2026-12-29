@@ -8,7 +8,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from backend import IDENTITY, MAX_BYTES, Rejected, check, dispatch
+from backend import IDENTITY, MAX_BYTES, Rejected, check, dispatch, state_dir
 
 
 def fetch(root, target, data):
@@ -21,7 +21,7 @@ def fetch(root, target, data):
     item, = dispatch(root, "artifacts", job)["artifacts"]
     check(all(item[key] == data[key] for key in item), "ARTIFACT_CHANGED")
     source = root / item["artifact_ref"]
-    check(target.is_absolute() and target.suffix == ".part" and
+    check(target.is_absolute() and target.suffix == ".part" and target.is_file() and
           target.resolve(strict=True) == target, "INVALID_FETCH_TARGET")
     before = target.lstat()
     check(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and
@@ -50,8 +50,8 @@ if __name__ == "__main__":
     try:
         raw = sys.stdin.buffer.read(MAX_BYTES + 1)
         check(len(raw) <= MAX_BYTES)
-        receipt = fetch(Path(os.environ["PANGEA_BUILD_STATE_DIR"]),
-                        Path(os.environ["PANGEA_FETCH_TARGET"]), json.loads(raw.decode("utf-8")))
+        receipt = fetch(state_dir(), Path(os.environ.get("PANGEA_FETCH_TARGET", "")),
+                        json.loads(raw.decode("utf-8")))
     except Rejected as exc:
         sys.exit(str(exc))
     except OSError as exc:

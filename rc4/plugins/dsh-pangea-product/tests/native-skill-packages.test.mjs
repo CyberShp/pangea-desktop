@@ -132,6 +132,20 @@ try {
   assert.equal((await buildProvider()).id,buildBefore.id)
   await request({action:'install-build',zip:archive},409)
   await request({action:'delete',id:firstBuild.id})
+  const config = Buffer.from(JSON.stringify({main_package:{include:['*.zip'],exclude:['*symbols*']}}))
+  const configured = {...payload,'company-build/platform.json':config,
+    'company-build/host-requirements.md':Buffer.from('# Host requirements')}
+  for (const extra of [
+    {'company-build/scripts/platform.json':config},
+    {'company-build/platform.json':Buffer.from('[]')},
+    {'company-build/platform.json':Buffer.from('invalid')},
+  ]) await request({action:'install-build',zip:b64(zipSync({...configured,...extra}))},400)
+  const withConfig = row(await request({action:'install-build',zip:b64(zipSync(configured))}),'company-build')
+  const provider = await buildProvider()
+  assert.equal(await readFile(join(builder,'host-requirements.md'),'utf8'),'# Host requirements')
+  assert.notEqual(provider.id,buildBefore.id)
+  assert.deepEqual(provider.main_package,{include:'array',exclude:'array'})
+  await request({action:'delete',id:withConfig.id})
   delete payload['company-build/scripts/fetch.py']
   const legacyFiles = Object.entries(payload).map(([path,data]) => ({path, data:b64(data)}))
   await request({action:'install-build',files:legacyFiles})

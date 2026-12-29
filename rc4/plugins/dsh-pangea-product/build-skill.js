@@ -13,12 +13,69 @@ const check = ok => { if (!ok) throw new Error('构建技能不可用。') }
 const maxBytes = 256 * 1024
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const fetchEntry = 'scripts/fetch.py'
-export const fetchErrors = {
-  ADAPTER_NOT_CONFIGURED: '取包脚本尚未接通制品服务。',
+const platformPaths = ['platform.json', 'scripts/platform.json']
+export const buildErrors = {
+  ADAPTER_NOT_CONFIGURED: '请先配置构建服务。',
+  INVALID_STATE_DIR: '构建状态目录不可用，请检查工作台数据目录。',
+  PLATFORM_NETWORK: '构建平台网络异常，可继续原有请求。',
+  ARTIFACT_QUERY_FAILED: '查询构建产物失败，可重试。',
+  CHECKOUT_QUERY_FAILED: '查询检出记录失败，可重试。',
+  FETCH_NETWORK: '下载连接中断，可继续取包。',
+  BUILD_NOT_BOUND: '未绑定构建服务。',
+  BUILD_BINDING_MISMATCH: '构建服务或主包规则与原请求不一致。',
+  REQUEST_CONFLICT: '请求编号已用于其他构建输入，请核对原始请求。',
+  ARTIFACT_AMBIGUOUS: '未能唯一确定主包，请核对匹配规则。',
+  CHECKOUT_MISMATCH: '实际检出记录与构建请求不一致。',
   ARTIFACT_CHANGED: '远端制品发生变化，请核对原始构建。',
   ARTIFACT_EXPIRED: '远端制品已过期，请核对制品保留期。',
+  BUILD_TIMEOUT: '构建服务响应超时，可继续原有请求。',
+}
+export const fetchErrors = {
+  ...buildErrors,
+  INVALID_FETCH_TARGET: '取包临时文件或长度无效。',
+  RANGE_NOT_SUPPORTED: '服务不支持从当前进度续传。',
   RANGE_UNSUPPORTED: '服务不支持从当前进度续传。',
   ENOSPC: '取包目录空间不足。',
+}
+export const buildFailure = code => Object.assign(new Error(buildErrors[code]), { code })
+
+// Only expose the field types to the binding editor. All other platform
+// settings stay in the captured package, including when no override is used.
+function platformConfig(files) {
+  const paths = platformPaths.filter(path => files.has(path))
+  if (!paths.length) return
+  check(paths.length === 1)
+  const [path] = paths
+  const bytes = files.get(path)
+  check(bytes.length <= maxBytes)
+  const data = JSON.parse(new TextDecoder('utf-8', { fatal:true }).decode(bytes))
+  check(data && typeof data === 'object' && !Array.isArray(data))
+  const rule = data.main_package
+  if (rule == null) return { path, data }
+  const shape = {}
+  for (const key of ['include', 'exclude']) {
+    const value = rule[key] ?? (key === 'exclude' ? rule.include : undefined)
+    if (typeof value === 'string') shape[key] = 'string'
+    else if (Array.isArray(value) && value.every(item => typeof item === 'string')) shape[key] = 'array'
+    else return { path, data } // Leave unknown platform syntax to the adapter.
+  }
+  return { path, data, shape }
+}
+
+function overridePlatform(platform, rule) {
+  const mismatch = () => { throw buildFailure('BUILD_BINDING_MISMATCH') }
+  if (!platform?.shape || !['debug','hitest','product','asan'].includes(rule.variant)) mismatch()
+  const main = { ...platform.data.main_package }
+  for (const key of ['include', 'exclude']) {
+    const values = rule[key]
+    if (!Array.isArray(values) || (key === 'include' && !values.length) ||
+        values.some(value => typeof value !== 'string' || !value.trim() || value.includes('\0'))) mismatch()
+    if (platform.shape[key] === 'string' && values.length > 1) mismatch()
+    main[key] = platform.shape[key] === 'string' ? values[0] ?? '' : values
+  }
+  const raw = Buffer.from(JSON.stringify({ ...platform.data, main_package: main }))
+  if (raw.length > maxBytes) mismatch()
+  return raw
 }
 
 async function directory(path, create = false) {
@@ -62,17 +119,19 @@ export function buildDeclaration(name, raw, files) {
   const declared = manifest.actions
   const tools = actions.filter(action => action !== 'cancel' || Object.hasOwn(declared, action))
   check(Object.keys(declared).length === tools.length && tools.every(k => typeof declared[k] === 'string'))
-  check(files.size <= 64)
+  const platform = platformConfig(files)
+  check(files.size <= (platform ? 65 : 64))
   let total = 0
   for (const [path, bytes] of files) {
+    if (path === platform?.path) continue
     check(path.startsWith('scripts/') && script.test(path.slice(8)) && bytes.length <= maxBytes)
     total += bytes.length
     check(total <= 2 * 1024 * 1024)
   }
   // Exact keys only, never a command, a different package or a path supplied
   // by the browser, model or workspace.
-  check(tools.every(action => files.has(declared[action])))
-  return { declared, tools, fetch: files.has(fetchEntry) && !Object.values(declared).includes(fetchEntry) }
+  check(tools.every(action => files.has(declared[action]) && declared[action] !== platform?.path))
+  return { declared, tools, platform, fetch: files.has(fetchEntry) && !Object.values(declared).includes(fetchEntry) }
 }
 
 async function readBundle(ctx, home, skill, signal) {
@@ -89,20 +148,22 @@ async function readBundle(ctx, home, skill, signal) {
   const files = new Map()
   let total = 0
   const names = await readdir(scripts)
-  check(names.length <= 64)
+  check(names.length <= 65)
   for (const file of names.sort()) {
     signal.throwIfAborted()
-    check(script.test(file))
+    check(script.test(file) || file === 'platform.json')
     const bytes = await capture(join(scripts, file))
-    total += bytes.length
+    if (file !== 'platform.json') total += bytes.length
     check(total <= 2 * 1024 * 1024)
     files.set('scripts/' + file, bytes)
   }
-  const { declared, tools, fetch } = buildDeclaration(name, raw, files)
+  if ((await readdir(root)).includes('platform.json')) files.set('platform.json', await capture(join(root, 'platform.json')))
+  const { declared, tools, fetch, platform } = buildDeclaration(name, raw, files)
   const id = digest(JSON.stringify(['build-skill-v1', root, digest(raw), digest(body),
     [...files].map(([key, bytes]) => [key, digest(bytes)])]))
   check(loaded.invocation?.userInvocable === true)
-  return { descriptor: { id, name, kind: 'skill', tools, ...(fetch && { fetch: true }), modelInvocable: loaded.invocation.modelInvocable === true }, home, files, declared,
+  return { descriptor: { id, name, kind: 'skill', tools, ...(fetch && { fetch: true }),
+    ...(platform?.shape && { main_package: platform.shape }), modelInvocable: loaded.invocation.modelInvocable === true }, home, files, declared, platform,
     modelInvocable: loaded.invocation.modelInvocable === true }
 }
 
@@ -165,7 +226,7 @@ function runPython(entry, cwd, state, payload, signal, target) {
         bytes += chunk.length
         if (bytes > maxBytes) stop()
         else if (pipe === child.stdout) chunks.push(chunk)
-        else if (target) diagnostics.push(chunk)
+        else diagnostics.push(chunk)
       })
       pipe.on('error', stop)
     }
@@ -173,9 +234,10 @@ function runPython(entry, cwd, state, payload, signal, target) {
     child.on('error', stop)
     child.once('close', code => {
       signal.removeEventListener('abort', stop)
-      if (target && !failed && !signal.aborted && code !== 0) {
+      if (!failed && !signal.aborted && code !== 0) {
         const reason = Buffer.concat(diagnostics).toString('utf8').trim()
-        if (Object.hasOwn(fetchErrors, reason)) return reject(Object.assign(new Error(fetchErrors[reason]), { code: reason }))
+        const messages = target ? fetchErrors : buildErrors
+        if (Object.hasOwn(messages, reason)) return reject(Object.assign(new Error(messages[reason]), { code: reason }))
       }
       if (failed || signal.aborted || code !== 0) return reject(new Error('构建技能执行失败。'))
       try { accept(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)))) }
@@ -187,18 +249,24 @@ function runPython(entry, cwd, state, payload, signal, target) {
 
 // Trusted, user-installed code with a narrow process environment. This is
 // not a sandbox for untrusted Python. State persists outside the fingerprinted files.
-export async function executeSkill(bundle, action, payload, signal, authorize, target) {
-  const { home, descriptor, files, declared } = bundle
+export async function executeSkill(bundle, action, payload, signal, authorize, { target, main_package } = {}) {
+  const { home, descriptor, files, declared, platform } = bundle
   const transfer = action === 'fetch'
   check(transfer ? descriptor.fetch && isAbsolute(target) : !target && descriptor.tools.includes(action))
-  const parent = await directory(join(home, 'pangea-build-state'), true)
-  const state = await directory(join(parent, descriptor.name), true)
+  const override = main_package && overridePlatform(platform, main_package)
+  let parent, state
+  try {
+    check(isAbsolute(home))
+    parent = await directory(join(home, 'pangea-build-state'), true)
+    state = await directory(join(parent, descriptor.name), true)
+  } catch { throw buildFailure('INVALID_STATE_DIR') }
   const cwd = await mkdtemp(join(parent, '.build-'))
   try {
     await directory(join(cwd, 'scripts'), true)
     for (const [file, bytes] of files) {
       signal.throwIfAborted()
-      await writeFile(join(cwd, file), bytes, { flag: 'wx', mode: 0o400 })
+      const body = override && file === platform.path ? override : bytes
+      await writeFile(join(cwd, file), body, { flag: 'wx', mode: 0o400 })
     }
     await authorize()
     return await runPython(join(cwd, transfer ? fetchEntry : declared[action]), cwd, state, payload, signal, target)

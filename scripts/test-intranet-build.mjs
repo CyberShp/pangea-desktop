@@ -38,11 +38,23 @@ if (!phase) {
     // Interrupt the first download at a known offset, after real bytes reach
     // disk and before Python returns a receipt. Modify only the fixture copy.
     const fixture = join(env.DSH_HOME, 'skills/company-build/scripts/fetch.py')
+    const platform = join(env.DSH_HOME,'skills/company-build/platform.json')
+    writeFileSync(platform, JSON.stringify({ main_package: { include:'*.zip', exclude:[] } }))
+    const ruleCheck = [
+      'import json, pathlib',
+      'rule = json.loads(pathlib.Path("platform.json").read_text(encoding="utf-8"))["main_package"]',
+      'assert rule == {"include":"*-hitest.zip","exclude":["*logs*"]}',
+      '',
+    ].join('\n')
+    for (const name of ['start','status','artifacts','cancel','fetch']) {
+      const path = join(env.DSH_HOME,'skills/company-build/scripts',name+'.py')
+      writeFileSync(path, ruleCheck + readFileSync(path,'utf8'))
+    }
     writeFileSync(fixture, readFileSync(fixture, 'utf8')
       .replace('end = min(total, offset + 8 * 1024 * 1024)',
-        "end = 7 if job['build_id'] == 'bundle-one' and not offset else total")
+        "end = (7 if not offset else 11 if offset == 7 else total) if job['build_id'] == 'bundle-one' else total")
       .replace('os.fsync(dst.fileno())',
-        "os.fsync(dst.fileno())\n        if end == 7:\n            import time\n            time.sleep(45)"))
+        "os.fsync(dst.fileno())\n        if end == 7:\n            import time\n            time.sleep(45)\n        if end == 11: sys.exit('FETCH_NETWORK')"))
     const date = new Date().toISOString()
     const put = (dir, name, value) => {
       mkdirSync(dir, { recursive: true })
@@ -104,6 +116,10 @@ if (!phase) {
       const { descriptor, revision } = await config(kind)
       const tools = Object.fromEntries(['start','status','artifacts','cancel'].map(k => [k, kind === 'mcp' ? 'build_' + k : k]))
       const binding = { provider_id: descriptor.id, tools, poll_seconds: 5, timeout_minutes: 5, allow_agent: false }
+      if (kind === 'skill') {
+        assert.deepEqual(descriptor.main_package,{include:'string',exclude:'array'})
+        binding.main_package = {variant:'hitest',include:['*-hitest.zip'],exclude:['*logs*']}
+      }
       assert.ok((await api({ action: 'pipeline-check', binding, revision })).compatible)
       return (await api({ action: 'pipeline-bind', binding, revision })).revision
     }
@@ -168,6 +184,10 @@ if (!phase) {
     } else if (phase === 'resume-download') {
       const [job] = await history()
       const downloaded = await waitForPackage(job,'ready')
+      assert.equal(downloaded.variant,'hitest')
+      assert.equal(downloaded.source,'auto')
+      const platform = join(env.DSH_HOME,'skills/company-build/platform.json')
+      assert.equal(JSON.parse(readFileSync(platform,'utf8')).main_package.include,'*.zip')
       const root = join(env.HOME,'artifacts')
       assert.equal((await api({view:'pipeline-packages'})).settings.root,root)
       const parts = relative(root,downloaded.path).split(sep)
@@ -234,7 +254,7 @@ if (!phase) {
       await api({ action:'pipeline-bind', revision:skill.revision, binding:{...skill.binding,allow_agent:true} })
       const skillScope = { ...scope, build_id:'bundle-skill-agent' }
       const newRoot = join(env.HOME, '测试 取包位置')
-      await api({action:'pipeline-packages-config',auto_fetch:false,directory:newRoot})
+      await api({action:'pipeline-packages-config',auto_fetch:false,directory:newRoot,fetch_timeout_minutes:17})
       const fromSkill = await execute('start', skillScope.build_id)
       assert.equal(fromSkill.value?.state, 'queued', fromSkill.error?.message)
       const [job] = (await api({view:'pipeline-jobs'},skillScope)).jobs
@@ -243,7 +263,22 @@ if (!phase) {
       const remote = await waitForPackage(job,'remote',skillScope)
       await api({action:'pipeline-package-fetch',id:remote.id},skillScope)
       const manual = await waitForPackage(job,'ready',skillScope)
-      assert.ok(manual.path.startsWith(newRoot + sep))
+      const {settings} = await api({view:'pipeline-packages'},skillScope)
+      assert.equal(settings.fetch_timeout_minutes,17)
+      assert.equal(settings.root,join(newRoot,'instances','workbench','artifacts'))
+      assert.equal(settings.inbox,join(newRoot,'inbox'))
+      assert.ok(manual.path.startsWith(settings.root + sep))
+      const archive = readFileSync(manual.path)
+      await api({action:'pipeline-package-delete',id:manual.id},skillScope)
+      await waitForPackage(job,'missing',skillScope)
+      writeFileSync(join(settings.inbox,'different-name.bin'),archive)
+      await api({action:'pipeline-package-scan'},skillScope)
+      const dropped = await waitForPackage(job,'ready',skillScope)
+      assert.equal(dropped.source,'manual')
+      assert.equal(dropped.path,manual.path)
+      assert.equal(dropped.package_sha256,manual.package_sha256)
+      assert.equal((await api({view:'pipeline-jobs'},skillScope)).jobs.length,1)
+      console.log('Inbox matched a renamed manual package by SHA-256 without another build')
       const old = (await api({view:'pipeline-packages',build_id:'bundle-one'})).packages[0]
       assert.equal(old.state,'ready')
       assert.ok(old.path.startsWith(join(env.HOME,'artifacts') + sep))

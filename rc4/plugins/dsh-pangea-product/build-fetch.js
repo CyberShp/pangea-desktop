@@ -2,6 +2,7 @@
 // Fetch is separate from the four short build calls and never exposed as a tool.
 import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { buildSkills, executeSkill, fetchErrors } from './build-skill.js'
 
 const ids = ['build_id','request_id','job_id','package_id','artifact_ref']
@@ -30,26 +31,29 @@ async function part(target) {
 }
 
 export async function fetchArtifact(ctx, guard, request, revoked) {
-  const { provider_id, input, signal: caller, target } = request || {}
+  const { provider_id, input, signal: caller, target, main_package, timeout_ms = 30 * 60000 } = request || {}
+  if (!Number.isInteger(timeout_ms) || timeout_ms < 60000 || timeout_ms > 1440 * 60000) throw failure('FETCH_RECEIPT')
   if (!exact(input,[...identity,'offset']) ||
       !ids.every(k => typeof input[k] === 'string' && /^[A-Za-z0-9_.+-]{1,120}$/.test(input[k]) &&
         !/^(sk-|token|password|secret|bearer)/i.test(input[k])) ||
       typeof input.package_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(input.package_sha256) ||
       !Number.isSafeInteger(input.offset) || input.offset < 0) throw failure('FETCH_RECEIPT')
   const frozen = { ...input }
-  const deadline = AbortSignal.timeout(30 * 60 * 1000)
+  const deadline = AbortSignal.timeout(timeout_ms)
   const signal = AbortSignal.any([deadline, revoked, ...(caller ? [caller] : [])])
   const authorize = async () => {
     signal.throwIfAborted()
     const rows = await guard.refresh()
     const row = rows.find(b => b.kind === 'skill' && b.provider_id === provider_id &&
-      b.tools.start === 'start' && b.tools.status === 'status' && b.tools.artifacts === 'artifacts')
+      b.tools.start === 'start' && b.tools.status === 'status' && b.tools.artifacts === 'artifacts' &&
+      isDeepStrictEqual(b.main_package, main_package))
     if (!row) throw failure('FETCH_BINDING')
-    return row.provider
+    return row
   }
   let stage = 'FETCH_BINDING'
   try {
-    const name = await authorize()
+    const binding = await authorize()
+    const name = binding.provider
     const bundle = (await buildSkills(ctx, signal, name)).find(({descriptor}) =>
       descriptor.id === provider_id && descriptor.name === name && descriptor.fetch === true)
     if (!bundle) throw failure('FETCH_BINDING')
@@ -63,7 +67,8 @@ export async function fetchArtifact(ctx, guard, request, revoked) {
     }
     // Wait for the process to close on abort before allowing a retry on the
     // same file. A Promise.race here would leave the previous writer alive.
-    const reply = await executeSkill(bundle, 'fetch', JSON.stringify(frozen), signal, prepare, target)
+    const reply = await executeSkill(bundle, 'fetch', JSON.stringify(frozen), signal, prepare,
+      { target, main_package: binding.main_package })
     stage = 'FETCH_BINDING'
     await authorize()
     stage = 'FETCH_TARGET'
@@ -88,10 +93,11 @@ export async function fetchArtifact(ctx, guard, request, revoked) {
       ...(reply.complete != null || total != null ? { complete } : {}) }
   } catch (error) {
     if (revoked.aborted) throw failure('FETCH_BINDING')
-    if (deadline.aborted || caller?.reason?.name === 'TimeoutError') throw failure('FETCH_TIMEOUT')
+    if (deadline.aborted || caller?.reason?.name === 'TimeoutError' || error?.name === 'TimeoutError') throw failure('FETCH_TIMEOUT')
     if (caller?.aborted) throw failure('FETCH_ABORTED')
     // Only explicitly recognized adapter diagnostics may cross this boundary.
-    if (stage === 'FETCH_FAILED' && Object.hasOwn(fetchErrors, error?.code)) throw failure(error.code)
+    if (error?.code === 'INVALID_STATE_DIR' || error?.code === 'BUILD_BINDING_MISMATCH' ||
+        (stage === 'FETCH_FAILED' && Object.hasOwn(fetchErrors, error?.code))) throw failure(error.code)
     throw failure(stage)
   }
 }

@@ -123,12 +123,18 @@ def dispatch(root, action, data):
         return simulate(db, root, action, data)
 
 
+def state_dir():
+    root = Path(os.environ.get("PANGEA_BUILD_STATE_DIR", ""))
+    check(root.is_absolute() and root.is_dir() and not root.is_symlink(), "INVALID_STATE_DIR")
+    return root
+
+
 def run_skill(action):
     try:
         raw = sys.stdin.buffer.read(MAX_BYTES + 1)
         check(len(raw) <= MAX_BYTES)
         payload = json.loads(raw.decode("utf-8"))
-        receipt = dispatch(Path(os.environ["PANGEA_BUILD_STATE_DIR"]), action, payload)
+        receipt = dispatch(state_dir(), action, payload)
         if action == "artifacts":
             # File names are optional display hints for the local Skill only.
             receipt["artifacts"][0]["file_name"] = "company-demo.zip"

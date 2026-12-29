@@ -121,6 +121,18 @@ class BuildAdapterTest(unittest.TestCase):
     def test_skill(self):
         self.lifecycle("skill")
 
+    def test_skill_requires_existing_state(self):
+        absent = self.root / "missing"
+        for path in ("", "relative", str(absent), str(SKILL / "SKILL.md")):
+            env = dict(os.environ, PANGEA_BUILD_STATE_DIR=path)
+            for action in (*ACTIONS, "fetch"):
+                result = subprocess.run([*PYTHON, SKILL / "scripts" / (action + ".py")], env=env,
+                                        input=line(INPUT), capture_output=True, encoding="utf-8", timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stderr.strip(), "INVALID_STATE_DIR")
+                self.assertEqual(result.stdout, "")
+        self.assertFalse(absent.exists())
+
     def test_skill_fetch(self):
         job = self.invoke("skill", "start", INPUT)
         job.pop("state")
@@ -148,6 +160,7 @@ class BuildAdapterTest(unittest.TestCase):
                                                              total_bytes=len(data), complete=True))
                 self.assertEqual(target.read_bytes(), data)
 
+        call(0, "INVALID_FETCH_TARGET")
         target.write_bytes(data[:7])
         call(0, "INVALID_FETCH_TARGET")
         call(7, "INVALID_REQUEST", target="ignored")

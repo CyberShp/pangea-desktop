@@ -62,6 +62,7 @@ try {
     const { state, ...ids } = await invoke('start', input)
     assert.equal(state, 'queued')
     assert.equal((await invoke('start', input)).job_id, ids.job_id)
+    await assert.rejects(invoke('start', { ...input, build_id:'BUILD-CONFLICT' }), { code: 'REQUEST_CONFLICT' })
     assert.equal((await invoke('status', ids)).state, 'running')
     assert.equal((await invoke('status', ids)).state, 'succeeded')
     const reply = await invoke('artifacts', ids)

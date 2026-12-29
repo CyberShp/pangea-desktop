@@ -1,6 +1,7 @@
+import { isDeepStrictEqual } from 'node:util'
 import { fingerprint, currentRows } from './analysis-extensions.js'
 import { mcpRows } from './native-extensions.js'
-import { buildSkills, executeSkill } from './build-skill.js'
+import { buildErrors, buildFailure, buildSkills, executeSkill } from './build-skill.js'
 import { fetchArtifact } from './build-fetch.js'
 
 const actions = new Set(['start', 'status', 'artifacts', 'cancel'])
@@ -20,7 +21,7 @@ async function bounded(signal, operation) {
   signal.throwIfAborted()
   let abort
   const cancelled = new Promise((_, reject) => {
-    abort = () => reject(new Error('构建接入已超时或取消。'))
+    abort = () => reject(signal.reason)
     signal.addEventListener('abort', abort, { once: true })
   })
   try { return await Promise.race([operation(), cancelled]) }
@@ -68,17 +69,18 @@ async function providers(ctx) {
   return [...skills, ...servers].map(item => item.descriptor)
 }
 
-async function invoke(ctx, guard, request) {
-  const { provider_id, tool, action, input, signal: caller } = request
-  const signal = AbortSignal.any([AbortSignal.timeout(30000), ...(caller ? [caller] : [])])
+async function invoke(ctx, guard, request, signal) {
+  const { provider_id, tool, action, input, main_package } = request
   check(actions.has(action) && typeof provider_id === 'string' && /^[a-f0-9]{64}$/.test(provider_id) &&
     typeof tool === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(tool))
   const agentStart = request.agent === true && action === 'start'
   const payload = json(input)
   const authorize = async () => {
     const rows = await bounded(signal, guard.refresh)
-    const match = rows.find(row => row.provider_id === provider_id && row.tools[action] === tool)
-    check(match && (!agentStart || match.allow_agent === true))
+    if (!rows.length) throw buildFailure('BUILD_NOT_BOUND')
+    const match = rows.find(row => row.provider_id === provider_id && row.tools[action] === tool &&
+      isDeepStrictEqual(row.main_package, main_package))
+    if (!match || (agentStart && match.allow_agent !== true)) throw buildFailure('BUILD_BINDING_MISMATCH')
     return match
   }
   const binding = await authorize()
@@ -87,9 +89,10 @@ async function invoke(ctx, guard, request) {
   let result
   if (binding.kind === 'skill') {
     const bundle = (await bounded(signal, () => buildSkills(ctx, signal, binding.provider))).find(matches)
-    check(bundle && tool === action && (!agentStart || bundle.modelInvocable))
-    result = await executeSkill(bundle, action, payload, signal, authorize)
+    if (!bundle || tool !== action || (agentStart && !bundle.modelInvocable)) throw buildFailure('BUILD_BINDING_MISMATCH')
+    result = await executeSkill(bundle, action, payload, signal, authorize, { main_package: binding.main_package })
   } else {
+    check(!main_package)
     const rows = await bounded(signal, () => mcpRows(ctx, signal))
     await authorize()
     const provider = mcpProviders(ctx, rows).find(matches)
@@ -126,8 +129,9 @@ export function installBuildProviders(ctx) {
       typeof row.provider === 'string' && object(row.tools)))
     bindings = structuredClone(rows)
     epoch++
-    for (const [controller, id] of transfers) {
-      if (!bindings.some(b => b.kind === 'skill' && b.provider_id === id)) controller.abort()
+    for (const [controller, current] of transfers) {
+      if (!bindings.some(b => b.kind === 'skill' && b.provider_id === current.provider_id &&
+          isDeepStrictEqual(b.main_package, current.main_package))) controller.abort()
     }
     const names = new Set(rows.filter(row => row.kind === 'mcp').flatMap(row =>
       Object.values(row.tools).map(tool => 'mcp__' + row.provider + '__' + tool)))
@@ -165,14 +169,21 @@ export function installBuildProviders(ctx) {
   ctx.on('pangea/build-providers', () => providers(ctx))
   ctx.on('pangea/build-fetch', async request => {
     const controller = new AbortController()
-    transfers.set(controller, request?.provider_id)
+    transfers.set(controller, { provider_id: request?.provider_id, main_package: request?.main_package })
     try { return await fetchArtifact(ctx, guard, request, controller.signal) }
     finally { transfers.delete(controller) }
   })
   ctx.on('pangea/build-invoke', async request => {
-    try { return await invoke(ctx, guard, request) }
-    catch {
-      // No stdout, stderr, SDK diagnostics, URLs or credential references.
+    const signal = AbortSignal.any([AbortSignal.timeout(30000), ...(request?.signal ? [request.signal] : [])])
+    try { return await invoke(ctx, guard, request, signal) }
+    catch (error) {
+      // Reconstruct fixed errors here. Never pass through an SDK error,
+      // subprocess stderr, URL or other arbitrary diagnostic.
+      if (signal.reason?.name === 'TimeoutError' || error?.name === 'TimeoutError' || error?.code === 'MCP_TIMEOUT')
+        throw buildFailure('BUILD_TIMEOUT')
+      // DSH wraps MCP isError replies in an exception with the text as message.
+      const code = error?.code === 'MCP_TOOL_ERROR' ? error.message : error?.code
+      if (typeof code === 'string' && Object.hasOwn(buildErrors, code)) throw buildFailure(code)
       throw new Error('构建接入未返回有效回执，请核对配置及平台状态。')
     }
   })

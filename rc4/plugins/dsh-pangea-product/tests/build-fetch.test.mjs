@@ -47,18 +47,96 @@ async function fixture(t) {
     serial:async name=>{ assert.equal(name,'pangea/build-guard'); return binding ? [binding] : [] },
   }
   installBuildProviders(ctx)
-  const bind = async code => {
+  const discover = () => buildSkills(ctx,AbortSignal.timeout(2000))
+  const bind = async (code, main_package) => {
     await writeFile(script,prelude + code)
     await writeFile(target,'abc')
-    const [{descriptor}] = await buildSkills(ctx,AbortSignal.timeout(2000))
+    const [{descriptor}] = await discover()
     assert.equal(descriptor.fetch,true)
     assert.deepEqual(descriptor.tools,['start','status','artifacts','cancel'])
-    binding = { kind:'skill', provider_id:descriptor.id, provider:descriptor.name,
+    binding = { kind:'skill', provider_id:descriptor.id, provider:descriptor.name, main_package,
       tools:Object.fromEntries(descriptor.tools.map(name=>[name,name])) }
+    return descriptor
   }
   const run = opts=>handlers.get('pangea/build-fetch')({provider_id:binding.provider_id,input,target,...opts})
-  return {target, run, bind, script, revoke:()=>handlers.get('pangea/build-guard-changed')([])}
+  const invoke = opts=>handlers.get('pangea/build-invoke')({provider_id:binding.provider_id,action:'start',tool:'start',input:{},...opts})
+  return {home, dir, target, run, invoke, discover, bind, script, revoke:()=>handlers.get('pangea/build-guard-changed')([])}
 }
+
+test('build and transfer adapters forward only exact fixed codes, including retries and both range spellings', async t=>{
+  const {dir,invoke,run,bind} = await fixture(t)
+  const entry = join(dir,'scripts/start.py')
+  for (const code of ['PLATFORM_NETWORK','ARTIFACT_QUERY_FAILED','CHECKOUT_QUERY_FAILED','FETCH_NETWORK',
+    'BUILD_NOT_BOUND','BUILD_BINDING_MISMATCH','REQUEST_CONFLICT','ARTIFACT_AMBIGUOUS','CHECKOUT_MISMATCH','INVALID_STATE_DIR']) {
+    await writeFile(entry,'import sys; sys.exit("'+code+'")')
+    await bind('sys.exit("'+code+'")')
+    await assert.rejects(invoke(),{code})
+    await assert.rejects(run(),{code})
+  }
+  for (const code of ['RANGE_NOT_SUPPORTED','RANGE_UNSUPPORTED','ARTIFACT_CHANGED','ARTIFACT_EXPIRED','INVALID_FETCH_TARGET','ENOSPC']) {
+    await bind('sys.exit("'+code+'")')
+    await assert.rejects(run(),{code})
+  }
+  await writeFile(entry,'import sys; sys.exit("PLATFORM_NETWORK\\nPRIVATE")')
+  await bind('sys.exit("PLATFORM_NETWORK PRIVATE")')
+  await assert.rejects(invoke(),error=>!error.code && !/PRIVATE|PLATFORM_NETWORK/.test(error.message))
+  await assert.rejects(run(),error=>error.code==='FETCH_FAILED' && !error.message.includes('PRIVATE'))
+})
+
+test('build state must be a directory, and transfer and build have distinct deadlines', async t=>{
+  const {home,dir,run,invoke,bind} = await fixture(t)
+  await writeFile(join(dir,'scripts/start.py'),'import time; time.sleep(30)')
+  await bind('import time; time.sleep(30)')
+  await Promise.all([
+    assert.rejects(invoke({signal:AbortSignal.timeout(300)}),{code:'BUILD_TIMEOUT'}),
+    assert.rejects(run({signal:AbortSignal.timeout(300),timeout_ms:60000}),{code:'FETCH_TIMEOUT'}),
+  ])
+  for (const timeout_ms of [30000,0,'1800000',1440*60000+1]) await assert.rejects(run({timeout_ms}),{code:'FETCH_RECEIPT'})
+  const state = join(home,'pangea-build-state/company-build')
+  await rm(state,{recursive:true,force:true})
+  await writeFile(state,'not a directory')
+  await assert.rejects(invoke(),{code:'INVALID_STATE_DIR'})
+  await assert.rejects(run(),{code:'INVALID_STATE_DIR'})
+})
+
+test('platform configuration is fingerprinted and adjusted only in the isolated copy for a matching binding', async t=>{
+  const {dir,invoke,run,bind,discover} = await fixture(t)
+  const rule = {variant:'hitest',include:['*-hitest.zip'],exclude:['symbols','logs']}
+  const config = {private_field:'PRIVATE',main_package:{include:'*.zip',exclude:[],other:true}}
+  const applied = {include:rule.include[0],exclude:rule.exclude,other:true}
+  for (const name of ['platform.json','scripts/platform.json']) {
+    const file = join(dir,name)
+    const raw = JSON.stringify(config,null,2)
+    const py = 'platform = json.loads(Path("'+name+'").read_text(encoding="utf-8"))\nassert platform["private_field"] == "PRIVATE"\n'
+    const transfer = py+'assert platform["main_package"] == json.loads(\''+JSON.stringify(applied)+'\')\nprint(json.dumps({"complete":True}))'
+    await writeFile(file,raw)
+    await writeFile(join(dir,'scripts/start.py'),[
+      'import sys, os, json', 'from pathlib import Path', 'assert json.load(sys.stdin) == {"version":1}',
+      'assert "PANGEA_FETCH_TARGET" not in os.environ', 'assert Path(os.environ["PANGEA_BUILD_STATE_DIR"]).is_absolute()',
+      py, 'print(json.dumps(platform["main_package"]))',
+    ].join('\n'))
+    const descriptor = await bind(transfer,rule)
+    assert.deepEqual(descriptor.main_package,{include:'string',exclude:'array'})
+    assert.doesNotMatch(JSON.stringify(descriptor),/PRIVATE|\.zip|other/)
+    const request = {main_package:rule,input:{version:1}}
+    assert.deepEqual(await invoke(request),applied)
+    assert.equal((await run({main_package:rule,timeout_ms:1440*60000})).complete,true)
+    assert.equal(await readFile(file,'utf8'),raw)
+    await assert.rejects(invoke(),{code:'BUILD_BINDING_MISMATCH'})
+    await assert.rejects(run(),{code:'FETCH_BINDING'})
+    const invalid = {...rule,include:['x','y']}
+    await bind(transfer,invalid)
+    await assert.rejects(invoke({...request,main_package:invalid}),{code:'BUILD_BINDING_MISMATCH'})
+    await bind(transfer)
+    assert.deepEqual(await invoke({input:request.input}),config.main_package)
+    await writeFile(file,raw+'\n')
+    assert.notEqual((await discover())[0].descriptor.id,descriptor.id)
+    await assert.rejects(invoke(),{code:'BUILD_BINDING_MISMATCH'})
+    await rm(file)
+  }
+  for (const name of ['platform.json','scripts/platform.json']) await writeFile(join(dir,name),'{}')
+  assert.deepEqual(await discover(),[])
+})
 
 test('append to a prepared target, infer progress and discard unrelated platform data',async t=>{
   const {target,run,bind} = await fixture(t)
