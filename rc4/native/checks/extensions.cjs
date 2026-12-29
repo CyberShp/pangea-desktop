@@ -78,6 +78,9 @@ module.exports = async ({ web, home, step, sleep, until, errors, counts }) => {
   await approve('local-confirmation')
   step('connectors-created')
   await visible('[data-custom-server=uimarker]')
+  await visible('[data-custom-server=uimarker] [data-ext-action=delete]')
+  await click('[data-custom-server=uimarker] [data-ext-action=delete]')
+  await click('[data-custom-server=uimarker] [data-ext-action=cancel-delete]')
   const mcpAction = action => '[data-ext-item=uimarker] [data-ext-action=' + action + ']'
   const noExtraButtons = async () => {
     const labels = await run(`Array.from(document.querySelectorAll('[data-ext-item] button,[aria-label="SSH MCP"] button'), b => b.textContent)`)
@@ -118,11 +121,11 @@ module.exports = async ({ web, home, step, sleep, until, errors, counts }) => {
   const skillAction = action => `[data-ext-item="${name}"] [data-ext-action="${action}"]`
   step('skill-install')
   // The page mounts before the catalog request supplies a revision.
-  await visible('[data-native-extensions=skill] input[type=file]:enabled')
+  await visible('[data-native-extensions=skill] input[accept=".md"]:enabled')
   await run(`(() => {
     const data = new DataTransfer()
     data.items.add(new File([${JSON.stringify('---\nname: ' + name + '\ndescription: 本地技能管理核验\n---\nUI_SKILL_MARKER')}], 'SKILL.md', { type: 'text/markdown' }))
-    const input = document.querySelector('[data-native-extensions=skill] input[type=file]')
+    const input = document.querySelector('[data-native-extensions=skill] input[accept=".md"]')
     input.files = data.files; input.dispatchEvent(new Event('change', { bubbles: true }))
   })()`)
   await click('[data-ext-action=install]')
@@ -173,6 +176,32 @@ module.exports = async ({ web, home, step, sleep, until, errors, counts }) => {
   await visible(skillAction('disable'))
   await noExtraButtons()
   await screenshot('skill-reenabled')
+  step('skill-delete')
+  await click(skillAction('delete'))
+  await click(skillAction('cancel-delete'))
+  await click(skillAction('delete'))
+  await click(skillAction('confirm-delete'))
+  await until(() => run(`!${bySelector(skillAction('delete'))}`))
+  step('skill-directory')
+  await run(`(() => {
+    const data = new DataTransfer()
+    const add = (relative, text) => {
+      const file = new File([text], relative.split('/').at(-1))
+      Object.defineProperty(file, 'webkitRelativePath', { value:'local/' + relative })
+      data.items.add(file)
+    }
+    add('SKILL.md', ${JSON.stringify('---\nname: ' + name + '\ndescription: 目录包核验\n---\n[脚本](scripts/check.py)')})
+    add('scripts/check.py', '# package fixture')
+    const input = document.querySelector('[data-native-extensions=skill] input[webkitdirectory]')
+    input.files = data.files; input.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+  await click('[data-ext-action=install]')
+  await visible(skillAction('disable'))
+  await click(`[data-ext-item="${name}"] summary`)
+  assert.match(await run(`${bySelector('[data-ext-item="'+name+'"]')}.innerText`), /scripts\/check\.py/)
+  await click(skillAction('delete'))
+  await click(skillAction('confirm-delete'))
+  await until(() => run(`!${bySelector(skillAction('delete'))}`))
   await nav('PANGEA')
   await visible('[data-pangea-page=workbench]')
   assert.deepEqual(errors, [])

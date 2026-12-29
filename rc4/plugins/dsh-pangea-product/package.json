@@ -30,7 +30,8 @@
   "dependencies": {
     "@deepseek-ai/dsh-skill": "0.3.0-rc.5",
     "@deepseek-ai/schemastery": "3.20.1",
-    "yaml": "2.9.1"
+    "yaml": "2.9.1",
+    "yauzl": "3.4.0"
   },
   "peerDependencies": {
     "dsh-pangea": "0.1.0",

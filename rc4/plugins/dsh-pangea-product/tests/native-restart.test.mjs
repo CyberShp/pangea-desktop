@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { boot } from '../../../native/boot.mjs'
 import { browserCookie } from '../../../native/probe.mjs'
-import { ROUTE } from '../native-extensions.js'
+import { POLICY, ROUTE } from '../native-extensions.js'
 
 const [, , phase, instance] = process.argv
 if (!phase) {
@@ -51,6 +51,7 @@ if (!phase) {
     const policy = ctx.pangeaAcpPolicy
     if (phase === 'removed') {
       assert.deepEqual((await snapshot()).servers, [])
+      assert.deepEqual(ctx.settings.describe().find(s => s.ns === POLICY).value.requiredMcp, [])
       assert.equal(tool(), undefined)
       assert.equal(await ctx.skills.get(skillName), undefined)
       assert.deepEqual((await policy.prepareAnalysisExtensions()).selection, [])
@@ -65,8 +66,11 @@ if (!phase) {
       assert.equal(policy.analysisMcpServers(handle)[0].name, name)
       if (phase === 'recover') {
         await request({ action: 'disable', id: entries.find(s => s.name === skillName).id })
-        const rows = await snapshot()
-        await ctx.connectors.removeServer(rows.servers[0].id, rows.revision)
+        const { id } = entries.find(s => s.name === name)
+        await request({ action: 'require', id })
+        assert.deepEqual((await policy.prepareAnalysisExtensions()).required, [id])
+        await request({ action: 'delete-mcp', id })
+        assert.deepEqual(policy.analysisMcpServers(handle), [])
       }
     }
     console.log(phase, 'verified')

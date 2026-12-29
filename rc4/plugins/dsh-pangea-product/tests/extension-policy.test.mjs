@@ -90,6 +90,8 @@ test('updated directory packages are available immediately, restored runs retain
     await mkdir(folder, {recursive:true})
     await writeFile(join(folder,'SKILL.md'), 'Skill page')
   }
+  await mkdir(join(files[0], 'scripts'))
+  await writeFile(join(files[0], 'scripts', 'coverage_query.py'), '# fixture')
   const catalog = async () => (await readCatalog(ctx)).entries.filter(row => row.kind === 'skill')
   const rows = await catalog()
   assert.deepEqual(rows.map(row => row.source), ['项目目录包','本地目录包'])

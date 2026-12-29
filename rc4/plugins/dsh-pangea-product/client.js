@@ -4,6 +4,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-pangea-product',
   factory: require => {
     const { createElement: h, useState, useEffect, useRef, useCallback } = require('react')
+    const { createPortal } = require('react-dom')
     const exports = {}
     Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' })
     const path = '/api/pangea-product/native-extensions'
@@ -32,9 +33,11 @@ window.__ModuleLoader__.load({
         current = entry
         if (!entry) return
         dispose = ctx.slots.registerFactory({ name, scope: 'root', locale: entry.locale, inject: entry.inject }, props => {
-          const { t, onChanged, ...rest } = props
+          const { t, onChanged, onRemove, ...rest } = props
           const revision = props.useCustomServers(s => s.revision)
+          const rows = props.useCustomServers(s => s.servers)
           useEffect(() => { if (revision) onChanged?.() }, [revision, onChanged])
+          if (onRemove) rest.remove = id => onRemove(rows.find(s => s.id === id && !s.inherited)?.name, revision)
           const translate = (key, ...args) => {
             const text = t(key, ...args)
             return brandKeys.has(key) ? text.replace('DSH', 'PANGEA') : text
@@ -109,12 +112,96 @@ window.__ModuleLoader__.load({
       [data-native-extensions] .ext-action[data-ext-action=back] { color:var(--pangea-link); border-color:transparent; padding-left:0 }
       [data-native-extensions] [data-custom-server-page] input { font-size:14px }
       [data-native-extensions] .ext-action:focus-visible { outline:2px solid var(--pangea-blue); outline-offset:2px }
+      [data-native-extensions] .ext-action[data-ext-action=delete] { color:var(--pangea-red,#b33240); border-color:#efccd1 }
+      [data-native-extensions] .ext-action[data-ext-action=delete]:hover { color:#a82836; background:#fff2f3 }
+      [data-native-extensions] .ext-action[data-ext-action=confirm-delete] { background:#b93143; border-color:#b93143; color:white }
+      [data-native-extensions] .ext-action[data-ext-action=confirm-delete]:hover { background:#9f2536; color:white }
+      [data-native-extensions] .ext-confirm { display:flex; align-items:center; gap:8px; flex-wrap:wrap; background:#fff5f5; padding:8px 12px; border-radius:10px; max-width:100%; overflow-wrap:anywhere; font-size:13px }
+      [data-native-extensions] .ext-confirm span { max-width:42ch }
+      [data-native-extensions] .ext-extra { margin-top:7px; font-size:13px; color:var(--pangea-muted) }
+      [data-native-extensions] .ext-extra summary { cursor:pointer; color:var(--pangea-link); width:fit-content; max-width:100% }
+      [data-native-extensions] .ext-extra ul { margin:6px 0; padding:0 0 0 20px; max-height:150px; overflow:auto; overflow-wrap:anywhere }
+      [data-native-extensions] .ext-warn { margin-top:7px; color:#855208; overflow-wrap:anywhere; font-size:13px }
+      [data-native-extensions] .ext-choose { display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; align-items:center }
+      [data-native-extensions] .ext-choose strong { overflow-wrap:anywhere; font-weight:550; flex:1 1 210px }
+      [data-native-extensions] .ext-choose [data-ext-action=folder] { border-color:#8ab7ef; color:#135bb6 }
+      [data-native-extensions] .ext-choose > [data-ext-action=install] { margin-left:auto }
+      [data-native-extensions] .ext-status { color:var(--pangea-success,#12754f); margin:12px 0 0; overflow-wrap:anywhere }
+      [data-native-extensions] .ext-item .ext-stack { min-width:0; max-width:100% }
+      [data-native-extensions] .ext-chooser { position:relative; display:inline-flex; align-items:center; box-sizing:border-box }
+      [data-native-extensions] .ext-chooser:focus-within { outline:2px solid var(--pangea-blue); outline-offset:2px }
+      [data-native-extensions] .ext-chooser:hover { background:var(--pangea-blue-soft); color:var(--pangea-link) }
+      [data-native-extensions] .ext-chooser input { position:absolute; inset:0; opacity:0; width:100%; height:100%; cursor:pointer }
+      [data-native-extensions] .ext-chooser:has(:disabled) { opacity:.55; cursor:default }
     `
     const bar = (...children) => h('div', { className: 'ext-bar' }, ...children)
     const stack = (...children) => h('div', { className: 'ext-stack' }, ...children)
     const info = text => h('p', { className: 'ext-info' }, text)
     const card = (...children) => h('section', { className: 'ext-box' }, ...children)
     const title = (label, note) => h('div', { className: 'ext-copy' }, h('h2', null, label), note && info(note))
+
+    // The list is rendered by the native connector slot. Keep one remove
+    // control per record, falling back to the product row if the slot is absent.
+    function useConnectorTargets(container, active) {
+      const [targets, setTargets] = useState(new Map())
+      useEffect(() => {
+        const node = container.current
+        if (!active || !node) return
+        function sync() {
+          const next = new Map()
+          for (const el of node.querySelectorAll('[data-custom-server]')) {
+            const name = el.dataset.customServer
+            next.set(name,next.has(name) ? null : el)
+          }
+          setTargets(old => old.size === next.size && [...next].every(([key,value]) => old.get(key) === value) ? old : next)
+        }
+        const observer = new window.MutationObserver(sync)
+        observer.observe(node, { childList:true, subtree:true, attributes:true, attributeFilter:['data-custom-server'] })
+        sync()
+        return () => observer.disconnect()
+      }, [active, container])
+      return targets
+    }
+
+    function chooseSkills(mode, files) {
+      if (mode === 'md' && files[0].size > 256 * 1024) throw Error('单文件技能上限为 256 KB。')
+      let label = files[0].name
+      if (mode === 'folder') {
+        const roots = new Set(files.filter(f => /(^|\/)skill\.md$/i.test(f.webkitRelativePath))
+          .map(f => f.webkitRelativePath.slice(0, -f.name.length)))
+        if (!roots.size) throw Error('所选文件夹中没有找到 SKILL.md。')
+        // When a parent is selected, only transfer files belonging to a skill.
+        files = files.filter(f => {
+          const path = f.webkitRelativePath
+          for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i+1)) {
+            if (roots.has(path.slice(0,i+1))) return true
+          }
+          return false
+        })
+        label = files[0].webkitRelativePath.split('/')[0] + ' · ' + roots.size + ' 个技能 · ' + files.length + ' 个文件'
+      }
+      if (files.length > 4096 || files.reduce((n, f) => n + f.size, 0) > 32 * 1024 * 1024) {
+        throw Error('每次最多导入 4096 个文件、32 MiB，可拆分后分批安装。')
+      }
+      return {mode, files, label}
+    }
+    async function encodeFile(file) {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      if (bytes.toBase64) return bytes.toBase64()
+      let raw = ''
+      for (let i=0; i<bytes.length; i+=16384) raw += String.fromCharCode(...bytes.subarray(i,i+16384))
+      return window.btoa(raw)
+    }
+    async function installInput({mode, files}, id, conflicts) {
+      if (mode === 'md') return { action:id ? 'update':'install', id, text:await files[0].text() }
+      const input = { action:'install-package', id, replacements:conflicts?.map(item=>item.id) }
+      if (mode === 'zip') input.zip = await encodeFile(files[0])
+      else {
+        input.files = []
+        for (const file of files) input.files.push({path:file.webkitRelativePath, data:await encodeFile(file)})
+      }
+      return input
+    }
 
     const envApi = '/api/pangea-companion/environments'
     const roles = { host:'测试主机', array:'存储阵列' }
@@ -190,61 +277,133 @@ window.__ModuleLoader__.load({
       const [view, setView] = useState({ entries: [] })
       const [pending, setPending] = useState(false)
       const [error, setError] = useState('')
-      const [file, setFile] = useState(null)
+      const [notice, setNotice] = useState('')
+      const [selection, setSelection] = useState(null)
+      const [conflicts, setConflicts] = useState(null)
+      const [removing, setRemoving] = useState(null)
       const [query, setQuery] = useState('')
       const [server, setServer] = useState({ kind: 'list' })
       const generation = useRef(0)
       const revision = useRef()
+      const posting = useRef(false)
+      const connectorList = useRef(null)
+      const targets = useConnectorTargets(connectorList, !skills && server.kind === 'list' && view.revision !== undefined && !view.unavailable?.mcp)
       const refresh = useCallback(async input => {
+        // Native connector events can arrive before the mutation response.
+        // The response includes an authoritative post-change catalog.
+        if (posting.current) return
+        posting.current = !!input
         const job = ++generation.current
         setPending(true)
         setError('')
+        if (input) setNotice('')
         try {
+          if (typeof input === 'function') input = await input()
+          if (generation.current !== job) return
           const response = await fetch(path + (skills ? '?view=skills' : '?view=mcp'), input ? {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ ...input, revision: revision.current })
           } : { cache: 'no-store' })
           const data = await response.json()
-          if (!response.ok || !Array.isArray(data.entries)) throw Error(data.error || '扩展服务暂时不可用。')
           if (generation.current !== job) return
+          if (!response.ok && input?.action === 'install-package' && data.conflicts?.length) {
+            setConflicts(data.conflicts)
+            return
+          }
+          if (!response.ok || !Array.isArray(data.entries)) throw Error(data.error || '扩展服务暂时不可用。')
           revision.current = data.revision
           setView(data)
-          if (input?.action === 'install' || input?.action === 'update') setFile(null)
-        } catch (e) { if (generation.current === job) setError(e.message) }
-        finally { if (generation.current === job) setPending(false) }
+          if (input) setRemoving(null)
+          if (['install','install-package','update'].includes(input?.action)) {
+            setNotice(input.id || input.replacements?.length ? '更新完成，旧版本已备份。' : '安装完成，可在下方查看技能。')
+            setSelection(null)
+            setQuery('')
+            setConflicts(null)
+          } else if (input?.action === 'delete-mcp') {
+            setServer({kind:'list'})
+            setNotice('已删除 MCP 服务配置。')
+          } else if (input?.action === 'delete') setNotice('已从工作台移除技能。')
+          else if (input?.action === 'restore-packages') setNotice('已恢复外部目录注册。')
+        } catch (e) {
+          if (generation.current === job) { setError(e.message); setConflicts(null); setRemoving(null) }
+        } finally {
+          if (input) posting.current = false
+          if (generation.current === job) setPending(false)
+        }
       }, [skills])
       useEffect(() => { void refresh(); return () => { generation.current++ } }, [refresh])
       const entries = view.entries.filter(e => e.kind === kind).sort((a, b) => Number(!!b.managed) - Number(!!a.managed))
       useEffect(() => {
-        if (!skills && entries.some(row => row.state === 'connecting')) {
+        if (!skills && !pending && entries.some(row => row.state === 'connecting')) {
           const id = setTimeout(() => refresh(), 1500)
           return () => clearTimeout(id)
         }
-      }, [view, skills, refresh])
+      }, [view, skills, pending, refresh])
       const button = (action, label, onClick, disabled = false) => h('button', {
         type: 'button', 'data-ext-action': action, className: 'ext-action', disabled: pending || disabled, onClick
       }, label)
-      const install = async id => {
-        if (!file || file.size > 262144) { setError('请选择 256 KB 以内的单文件技能。'); return }
-        try { await refresh({ action: id ? 'update' : 'install', id, text: await file.text() }) }
-        catch { setError('无法读取技能文件。') }
+      function choose(mode, label) {
+        return h('label', {className:'ext-action ext-chooser','data-ext-action':mode}, label,
+          h('input', {type:'file', disabled:pending, 'aria-label':label,
+            ...(mode === 'folder' ? {webkitdirectory:'',multiple:true} : {accept:mode === 'md' ? '.md' : '.zip'}),
+            onChange:e=>{
+              const files = Array.from(e.target.files || [])
+              e.target.value = ''
+              if (!files.length) return
+              setConflicts(null)
+              setNotice('')
+              setError('')
+              try { setSelection(chooseSkills(mode,files)) }
+              catch (err) { setSelection(null); setError(err.message) }
+            }}))
       }
-      const row = ({ name, enabled, eligible, managed, state, description, id, toolCount, source, required, reason }) => {
+      const install = id => selection && refresh(()=>installInput(selection,id,conflicts))
+      function removeNative(name,connectorRevision) {
+        const matches = entries.filter(row=>row.deletable && row.name===name)
+        if (matches.length !== 1) return setError('服务配置已变化，请刷新后重试。')
+        return refresh({action:'delete-mcp',id:matches[0].id,connectorRevision})
+      }
+      function removeAction(item) {
+        if (!item.id || !(skills ? item.removable : item.deletable)) return null
+        const message = item.unregisterOnly ? '仅取消注册，保留源文件。' :
+          skills ? '保留备份。' : item.required ? '同时取消分析必需。' : ''
+        const control = removing !== item.id ? button('delete','删除',()=>setRemoving(item.id)) :
+          h('div',{className:'ext-confirm',role:'group','aria-label':'删除 ' + item.name},
+            h('span',null,'删除「' + item.name + '」？' + message),
+            button('cancel-delete','取消',()=>setRemoving(null)),
+            button('confirm-delete','确认删除',()=>refresh({action:skills ? 'delete':'delete-mcp',id:item.id})))
+        const target = !skills && targets.get(item.name)
+        return target ? createPortal(control,target) : control
+      }
+      function packageInfo({scripts = [], dependencies = [], warnings = [], fileCount}) {
+        return h('div', null,
+          fileCount > 0 && h('details',{className:'ext-extra'},
+            h('summary',null,fileCount + ' 个文件 · ' + scripts.length + ' 个脚本 · ' + dependencies.length + ' 份依赖清单'),
+            scripts.length ? h('ul',null,scripts.map(file=>h('li',{key:file},file))) : info('未发现脚本文件。'),
+            dependencies.length > 0 && info('依赖清单　' + dependencies.join('、') + '。安装技能不会自动安装依赖。')),
+          warnings.map((warning,i)=>h('div',{key:i,className:'ext-warn'},warning)))
+      }
+      const row = item => {
+        const { name, enabled, eligible, managed, state, description, id, toolCount, source, required, reason } = item
         const summary = managed || source ? description : builtins.get(name) ?? description
-        const status = skills ? (enabled ? '已启用' : '已停用') : (states[state] || state)
+        const incomplete = enabled && item.missingScript
+        const status = skills ? (incomplete ? '缺少脚本' : enabled ? '已启用' : '已停用') : (states[state] || state)
         const note = skills ? (enabled || source ? summary : '已停用，原文件仍保留。') :
           [toolCount !== undefined && toolCount + ' 个工具', !eligible && state === 'connected' && ('仅限工作台' + (reason ? ' · ' + reason : ''))].filter(Boolean).join(' · ')
+        const canUpdate = skills && selection && !conflicts && item.updatable && !!item.package === (selection.mode !== 'md')
         return h('div', { key: id || kind + name, className:'ext-bar ext-item', 'data-ext-item': name },
           h('div', { className:'ext-copy' },
             stack(h('strong', null, name),
-              h('span', { className:'ext-tile', 'data-enabled':!!enabled }, status),
+              h('span', { className:'ext-tile', 'data-enabled':!!enabled && !incomplete }, status),
               skills && h('span', { className:'ext-tile' }, source || (managed ? '工作台单文件' : '由提供方管理')),
               required && h('span', { className:'ext-tile' }, '分析必需')),
-            note && info(note)),
-          stack(managed && enabled && file && button('update', '用所选文件更新', () => install(id)),
+            note && info(note),
+            (item.package || !!item.warnings?.length) && packageInfo(item)),
+          stack(canUpdate && button('update', item.package ? '更新整包' : '用所选文件更新', () => install(id)),
             !skills && (eligible || required) && button(required ? 'optional' : 'require', required ? '改为可选' : '设为分析必需',
               () => refresh({ action:required ? 'optional' : 'require', id })),
-            managed && button(enabled ? 'disable' : 'enable', enabled ? '停用' : '启用', () => refresh({ action: enabled ? 'disable' : 'enable', id }))))
+            managed && button(enabled ? 'disable' : 'enable', enabled ? '停用' : '启用', () => refresh({ action: enabled ? 'disable' : 'enable', id })),
+            removeAction(item)))
       }
       const needle = skills && query.trim().toLowerCase()
       const matching = needle ? entries.filter(({ name, description, source }) =>
@@ -260,29 +419,36 @@ window.__ModuleLoader__.load({
           servers ? stack(
             renderFactorySlot('pangea.mcp.import', {}),
             renderFactorySlot('pangea.mcp.add', { setView:setServer })) : button('back', '返回服务器列表', () => setServer({ kind:'list' }))),
-        h('section', { 'data-connectors':true }, renderFactorySlot('pangea.mcp.servers', { view:server, setView:setServer, onChanged:refresh }, { fallback:unavailable })))
+        h('section', { 'data-connectors':true, ref:connectorList }, renderFactorySlot('pangea.mcp.servers', { view:server, setView:setServer, onChanged:refresh, onRemove:removeNative }, { fallback:unavailable })))
       return h('section', { 'data-native-extensions':kind },
         h('style', null, style),
         bar(h('h1', null, skills ? 'Skills' : 'MCP'), button('refresh', pending ? '刷新中…' : '刷新', () => refresh())),
         error && h('p', { role:'alert', className:'ext-error' }, error),
+        notice && !error && h('p',{ role:'status', className:'ext-status' },notice),
         failure && bar(h('p', { role:'alert', className:'ext-error' }, failure),
           button('retry', '重试', () => refresh())),
         !ready && !error && !failure && h('section', { className:'ext-box ext-pending', role:'status' },
           skills ? '正在读取已安装的技能…' : '正在读取 MCP 服务器…',
           h('i', { 'aria-hidden':true }), h('i', { 'aria-hidden':true })),
         skills && ready ? card(
-          title('安装技能', '选择 256 KB 以内的 SKILL.md。更新时请选择同名文件，旧版本会自动备份。'),
-          h('div', { className:'ext-bar', style:{ marginTop:14 } },
-            h('input', { key:file ? 'selected' : 'empty', type:'file', accept:'.md', 'aria-label':'单文件技能',
-              disabled:pending, hidden:!!file, onChange:e => setFile(e.target.files?.[0] ?? null) }),
-            file && stack(h('strong', null, file.name), button('cancel', '取消选择', () => setFile(null))),
-            button('install', '安装技能', () => install(), !file))) : connector,
-        skills && ready && h('details', { className:'ext-register' }, h('summary', null, '注册完整目录包'),
-          info('将完整的「技能名/SKILL.md」和配套脚本放入以下任一目录，点击刷新即可注册。覆盖率查询需要在个人目录安装完整的 coverage-query 包。'),
+          title('安装技能', '带脚本的技能请选择文件夹或 ZIP。选择上级目录可批量安装，单独选择 Markdown 仅导入说明文件。'),
+          h('div', { className:'ext-choose' },
+            choose('folder','选择文件夹'), choose('zip','选择 ZIP'), choose('md','单文件技能'),
+            !conflicts && button('install', pending && selection ? '处理中…' : '安装技能', () => install(), !selection)),
+          selection && h('div', {className:'ext-choose'},
+            h('strong',null,selection.label),
+            button('cancel','取消选择',()=>{setSelection(null);setConflicts(null);setError('')})),
+          conflicts && h('div',{className:'ext-choose'},
+            h('strong',null,'以下同名技能将备份后替换　' + conflicts.map(item=>item.name).join('、')),
+            button('update','备份并更新',()=>install())),
+          info('目录和 ZIP 每批最多 32 MiB、4096 个文件。单文件技能上限为 256 KB。')) : connector,
+        skills && ready && h('details', { className:'ext-register' }, h('summary', null, '安装位置与外部目录'),
+          info('完整技能包默认安装到个人目录。已有目录也可以直接放入下列位置，点击刷新注册。'),
           view.locations?.personal && info('个人目录 · ' + view.locations.personal),
           view.locations?.project && info('项目目录 · ' + view.locations.project + '/skills'),
-          view.locations?.build && info('自动化构建只接受下方目录内的可信技能包。请将包含 SKILL.md、pangea.json 和 scripts 的完整目录放入此处，刷新后在构建设置中绑定。'),
-          view.locations?.build && info('构建技能目录 · ' + view.locations.build)),
+          view.locations?.build && info('自动化构建技能需将 SKILL.md、pangea.json 和 scripts 所在的完整目录放入构建技能目录，再到构建设置中绑定。'),
+          view.locations?.build && info('构建技能目录 · ' + view.locations.build),
+          view.canRestorePackages && button('restore-packages','恢复已移除的外部目录注册',()=>refresh({action:'restore-packages'}))),
         !skills && servers && view.ssh && h(SshPanel,{selection:view.ssh,pending,refresh,revision:view}),
         skills && ready ? card(bar(
           title('已安装技能', '启用的单文件技能和已注册的目录包可供分析和真机核验按需使用。会话中输入 / 可调用单文件技能。'),

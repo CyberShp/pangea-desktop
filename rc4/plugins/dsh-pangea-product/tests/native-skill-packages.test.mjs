@@ -1,0 +1,123 @@
+// Exercise the real profile, HTTP endpoint, filesystem watcher and the
+// live-verification context with an isolated installation.
+import assert from 'node:assert/strict'
+import { cp, mkdtemp, mkdir, realpath, rm, writeFile, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { zipSync } from 'fflate'
+import { boot } from '../../../native/boot.mjs'
+import { browserCookie } from '../../../native/probe.mjs'
+import { ROUTE } from '../native-extensions.js'
+
+const { buildLiveSkillContext } = await import(new URL('./live-skill-context.js', import.meta.resolve('dsh-pangea-companion')))
+const previousCwd = process.cwd()
+const home = await realpath(await mkdtemp(join(tmpdir(),'native-packages-')))
+process.env.PANGEA_RC4_INSTANCE_ROOT = home
+delete process.env.PANGEA_LOCAL_SKILLS_ROOT
+const text = name => '---\nname: ' + name + '\ndescription: 目录测试\n---\n[脚本](scripts/check.py)'
+const b64 = str => Buffer.from(str).toString('base64')
+const native = join(home,'test','dsh','skills','native-package')
+const builder = join(home,'test','dsh','skills','company-build')
+let host
+try {
+  await mkdir(native,{recursive:true})
+  await writeFile(join(native,'SKILL.md'), text('native-package'))
+  await cp(join(import.meta.dirname,'../../../../examples/intranet-build/skill/company-build'),builder,{recursive:true})
+  host = await boot({instance:'test',acp:true})
+  const {origin} = new URL(host.entry)
+  const cookie = await browserCookie(host.entry)
+  let revision
+  async function request(input, status = 200) {
+    const response = await fetch(origin + ROUTE + '?view=skills', {
+      headers:{origin,cookie,'content-type':'application/json'},
+      ...(input && {method:'POST', body:JSON.stringify({revision, ...input})}),
+      signal:AbortSignal.timeout(15000)
+    })
+    const result = await response.json()
+    assert.equal(response.status, status, result.error)
+    assert.equal(result.unavailable?.skill,undefined)
+    if (status !== 200) return result
+    revision = result.revision
+    return result.entries
+  }
+  const row = (entries,name='demo-query') => entries.find(r => r.name === name)
+  const live = async () => (await buildLiveSkillContext({
+    dataRoot: process.env.PANGEA_DATA_ROOT, targets:[{target_key:'case',domain:'demo-query'}]
+  })).prompt
+  const selection = async () => (await host.ctx.pangeaAcpPolicy.prepareAnalysisExtensions()).selection
+  const buildProvider = async () => (await host.ctx.serial('pangea/build-providers')).find(row => row.name === 'company-build')
+  const buildBefore = await buildProvider()
+  assert.ok(buildBefore)
+  const [first] = (await request()).filter(r => r.name === 'native-package')
+  assert.ok(first.package && first.removable)
+  const disabled = row(await request({action:'disable',id:first.id}), first.name)
+  assert.equal(disabled.enabled,false)
+  assert.equal(await host.ctx.skills.get(first.name),undefined)
+  const enabled = row(await request({action:'enable',id:disabled.id}), first.name)
+  assert.equal(enabled.enabled,true)
+  assert.equal(row(await request({action:'delete',id:enabled.id}), first.name), undefined)
+  assert.equal(await host.ctx.skills.get(first.name),undefined)
+  assert.equal((await buildProvider()).id,buildBefore.id)
+  const single = row(await request({action:'install',text:text('demo-query')}))
+  assert.ok(single.missingScript)
+  assert.ok(single.warnings.includes('缺少脚本 scripts/check.py'))
+  assert.equal(single.eligible, false)
+  assert.ok(!(await selection()).includes(single.id))
+  assert.doesNotMatch(await live(), /scripts\/check\.py/)
+  const original = {action:'install-package', files:[
+    {path:'demo/SKILL.md',data:b64(text('demo-query'))},
+    {path:'demo/scripts/check.py',data:b64('# CHECK_SCRIPT_V1')},
+    {path:'demo/assets/large.dat',data:b64(Buffer.alloc(1024*1024,1))}
+  ]}
+  const conflict = await request(original,409)
+  assert.deepEqual(conflict.conflicts,[{name:single.name,id:single.id}])
+  const installed = row(await request({...original,replacements:[single.id]}))
+  assert.equal(installed.fileCount,3)
+  assert.deepEqual(installed.scripts, ['scripts/check.py'])
+  assert.equal(installed.path,undefined)
+  assert.ok((await selection()).includes(installed.id))
+  assert.match(await live(),/CHECK_SCRIPT_V1/)
+  const zip = b64(zipSync({'SKILL.md':Buffer.from(text('demo-query')), 'scripts/check.py':Buffer.from('# CHECK_SCRIPT_V2')}))
+  const replaced = row(await request({action:'install-package',id:installed.id,zip}))
+  assert.equal(replaced.fileCount,2)
+  assert.notEqual(replaced.id,installed.id)
+  assert.match(await live(),/CHECK_SCRIPT_V2/)
+  await request({action:'delete',id:installed.id},409)
+  const off = row(await request({action:'disable',id:replaced.id}))
+  assert.equal(off.eligible,false)
+  assert.ok(!(await selection()).includes(replaced.id))
+  assert.doesNotMatch(await live(),/CHECK_SCRIPT_V2/)
+  const on = row(await request({action:'enable',id:off.id}))
+  assert.ok((await selection()).includes(on.id))
+  assert.equal(row(await request({action:'delete',id:on.id})),undefined)
+  assert.doesNotMatch(await live(),/CHECK_SCRIPT_V2/)
+  const existing = join(process.env.PANGEA_DATA_ROOT,'skills','demo-query')
+  await mkdir(join(existing,'scripts'),{recursive:true})
+  await writeFile(join(existing,'SKILL.md'),text('demo-query'))
+  await writeFile(join(existing,'scripts/check.py'),'# fixture')
+  const project = row(await request())
+  assert.ok(project.unregisterOnly)
+  assert.equal(row(await request({action:'delete',id:project.id})),undefined)
+  assert.equal(await readFile(join(existing,'SKILL.md'),'utf8'),text('demo-query'))
+  assert.ok(row(await request({action:'restore-packages'})).eligible)
+  const temp = row(await request({action:'install',text:text('single')}),'single')
+  assert.equal(row(await request({action:'delete',id:temp.id}),'single'),undefined)
+  assert.equal(await host.ctx.skills.get('single'),undefined)
+  assert.equal((await buildProvider()).id,buildBefore.id)
+  const build = row(await request(),'company-build')
+  const buildOff = row(await request({action:'disable',id:build.id}),build.name)
+  assert.equal(await buildProvider(),undefined)
+  assert.equal(await host.ctx.skills.get(build.name),undefined)
+  const buildOn = row(await request({action:'enable',id:buildOff.id}),build.name)
+  assert.equal((await buildProvider()).id,buildBefore.id)
+  const after = await request({action:'delete',id:buildOn.id})
+  assert.equal(row(after,build.name),undefined)
+  assert.equal(await buildProvider(),undefined)
+  assert.equal(await host.ctx.skills.get(build.name),undefined)
+  assert.equal(row(after).name,'demo-query')
+  console.log('Native directory and single-file deletion, large imports, ZIP replacement, verification, analysis and registration recovery passed')
+} finally {
+  await host?.stop()
+  process.chdir(previousCwd)
+  await rm(home,{recursive:true,force:true,maxRetries:3})
+}

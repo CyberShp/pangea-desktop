@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { boot } from '../../../native/boot.mjs'
 import { browserCookie } from '../../../native/probe.mjs'
+import { ROUTE } from '../native-extensions.js'
 
 const examples = resolve(import.meta.dirname, '../../../../examples/intranet-build')
 const root = await realpath(await mkdtemp(join(tmpdir(), 'native-build-')))
@@ -74,6 +75,19 @@ try {
   const userSkill = (await providers()).find(item => item.kind === 'skill' && item.name === 'company-build')
   assert.deepEqual(userSkill?.tools, ['start', 'status', 'artifacts', 'cancel'])
   await exercise(userSkill)
+  const skillUrl = origin + ROUTE + '?view=skills'
+  const skillCatalog = await (await fetch(skillUrl, {headers:{cookie}})).json()
+  const bound = skillCatalog.entries.find(row => row.name === userSkill.name)
+  assert.equal(bound.removable, true)
+  for (const action of ['disable','delete']) {
+    const response = await fetch(skillUrl, {
+      method:'POST', headers:{cookie,origin,'content-type':'application/json'},
+      body:JSON.stringify({action, id:bound.id, revision:skillCatalog.revision}),
+    })
+    assert.equal(response.status,409)
+    assert.match((await response.json()).error,/解除绑定/)
+  }
+  assert.equal((await config()).binding.provider_id,userSkill.id)
   const helper = join(skill, 'scripts', 'backend.py')
   const body = await readFile(helper)
   await writeFile(helper, Buffer.concat([body, Buffer.from('\n# changed\n')]))
@@ -135,6 +149,18 @@ try {
   assert.ok(ctx.tools.get(direct, agent))
   await exercise(peer)
   assert.equal(ctx.tools.get(direct, agent), undefined)
+  assert.ok(ctx.tools.get(direct))
+  const serversUrl = origin + ROUTE + '?view=mcp'
+  const catalog = await (await fetch(serversUrl, {headers:{cookie}})).json()
+  const boundRow = catalog.entries.find(row => row.kind === 'mcp' && row.name === draft.name)
+  assert.equal(boundRow.deletable, true)
+  const rejected = await fetch(serversUrl, {
+    method:'POST', headers:{cookie,origin,'content-type':'application/json'},
+    body:JSON.stringify({action:'delete-mcp', id:boundRow.id, revision:catalog.revision}),
+  })
+  assert.equal(rejected.status,409)
+  assert.match((await rejected.json()).error,/解除绑定/)
+  assert.equal((await config()).binding.provider_id,peer.id)
   assert.ok(ctx.tools.get(direct))
   assert.ok(ctx.tools.get('pangea_status', agent))
   const other = { ...draft, name: 'independent', command: process.execPath, args: [join(import.meta.dirname, 'marker-mcp.mjs')] }

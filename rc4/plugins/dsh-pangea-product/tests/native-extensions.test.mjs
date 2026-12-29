@@ -1,6 +1,6 @@
 import { boot } from '../../../native/boot.mjs'
 import { browserCookie } from '../../../native/probe.mjs'
-import { ROUTE } from '../native-extensions.js'
+import { POLICY, ROUTE } from '../native-extensions.js'
 import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -94,6 +94,8 @@ try {
   assert(!JSON.stringify(listed).includes('marker-mcp.mjs'))
   const mcp = listed.find(s => s.name === draft.name)
   assert.equal(mcp.eligible, true)
+  assert.equal(mcp.deletable, true)
+  assert.ok(!('connector' in mcp))
   assert.equal(acp.analysisMcpServers(await acp.prepareAnalysisExtensions()).length, 1)
   assert.throws(() => acp.analysisMcpServers({ selection: [mcp.id] }))
   await request({action:'require', id:mcp.id})
@@ -114,12 +116,34 @@ try {
   const withEnv = { ...draft, env: [{ key: 'MARKER_ONLY', value: 'nondistributable', secret: false }] }
   await ctx.connectors.saveServer(withEnv, (await snapshot()).revision, row.id)
   await waitFor(() => state()?.state === 'connected')
-  assert.equal((await request()).find(s => s.name === draft.name).eligible, false)
+  const localOnly = (await request()).find(s => s.name === draft.name)
+  assert.equal(localOnly.eligible, false)
+  assert.equal(localOnly.deletable, true)
+  assert.doesNotMatch(JSON.stringify(localOnly), /nondistributable|MARKER_ONLY|mcp-server-localmarker/)
+  await request({action:'delete-mcp', id:mcp.id}, origin, 409)
+  await request({action:'delete-mcp', id:localOnly.id, connectorRevision:'stale'}, origin, 409)
   assert.deepEqual(acp.analysisMcpServers(binding), [])
   assert.deepEqual(acp.analysisMcpServers(afterRestart), [])
   assert.deepEqual(acp.analysisMcpServers(await acp.prepareAnalysisExtensions(afterRestart.selection)), [])
-  await ctx.connectors.removeServer(row.id, (await snapshot()).revision)
+  await request({action:'delete-mcp', id:localOnly.id, connectorRevision:(await snapshot()).revision})
   await waitFor(() => !ctx.tools.get('mcp__localmarker__marker'))
   assert.equal((await snapshot()).servers.length, 0)
-  console.log('Native MCP disable / re-enable / edit / removal checked. Config change blocks recovery and environment delegation.')
+  await ctx.connectors.saveServer(draft, (await snapshot()).revision)
+  await waitFor(() => state()?.state === 'connected')
+  const restored = (await request()).find(s => s.name === draft.name)
+  await request({action:'require', id:restored.id})
+  const requiredBinding = await acp.prepareAnalysisExtensions()
+  const config = await snapshot()
+  await ctx.connectors.setServerEnabled(config.servers[0].id, false, config.revision)
+  await waitFor(() => !ctx.tools.get('mcp__localmarker__marker'))
+  const off = (await request()).find(s => s.name === draft.name)
+  assert.equal(off.deletable, true)
+  assert.equal(off.required, true)
+  assert.equal(off.enabled, false)
+  assert.ok(!(await request({action:'delete-mcp', id:off.id})).some(s => s.name === draft.name))
+  assert.equal((await snapshot()).servers.length, 0)
+  assert.deepEqual(ctx.settings.describe().find(s => s.ns === POLICY).value.requiredMcp, [])
+  assert.throws(() => acp.analysisMcpServers(requiredBinding), /必需/)
+  await request({action:'delete-mcp', id:off.id}, origin, 409)
+  console.log('Native MCP disable / re-enable / edit / removal checked, including stale edits, local-only and required disabled services.')
 } finally { await host.stop() }

@@ -17,7 +17,7 @@ async function connectorRows(ctx, signal) {
   const connectors = ctx.get('connectors')
   if (connectors) {
     for await (const list of connectors.watchServers(signal)) {
-      if (list.available) return list.servers
+      if (list.available) return list
       break
     }
   }
@@ -64,7 +64,7 @@ export function forwardingReason({ name, raw, state, inherited }) {
 }
 
 export async function mcpRows(ctx, signal) {
-  const servers = await connectorRows(ctx, signal)
+  const { servers, revision } = await connectorRows(ctx, signal)
   const liveServers = await ctx.mcpManager.list()
   if (!Array.isArray(servers) || !Array.isArray(liveServers) ||
       servers.some(row => typeof row?.name !== 'string' || typeof row.state !== 'string') ||
@@ -77,15 +77,64 @@ export async function mcpRows(ctx, signal) {
     const { name, raw } = row
     const status = live.get(name)
     const enabled = row.state === 'on' && status?.state === 'connected'
-    const id = fingerprint(['mcp', row.id, raw])
+    // A failed or uneditable row still belongs to the profile. If Connectors
+    // omits its config, bind its removal to this exact list revision.
+    const id = raw ? fingerprint(['mcp', row.id, raw]) : fingerprint(['mcp-opaque', row.id, revision])
+    const deletable = row.inherited === false && !!row.id && typeof row.id === 'string' &&
+      !!revision && typeof revision === 'string'
     const reason = forwardingReason(row)
     const eligible = enabled && !reason
     entries.push({ kind: 'mcp', id, name, enabled, eligible, reason, configuredOn: row.state === 'on',
+      deletable, connector: deletable ? { id: row.id, revision } : undefined,
       state: status?.state ?? row.state, toolCount: status?.toolCount, connectedAt: status?.connectedAt, server: raw })
     live.delete(name)
   }
   for (const [name, status] of live) entries.push({ kind: 'mcp', name, state: status.state, toolCount: status.toolCount })
   return entries
+}
+
+async function deleteMcp(ctx, item, buildGuard, connectorRevision) {
+  if (!item?.deletable) throw new ExtensionError('仅可删除当前用户添加的 MCP 服务，请刷新后重试。', 409)
+  if (connectorRevision !== undefined && connectorRevision !== item.connector.revision) {
+    throw new ExtensionError('MCP 配置已变更，请刷新后重试。', 409)
+  }
+  if (buildGuard) {
+    try { await buildGuard.refreshForDispatch() }
+    catch { throw new ExtensionError('暂时无法读取构建设置，请刷新后重试。', 503) }
+    if (buildGuard.reserved(item.name)) {
+      throw new ExtensionError('此服务已绑定自动化构建，请先在构建设置中解除绑定。', 409)
+    }
+  }
+  // Only Connectors owns the underlying profile row, its OAuth grants and
+  // credential references. The browser never supplies the native row id.
+  const {id, revision} = item.connector
+  let partial = false
+  try { await ctx.get('connectors').removeServer(id, revision) }
+  catch (error) {
+    if (error?.code === 'connectors/conflict') throw new ExtensionError('MCP 配置已变更，请刷新后重试。', 409)
+    // The row may already be gone if releasing its private credentials failed.
+    const list = await optionalList(signal => connectorRows(ctx, signal), 5000)
+    if (!list?.servers || list.servers.some(row => row.id === id)) {
+      throw new ExtensionError('MCP 删除未完成，请刷新并检查服务配置。', 502)
+    }
+    partial = true
+  }
+  // Keep unrelated required services and SSH selection. A native profile edit
+  // can race the removal, so retry only the settings merge, never the removal.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const policy = ctx.settings.describe().find(s => s.ns === POLICY)
+      const ids = policy.value.requiredMcp ?? []
+      if (ids.includes(item.id)) {
+        await ctx.settings.update(POLICY, {requiredMcp: ids.filter(id => id !== item.id)}, policy.revision)
+      }
+      break
+    } catch (error) {
+      if (!attempt && error?.code === 'SETTINGS_CONFLICT') continue
+      throw new ExtensionError('MCP 配置已删除，但分析必需设置未能同步，请检查设置。', 500)
+    }
+  }
+  if (partial) throw new ExtensionError('MCP 配置已删除，但未能确认关联凭据已清理。', 502)
 }
 
 export async function readCatalog(ctx, {view, timeoutMs = 5000, dataRoot, buildGuard} = {}) {
@@ -115,13 +164,19 @@ export async function readCatalog(ctx, {view, timeoutMs = 5000, dataRoot, buildG
     }
   }
   for (const row of servers ?? []) row.required = policy.value.requiredMcp?.includes(row.id)
-  return { entries: [...(servers ?? []), ...(skills ?? [])], policy, unavailable }
+  return { entries: [...(servers ?? []), ...(skills ?? [])], policy, unavailable,
+    canRestorePackages: skills?.canRestorePackages || undefined }
 }
 
 async function change(ctx, input, view, buildGuard) {
   const { entries, policy, unavailable } = await readCatalog(ctx, {view, buildGuard})
   const { action, id, revision } = input
   if (revision !== policy.revision) throw new ExtensionError('设置已更改，请先刷新。', 409)
+  if (action === 'delete-mcp') {
+    if (view === 'skills' || unavailable.mcp) throw new ExtensionError('请先重新读取 MCP 列表。', 503)
+    const item = entries.find(s => s.kind === 'mcp' && s.id && s.id === id)
+    return deleteMcp(ctx, item, buildGuard, input.connectorRevision)
+  }
   if (action === 'select-ssh') return ctx.settings.update(POLICY, sshPatch(input), revision)
   if (action === 'require' || action === 'optional') {
     const item = entries.find(s => s.id && s.id === id)
@@ -131,8 +186,17 @@ async function change(ctx, input, view, buildGuard) {
     else required.delete(id)
     return ctx.settings.update(POLICY, { requiredMcp:[...required] }, revision)
   }
-  if (['install', 'update', 'enable', 'disable'].includes(action)) {
+  if (['install', 'update', 'enable', 'disable', 'install-package', 'restore-packages', 'delete'].includes(action)) {
     if (view === 'mcp' || unavailable.skill) throw new ExtensionError('请先重新读取技能列表。', 503)
+    const native = entries.find(s => s.kind === 'skill' && s.native && s.id && s.id === id)
+    if (buildGuard && native && (action === 'delete' || action === 'disable')) {
+      let bindings
+      try { bindings = await buildGuard.refresh() }
+      catch { throw new ExtensionError('暂时无法读取构建设置，请刷新后重试。', 503) }
+      if (bindings.some(b => b.kind === 'skill' && b.provider === native.name)) {
+        throw new ExtensionError('此技能已绑定自动化构建，请先在构建设置中解除绑定。', 409)
+      }
+    }
     await writeSkill(ctx, entries, input)
     // ui-skill caches its initial skills/list for each open Session. After
     // DSH has reloaded this plugin's files, invalidate catalog consumers over
@@ -141,21 +205,25 @@ async function change(ctx, input, view, buildGuard) {
   } else throw new ExtensionError('未知操作。')
 }
 
-async function body(req, origin) {
+async function body(req, origin, view) {
   if (req.headers.origin !== origin || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
     throw new ExtensionError('仅允许同源操作。', 403)
   }
   const chunks = []
+  // Package data is base64-encoded. Keep ordinary requests under the original limit.
+  const maxBytes = view === 'skills' ? 46 * 1024 * 1024 : 512 * 1024
   let length = 0
   for await (const chunk of req) {
     length += chunk.length
-    if (length > 512 * 1024) throw new ExtensionError('请求过大。', 413)
+    if (length > maxBytes) throw new ExtensionError('请求过大。', 413)
     chunks.push(chunk)
   }
+  let value
   try {
-    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    if (value && typeof value === 'object' && !Array.isArray(value)) return value
+    value = JSON.parse(Buffer.concat(chunks).toString('utf8'))
   } catch { /* invalid JSON */ }
+  if (value?.action !== 'install-package' && length > 512 * 1024) throw new ExtensionError('请求过大。', 413)
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value
   throw new ExtensionError('请求格式错误。')
 }
 
@@ -172,22 +240,28 @@ export function apply(ctx, buildGuard) {
     try {
       const view = new URL(req.url, 'http://localhost').searchParams.get('view')
       if (req.method === 'POST') {
-        const input = await body(req, ctx.webServer.getOrigin())
+        const input = await body(req, ctx.webServer.getOrigin(), view)
         const pending = tail.then(() => change(ctx, input, view, buildGuard))
         tail = pending.catch(() => {})
         await pending
       } else if (req.method !== 'GET') throw new ExtensionError('不支持此方法。', 405)
-      const { entries, policy, unavailable } = await readCatalog(ctx, {view, buildGuard})
+      const { entries, policy, unavailable, canRestorePackages } = await readCatalog(ctx, {view, buildGuard})
       // Deliberate allowlist. No raw server rows, file paths or credential references.
-      const safe = entries.map(({ kind, id, name, description, enabled, eligible, state, toolCount, managed, source, required, reason }) =>
-        ({ kind, id: eligible || managed || required ? id : undefined, name, description, enabled, eligible, state, toolCount, managed, source, required, reason }))
+      const safe = entries.map(({ kind, id, name, description, enabled, eligible, state, toolCount, managed, source, required, reason,
+        deletable, package: bundle, fileCount, scripts, dependencies, warnings, missingScript, removable, updatable, unregisterOnly }) => ({
+        kind, id: eligible || managed || required || deletable || removable ? id : undefined, name, description,
+        enabled, eligible, state, toolCount, managed, source, required, reason, deletable,
+        ...(view === 'skills' && { package: bundle, fileCount, scripts, dependencies, warnings, missingScript, removable, updatable, unregisterOnly }),
+      }))
       // Only the Skills page needs the user-managed package locations.
       const locations = view === 'skills'
         ? { personal:process.env.PANGEA_LOCAL_SKILLS_ROOT, project:process.env.PANGEA_DATA_ROOT, build:await rootPath().catch(() => undefined) } : undefined
-      res.end(JSON.stringify({ entries: safe, locations, unavailable, revision: policy.revision, ssh: sshSelection(policy.value) }))
+      res.end(JSON.stringify({ entries: safe, locations, canRestorePackages, unavailable, revision: policy.revision, ssh: sshSelection(policy.value) }))
     } catch (error) {
       res.statusCode = error instanceof ExtensionError ? error.status : 500
-      res.end(JSON.stringify({ error: error instanceof ExtensionError ? error.message : 'DSH 扩展操作失败，请刷新后重试。' }))
+      const conflicts = res.statusCode === 409 && Array.isArray(error.conflicts)
+        ? error.conflicts.map(({ id, name }) => ({ id, name })) : undefined
+      res.end(JSON.stringify({ error: error instanceof ExtensionError ? error.message : 'DSH 扩展操作失败，请刷新后重试。', conflicts }))
     }
   }}))
 }

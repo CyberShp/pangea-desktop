@@ -5,12 +5,12 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parse } from 'yaml'
 import { isSkillName } from '@deepseek-ai/dsh-skill'
-import { directorySkills, liveSkillKey } from 'dsh-pangea-companion/skill-library'
+import { liveSkillKey } from 'dsh-pangea-companion/skill-library'
 import { fingerprint } from './analysis-extensions.js'
+import { changePackage, describeSkillFiles, installPackages, packageRows } from './skill-packages.js'
+import { ExtensionError } from './skill-import.js'
 
-export class ExtensionError extends Error {
-  constructor(message, status = 400) { super(message); this.status = status }
-}
+export { ExtensionError }
 
 export async function rootPath() {
   // No fallback to a real user profile, and no writes through a redirected root.
@@ -25,6 +25,12 @@ export async function rootPath() {
 
 const valid = name => typeof name === 'string' && name.length <= 100 && isSkillName(name)
 const activePath = (root, name) => join(root, name + '.md')
+
+function singleFileWarnings(name, text) {
+  const { warnings, missingScript } = describeSkillFiles(name, text, ['SKILL.md'])
+  if (missingScript) warnings.push('请选择包含脚本的文件夹或 ZIP，按同名技能更新。')
+  return warnings.length ? { warnings, missingScript } : {}
+}
 
 async function readFile(path) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -42,14 +48,17 @@ export async function skillRows(ctx, skills, signal, dataRoot = process.env.PANG
     signal?.throwIfAborted()
     const row = { kind: 'skill', name, description, enabled: true }
     entries.push(row)
-    // Other providers, symlinks and directory bundles remain native read-only
-    // entries. Never walk, archive or delegate arbitrary provider paths.
-    if (provider !== 'pangea-native' || !valid(name) || path !== activePath(root, name)) continue
+    // Never manage an arbitrary path supplied by another provider.
+    if (provider !== 'pangea-native' || !valid(name)) continue
+    if (path === join(root, name, 'SKILL.md')) Object.assign(row, { native:true, path })
+    if (path !== activePath(root, name)) continue
     try {
       const text = await readFile(path)
       const loaded = await ctx.skills.get(name, { signal: signal ?? AbortSignal.timeout(5000) })
       if (loaded?.path !== path || !loaded.content || !text.trimEnd().endsWith(loaded.content)) continue
-      Object.assign(row, { id: fingerprint(['skill', path, text]), path, managed: true, eligible: invocation?.modelInvocable === true, liveKey: liveSkillKey(path, text) })
+      const details = singleFileWarnings(name, text)
+      Object.assign(row, details, { id: fingerprint(['skill', path, text]), path, managed: true, removable:true, updatable:true,
+        eligible: invocation?.modelInvocable === true && !details.missingScript, liveKey: liveSkillKey(path, text) })
     } catch { /* file changed, unavailable or not a standalone file */ }
   }
   signal?.throwIfAborted()
@@ -58,14 +67,10 @@ export async function skillRows(ctx, skills, signal, dataRoot = process.env.PANG
     if (!file.isFile() || name === file.name || !valid(name)) continue
     const path = join(root, file.name)
     const text = await readFile(path).catch(() => undefined)
-    if (text !== undefined) entries.push({ kind: 'skill', name, id: fingerprint(['disabled', path, text]), path, enabled: false, managed: true })
+    if (text !== undefined) entries.push({ kind: 'skill', name, id: fingerprint(['disabled', path, text]),
+      path, enabled: false, managed: true, removable:true, ...singleFileWarnings(name, text) })
   }
-  // Directory packages remain in place. Registration is by file identity,
-  // without copying scripts or treating SKILL.md as a single-file install.
-  for (const {name, description, prefix, file, key, warning} of await directorySkills(dataRoot)) {
-    entries.push({kind:'skill', name, description:warning || description, source:prefix + '目录包',
-      enabled:!warning, eligible:!warning, path:file, id:fingerprint(['package',file,key]), liveKey:warning ? undefined : key})
-  }
+  await packageRows(entries, root, dataRoot, signal)
   return entries
 }
 
@@ -99,10 +104,48 @@ async function move(from, to) {
   await unlink(from)
 }
 
+async function waitForSkill(ctx, name, path, enabled, incoming) {
+  for (let tries = 0; tries < 40; tries++) {
+    const skill = await ctx.skills.get(name, { signal: AbortSignal.timeout(2000) })
+    if (!enabled && skill?.path !== path) return true
+    if (enabled && skill?.path === path && skill.content && (!incoming ||
+      (skill.description === incoming.description && skill.content.replaceAll('\r\n', '\n') === incoming.body))) return true
+    await sleep(100)
+  }
+  return false
+}
+
+async function backupSingle(ctx, root, { name, path, enabled, id }) {
+  const expected = activePath(root, name) + (enabled ? '' : '.disabled')
+  if (path !== expected || fingerprint([enabled ? 'skill' : 'disabled', path, await readFile(path)]) !== id) {
+    throw new ExtensionError('文件已更改，请刷新。', 409)
+  }
+  const backup = join(root, name + '.' + randomUUID() + '.bak')
+  await move(path, backup)
+  try {
+    if (enabled && !await waitForSkill(ctx, name, path, false)) throw new ExtensionError('正在刷新技能，请重试。',409)
+  } catch (error) {
+    await move(backup, path)
+    throw error
+  }
+  return () => move(backup, path)
+}
+
 export async function writeSkill(ctx, entries, input) {
   const { action, id, text } = input
   const root = await rootPath()
-  const existing = entries.find(s => s.managed && s.id === id)
+  const existing = entries.find(s => s.kind === 'skill' && (s.managed || s.removable) && s.id && s.id === id)
+  if (action === 'install-package') return installPackages(root, entries, input, item => backupSingle(ctx, root, item))
+  if (existing?.package || action === 'restore-packages') {
+    await changePackage(root, existing, action)
+    if (existing?.native && action !== 'restore-packages' &&
+        !await waitForSkill(ctx, existing.name, join(root, existing.name, 'SKILL.md'), action === 'enable')) {
+      throw new ExtensionError('目录已更新，工作台技能列表尚未刷新，请重试。',409)
+    }
+    return
+  }
+  if (action === 'delete' && existing) { await backupSingle(ctx, root, existing); return }
+  if (!['install','update','enable','disable','delete'].includes(action)) throw new ExtensionError('未知技能操作。')
   const add = action === 'install'
   const update = action === 'update'
   const incoming = add || update ? parseSkill(text) : null
@@ -112,7 +155,7 @@ export async function writeSkill(ctx, entries, input) {
   const enabled = add || update || action === 'enable'
   const path = activePath(root, name)
   const disabled = path + '.disabled'
-  if (!update && enabled && entries.some(s => s.kind === 'skill' && !s.source && s.name === name && (s.enabled || add))) {
+  if (!update && enabled && entries.some(s => s.kind === 'skill' && s.name === name && (s.enabled || add))) {
     throw new ExtensionError('已存在同名技能。', 409)
   }
   const backup = update && join(root, name + '.' + randomUUID() + '.bak')
@@ -141,13 +184,7 @@ export async function writeSkill(ctx, entries, input) {
   }
   // A definition can be cached while the watcher is settling. For a
   // replacement, require the new body and description, not only its path.
-  for (let tries = 0; tries < 40; tries++) {
-    const skill = await ctx.skills.get(name, { signal: AbortSignal.timeout(2000) })
-    if (!enabled && skill?.path !== path) return
-    if (enabled && skill?.path === path && skill.content && (!incoming ||
-      (skill.description === incoming.description && skill.content.replaceAll('\r\n', '\n') === incoming.body))) return
-    await sleep(100)
-  }
+  if (await waitForSkill(ctx, name, path, enabled, incoming)) return
   if (enabled && (!incoming || await readFile(path) === text)) {
     await move(path, backup ? path + '.' + randomUUID() + '.rejected' : disabled)
     if (backup) await move(backup, path)
