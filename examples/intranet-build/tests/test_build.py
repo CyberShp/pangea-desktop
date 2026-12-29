@@ -121,6 +121,47 @@ class BuildAdapterTest(unittest.TestCase):
     def test_skill(self):
         self.lifecycle("skill")
 
+    def test_skill_fetch(self):
+        job = self.invoke("skill", "start", INPUT)
+        job.pop("state")
+        for _ in range(2):
+            self.invoke("skill", "status", job)
+        item, = self.invoke("skill", "artifacts", job)["artifacts"]
+        self.assertEqual(item.pop("file_name"), "company-demo.zip")
+        ids = dict(**job, **item)
+        source = self.root / item["artifact_ref"]
+        data = source.read_bytes()
+        target = self.root / "目录 .part"
+        env = dict(os.environ, PANGEA_BUILD_STATE_DIR=str(self.root), PANGEA_FETCH_TARGET=str(target))
+
+        def call(offset, error=None, **changes):
+            value = dict(ids, offset=offset, **changes)
+            proc = subprocess.run([*PYTHON, SKILL / "scripts/fetch.py"], input=line(value), env=env,
+                                  capture_output=True, encoding="utf-8", timeout=10)
+            if error:
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertEqual(proc.stdout, "")
+                self.assertEqual(proc.stderr.strip(), error)
+            else:
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(json.loads(proc.stdout), dict(ids, bytes_written=len(data),
+                                                             total_bytes=len(data), complete=True))
+                self.assertEqual(target.read_bytes(), data)
+
+        target.write_bytes(data[:7])
+        call(0, "INVALID_FETCH_TARGET")
+        call(7, "INVALID_REQUEST", target="ignored")
+        call(7, "ARTIFACT_CHANGED", artifact_ref="../wrong.zip")
+        call(7, "ARTIFACT_CHANGED", package_id="wrong")
+        call(7, "ARTIFACT_CHANGED", package_sha256="0" * 64)
+        self.assertEqual(target.read_bytes(), data[:7])
+        call(7)
+        call(len(data))  # Lost completion receipt.
+        target.write_bytes(b"")
+        call(0)
+        source.write_bytes(b"replaced")
+        call(len(data), "ARTIFACT_CHANGED")
+
     def test_mcp(self):
         self.lifecycle("mcp")
 

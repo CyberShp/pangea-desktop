@@ -1,7 +1,7 @@
 // Exercise the real profile, HTTP endpoint, filesystem watcher and the
 // live-verification context with an isolated installation.
 import assert from 'node:assert/strict'
-import { cp, mkdtemp, mkdir, realpath, rm, writeFile, readFile } from 'node:fs/promises'
+import { cp, mkdtemp, mkdir, realpath, rm, writeFile, readFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { zipSync } from 'fflate'
@@ -115,6 +115,29 @@ try {
   assert.equal(await buildProvider(),undefined)
   assert.equal(await host.ctx.skills.get(build.name),undefined)
   assert.equal(row(after).name,'demo-query')
+  // Ordinary skill imports must never implicitly enable a build adapter.
+  const kit = join(import.meta.dirname,'../../../../examples/intranet-build/skill/company-build')
+  const payload = {}
+  for (const path of ['SKILL.md','pangea.json',...(await readdir(join(kit,'scripts'))).map(name=>'scripts/'+name)]) {
+    payload['company-build/'+path] = await readFile(join(kit,path))
+  }
+  const archive = b64(zipSync(payload))
+  await request({action:'install-package',zip:archive},400)
+  await request({action:'install-build',files:[{path:'SKILL.md',data:b64(text('demo'))}]},400)
+  await request({action:'install-build',zip:b64(zipSync({...payload,'company-build/scripts/unexpected.txt':Buffer.from('bad')}))},400)
+  assert.equal(await buildProvider(),undefined)
+  const firstBuild = row(await request({action:'install-build',zip:archive}),'company-build')
+  assert.ok(firstBuild && !firstBuild.eligible)
+  assert.equal((await buildProvider()).fetch,true)
+  assert.equal((await buildProvider()).id,buildBefore.id)
+  await request({action:'install-build',zip:archive},409)
+  await request({action:'delete',id:firstBuild.id})
+  delete payload['company-build/scripts/fetch.py']
+  const legacyFiles = Object.entries(payload).map(([path,data]) => ({path, data:b64(data)}))
+  await request({action:'install-build',files:legacyFiles})
+  assert.deepEqual((await buildProvider()).tools,['start','status','artifacts','cancel'])
+  assert.equal((await buildProvider()).fetch,undefined)
+  console.log('Explicit build ZIP and legacy folder imports, wrong manifest and duplicate rejection passed')
   console.log('Native directory and single-file deletion, large imports, ZIP replacement, verification, analysis and registration recovery passed')
 } finally {
   await host?.stop()

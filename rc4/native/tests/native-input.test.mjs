@@ -13,7 +13,7 @@ test('native choices outside work accept explicit user input without moving the 
   await mkdir(work,{recursive:true})
   const sample=join(source,'源码.c')
   await writeFile(sample,'original')
-  for (const [purpose,path] of [['repository',source],['workspace',source],[undefined,work],
+  for (const [purpose,path] of [['repository',source],['workspace',source],['build-packages',source],[undefined,work],
     ['coverage',join(root,'结果.xlsx')],['dts-file',join(root,'dts.csv')]]) {
     const file=['coverage','dts-file'].includes(purpose)
     if (file) await writeFile(path,'sample')

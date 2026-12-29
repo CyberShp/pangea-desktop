@@ -8,7 +8,7 @@ import { join, isAbsolute, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { maintenanceDialog, queueImport, type MaintenanceRequest } from './maintenance-dialog'
-import { openBuildLink } from './build-link'
+import { openBuildDirectory, openBuildLink } from './build-link'
 import { selectNativeInput } from './native-input'
 import { showPrecisionDialog } from './runtime/precision-dialog'
 import { installUpdateController, validUpdateAction } from './installed-update-menu'
@@ -85,6 +85,11 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
     if (!product || check || event.sender!==web || event.senderFrame!==web.mainFrame ||
         new URL(web.mainFrame.url).origin!==origin) return 'blocked'
     return openBuildLink(value, url=>shell.openExternal(url))
+  })
+  ipcMain.handle('pangea:open-build-directory', (event,value:unknown)=>{
+    if (!product || check || event.sender!==web || event.senderFrame!==web.mainFrame ||
+        new URL(web.mainFrame.url).origin!==origin) return 'blocked'
+    return openBuildDirectory(value, path=>shell.openPath(path))
   })
   let securityAlerts = 0
   web.on('console-message',(details)=>{

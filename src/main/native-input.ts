@@ -19,6 +19,7 @@ export async function selectNativeInput(kind: Kind, purpose: unknown, show: Dial
     } else return null
     options.filters.push({name:'所有文件',extensions:['*']})
   } else if (purpose === 'repository') options.title = '选择源码仓库目录'
+  else if (purpose === 'build-packages') options.title = '选择构建包保存目录'
   else if (purpose === undefined || purpose === 'workspace') options.title = '选择工作区目录'
   else return null
 

@@ -4,7 +4,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, relative, sep } from 'node:path'
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { boot } from '../rc4/native/boot.mjs'
@@ -22,7 +22,7 @@ if (!phase) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'build-jobs-')))
   try {
     process.env.PANGEA_RC4_INSTANCE_ROOT = root
-    for (const step of ['skill', 'restart', 'mcp-restart', 'agent']) {
+    for (const step of ['skill', 'restart', 'resume-download', 'mcp-restart', 'agent']) {
       const child = spawnSync(process.execPath, [import.meta.filename, step, name], { stdio: 'inherit', timeout: 65000 })
       assert.equal(child.status, 0, step)
     }
@@ -35,6 +35,14 @@ if (!phase) {
   const mcpState = join(env.HOME, 'demo-mcp')
   if (phase === 'skill') {
     cpSync(join(kit, 'skill/company-build'), join(env.DSH_HOME, 'skills/company-build'), { recursive: true, errorOnExist: true, force: false })
+    // Interrupt the first download at a known offset, after real bytes reach
+    // disk and before Python returns a receipt. Modify only the fixture copy.
+    const fixture = join(env.DSH_HOME, 'skills/company-build/scripts/fetch.py')
+    writeFileSync(fixture, readFileSync(fixture, 'utf8')
+      .replace('end = min(total, offset + 8 * 1024 * 1024)',
+        "end = 7 if job['build_id'] == 'bundle-one' and not offset else total")
+      .replace('os.fsync(dst.fileno())',
+        "os.fsync(dst.fileno())\n        if end == 7:\n            import time\n            time.sleep(45)"))
     const date = new Date().toISOString()
     const put = (dir, name, value) => {
       mkdirSync(dir, { recursive: true })
@@ -106,6 +114,27 @@ if (!phase) {
       assert.ok(job.job_id.startsWith('demo-'))
       return job
     }
+    async function waitForPackage(job, expected, selected = scope) {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const { packages } = await api({ view:'pipeline-packages' }, selected)
+        const matches = packages.filter(p => p.request_id === job.request_id)
+        assert.ok(matches.length <= 1, 'Multiple local copies for the same package')
+        const [item] = matches
+        if (item?.state === 'failed') assert.fail(item.message)
+        if (item?.state === expected && (expected !== 'downloading' || item.bytes_written === 7)) {
+          assert.equal(item.job_id, job.job_id)
+          if (expected === 'downloading') assert.equal(item.path, '')
+          if (expected === 'ready') {
+            const bytes = readFileSync(item.path)
+            assert.equal(item.bytes_written, bytes.length)
+            assert.equal(createHash('sha256').update(bytes).digest('hex'), item.package_sha256)
+          }
+          return item
+        }
+        await sleep(150)
+      }
+      assert.fail('Package never reached ' + expected)
+    }
     async function restored(kind) {
       const { binding, descriptor } = await config(kind)
       assert.equal(binding.provider_id, descriptor.id)
@@ -134,6 +163,20 @@ if (!phase) {
       console.log('Skill submitted, stopping host before first poll')
     } else if (phase === 'restart') {
       const job = await restored('skill')
+      await waitForPackage(job, 'downloading')
+      console.log('Stopping DSH with a seven-byte partial file and no transfer receipt')
+    } else if (phase === 'resume-download') {
+      const [job] = await history()
+      const downloaded = await waitForPackage(job,'ready')
+      const root = join(env.HOME,'artifacts')
+      assert.equal((await api({view:'pipeline-packages'})).settings.root,root)
+      const parts = relative(root,downloaded.path).split(sep)
+      assert.equal(parts.length,4)
+      assert.ok(!parts.includes('..'))
+      assert.equal(parts.at(-1),'company-demo.zip')
+      assert.equal((await waitForPackage(job,'ready',other)).path,downloaded.path)
+      assert.equal((await history()).length,1)
+      console.log('Skill resumed the original ZIP, SHA-256 matched and both Runs share one file')
       let saved
       for await (const value of ctx.connectors.watchServers(AbortSignal.timeout(5000))) { saved = value; break }
       await ctx.connectors.saveServer({ name: 'company-ci', transport: 'stdio', command: env.PANGEA_PYTHON,
@@ -190,11 +233,21 @@ if (!phase) {
       const skill = await config('skill')
       await api({ action:'pipeline-bind', revision:skill.revision, binding:{...skill.binding,allow_agent:true} })
       const skillScope = { ...scope, build_id:'bundle-skill-agent' }
+      const newRoot = join(env.HOME, '测试 取包位置')
+      await api({action:'pipeline-packages-config',auto_fetch:false,directory:newRoot})
       const fromSkill = await execute('start', skillScope.build_id)
       assert.equal(fromSkill.value?.state, 'queued', fromSkill.error?.message)
       const [job] = (await api({view:'pipeline-jobs'},skillScope)).jobs
       for (let i=0; i<2; i++) await api({ action:'pipeline-refresh', request_id:job.request_id }, skillScope)
       assert.equal((await execute('status', skillScope.build_id)).value.registered, true)
+      const remote = await waitForPackage(job,'remote',skillScope)
+      await api({action:'pipeline-package-fetch',id:remote.id},skillScope)
+      const manual = await waitForPackage(job,'ready',skillScope)
+      assert.ok(manual.path.startsWith(newRoot + sep))
+      const old = (await api({view:'pipeline-packages',build_id:'bundle-one'})).packages[0]
+      assert.equal(old.state,'ready')
+      assert.ok(old.path.startsWith(join(env.HOME,'artifacts') + sep))
+      console.log('Manual retrieval into a custom directory preserved the earlier package')
       console.log('Discussion reads available, starts denied when disabled or across Runs, submitted once and tracked through registration')
     }
   } finally { await host.stop() }

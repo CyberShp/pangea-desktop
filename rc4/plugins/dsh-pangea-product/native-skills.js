@@ -9,6 +9,7 @@ import { liveSkillKey } from 'dsh-pangea-companion/skill-library'
 import { fingerprint } from './analysis-extensions.js'
 import { changePackage, describeSkillFiles, installPackages, packageRows } from './skill-packages.js'
 import { ExtensionError } from './skill-import.js'
+import { buildDeclaration } from './build-skill.js'
 
 export { ExtensionError }
 
@@ -136,6 +137,25 @@ export async function writeSkill(ctx, entries, input) {
   const { action, id, text } = input
   const root = await rootPath()
   const existing = entries.find(s => s.kind === 'skill' && (s.managed || s.removable) && s.id && s.id === id)
+  if (action === 'install-build') {
+    return installPackages(root, entries, input, null, {
+      validate({ name, files }) {
+        const doc = parseSkill(files.get('SKILL.md').toString('utf8'))
+        const scripts = new Map(files)
+        scripts.delete('SKILL.md')
+        scripts.delete('pangea.json')
+        try {
+          buildDeclaration(doc.name, files.get('pangea.json'), scripts)
+        } catch { throw new ExtensionError('请核对构建技能名称、pangea.json 及 scripts 目录下的 Python 文件。') }
+        if (doc.name !== name) throw new ExtensionError('构建技能名称不匹配。')
+      },
+      async confirm(name, dest) {
+        if (!await waitForSkill(ctx, name, join(dest, 'SKILL.md'), true)) {
+          throw new ExtensionError('工作台未识别新构建技能，已撤销本次安装，请检查技能声明。',409)
+        }
+      },
+    })
+  }
   if (action === 'install-package') return installPackages(root, entries, input, item => backupSingle(ctx, root, item))
   if (existing?.package || action === 'restore-packages') {
     await changePackage(root, existing, action)

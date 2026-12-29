@@ -1,6 +1,7 @@
 import { fingerprint, currentRows } from './analysis-extensions.js'
 import { mcpRows } from './native-extensions.js'
 import { buildSkills, executeSkill } from './build-skill.js'
+import { fetchArtifact } from './build-fetch.js'
 
 const actions = new Set(['start', 'status', 'artifacts', 'cancel'])
 const object = value => value && typeof value === 'object' && !Array.isArray(value)
@@ -108,6 +109,7 @@ export function installBuildProviders(ctx) {
   // Keep bound MCP schemas out of the model's inherited tool declarations.
   // The dispatch check below also covers stale steps and local overrides.
   const masks = new Map()
+  const transfers = new Map()
   let denied = new Set()
   const release = agent => {
     const dispose = masks.get(agent)
@@ -124,6 +126,9 @@ export function installBuildProviders(ctx) {
       typeof row.provider === 'string' && object(row.tools)))
     bindings = structuredClone(rows)
     epoch++
+    for (const [controller, id] of transfers) {
+      if (!bindings.some(b => b.kind === 'skill' && b.provider_id === id)) controller.abort()
+    }
     const names = new Set(rows.filter(row => row.kind === 'mcp').flatMap(row =>
       Object.values(row.tools).map(tool => 'mcp__' + row.provider + '__' + tool)))
     if (names.size === denied.size && [...names].every(name => denied.has(name))) return
@@ -152,9 +157,18 @@ export function installBuildProviders(ctx) {
     attach(agent)
   }, { global: true })
   ctx.on('agent/disposed', ({ agent }) => release(agent), { global: true })
-  ctx.effect(() => () => { for (const agent of masks.keys()) release(agent) })
+  ctx.effect(() => () => {
+    for (const controller of transfers.keys()) controller.abort()
+    for (const agent of masks.keys()) release(agent)
+  })
   ctx.on('pangea/build-guard-changed', set)
   ctx.on('pangea/build-providers', () => providers(ctx))
+  ctx.on('pangea/build-fetch', async request => {
+    const controller = new AbortController()
+    transfers.set(controller, request?.provider_id)
+    try { return await fetchArtifact(ctx, guard, request, controller.signal) }
+    finally { transfers.delete(controller) }
+  })
   ctx.on('pangea/build-invoke', async request => {
     try { return await invoke(ctx, guard, request) }
     catch {

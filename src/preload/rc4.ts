@@ -14,6 +14,8 @@ if (process.isMainFrame && window.location.origin === expected && /^http:\/\/127
     contextBridge.exposeInMainWorld('__PANGEA_BUILD_LINK__', {
       open: (url: string) => navigator.userActivation.isActive
         ? ipcRenderer.invoke('pangea:open-build-link',url) : Promise.resolve('blocked'),
+      openDirectory: (directory: string) => navigator.userActivation.isActive
+        ? ipcRenderer.invoke('pangea:open-build-directory',directory) : Promise.resolve('blocked'),
     })
     contextBridge.exposeInMainWorld('dshDesktopDirectoryPicker', {
       precision: () => ipcRenderer.invoke('pangea:select-precision'),

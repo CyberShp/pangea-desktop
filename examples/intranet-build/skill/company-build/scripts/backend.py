@@ -129,6 +129,9 @@ def run_skill(action):
         check(len(raw) <= MAX_BYTES)
         payload = json.loads(raw.decode("utf-8"))
         receipt = dispatch(Path(os.environ["PANGEA_BUILD_STATE_DIR"]), action, payload)
+        if action == "artifacts":
+            # File names are optional display hints for the local Skill only.
+            receipt["artifacts"][0]["file_name"] = "company-demo.zip"
     except Rejected as exc:
         sys.exit(str(exc))
     except Exception:

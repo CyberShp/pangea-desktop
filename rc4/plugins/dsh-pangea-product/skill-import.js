@@ -82,7 +82,7 @@ function skillName(bytes, folder) {
 
 // Parse every package before touching a live directory. A parent folder can
 // include unrelated files and several independent skill subdirectories.
-export async function readPackages({ files, zip }) {
+export async function readPackages({ files, zip }, { build = false } = {}) {
   const paths = new Set()
   const items = []
   const packages = new Map()
@@ -115,13 +115,14 @@ export async function readPackages({ files, zip }) {
     const pkg = packages.get(folder)
     if (pkg) pkg.files.set(path.slice(folder.length), bytes)
   }
+  if (build) return [...packages.values()] // The dedicated installer validates the complete build declaration.
   for (const pkg of packages.values()) {
     const manifest = pkg.files.get('pangea.json')
     if (manifest) {
       let config
       try { config = JSON.parse(manifest.toString('utf8')) } catch { /* custom metadata */ }
       if (config?.capability === 'build' || config?.protocol === 'pangea-build-v1') {
-        throw new ExtensionError(pkg.name + ' 是自动化构建技能，请把完整目录放入构建技能目录后绑定。')
+        throw new ExtensionError(pkg.name + ' 是自动化构建技能，请选择「安装为构建技能」。')
       }
     }
   }

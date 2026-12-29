@@ -41,6 +41,10 @@ async function mount(t) {
     if (url === '/api/pangea-companion/environments?ssh_targets=1') {
       return ok({ssh_targets:[{id:'one',name:'主机一',updatedAt:'2026-12-26T12:34:00.000Z',targets:['host']}]})
     }
+    if (url === '/api/pangea-product/native-extensions?view=skills') {
+      if (init.body) updates.push(JSON.parse(init.body))
+      return ok({...fixture,locations:{build:'sample/skills'}})
+    }
     if (url === '/api/pangea-product/native-extensions?view=mcp') return ok(fixture)
     assert.equal(url,'/api/pangea-product/native-extensions?view=bindings')
     if (init.body) {
@@ -194,4 +198,23 @@ test('failed save retains user edits, stale views reload and discussion links go
   assert.match(el('[aria-label="SSH MCP"]').textContent,/原连接已变化/)
   await choose('SSH 环境','')
   assert.equal(fixture.ssh.environmentId,'')
+})
+
+test('build installation is explicit for archives and never offered on a standalone skill page',async t=>{
+  const {win,act,show,el,click,events,updates} = await mount(t)
+  await show('skills')
+  const select = (mode,name)=>act(()=>{
+    const input = el('[data-ext-action="'+mode+'"] input')
+    Object.defineProperty(input,'files',{value:[new win.File(['sample'],name)]})
+    input.dispatchEvent(new win.Event('change',{bubbles:true}))
+  })
+  const button = '[data-ext-action="install-build"]'
+  assert.equal(el(button),null)
+  await select('md','SKILL.md')
+  assert.equal(el(button),null)
+  await select('zip','demo.zip')
+  await click(button)
+  assert.deepEqual(updates,[{action:'install-build',zip:Buffer.from('sample').toString('base64'),revision:1}])
+  assert.equal(events.at(-1),'catalog')
+  assert.match(el('[role="status"]').textContent,/流程绑定/)
 })

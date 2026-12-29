@@ -195,7 +195,7 @@ async function change(ctx, input, view, buildGuard) {
     else required.delete(id)
     return ctx.settings.update(POLICY, { requiredMcp:[...required] }, revision)
   }
-  if (['install', 'update', 'enable', 'disable', 'install-package', 'restore-packages', 'delete'].includes(action)) {
+  if (['install', 'update', 'enable', 'disable', 'install-package', 'install-build', 'restore-packages', 'delete'].includes(action)) {
     if (view === 'mcp' || unavailable.skill) throw new ExtensionError('请先重新读取技能列表。', 503)
     const native = entries.find(s => s.kind === 'skill' && s.native && s.id && s.id === id)
     if (buildGuard && native && (action === 'delete' || action === 'disable')) {
