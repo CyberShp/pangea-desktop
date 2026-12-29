@@ -135,3 +135,78 @@ func (l layout) validateInstall(legacy layout) error {
 	}
 	return nil
 }
+
+// Called under manager.lock, after Setup has bound the registered program and
+// data roots. The launcher never guesses its installation from directory names.
+func (l layout) repairIndex(registered layout, display string) error {
+	if !l.same(registered) || !l.validLocations() || !direct(l.root) || !direct(l.data) || !direct(l.dir("")) ||
+		!validVersion(display) || !validVersion(setupVersion) || newer(display, setupVersion) {
+		return invalid
+	}
+	for _, file := range []string{filepath.Join(l.root, "PANGEA.exe"), filepath.Join(l.data, "manager.lock")} {
+		info, err := os.Lstat(file)
+		if err != nil || !info.Mode().IsRegular() {
+			return invalid
+		}
+	}
+	pointer := filepath.Join(l.root, "current.json")
+	data, err := small(pointer)
+	if err == nil {
+		// Read bindings independently: a malformed version field must never
+		// conceal an explicit path conflict in an otherwise valid JSON object.
+		if json.Valid(data) {
+			var paths struct{ Program, Data string }
+			if json.Unmarshal(data, &paths) != nil ||
+				paths.Program != "" && !strings.EqualFold(paths.Program, l.root) ||
+				paths.Data != "" && !strings.EqualFold(paths.Data, l.data) {
+				return invalid
+			}
+			if _, _, err := readInstallation(l.root, layout{}); err == nil {
+				return invalid
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		st, e := os.Lstat(pointer)
+		if e != nil || !st.Mode().IsRegular() || st.Size() != 0 {
+			return invalid
+		}
+	}
+	var restored state
+	last, err := small(filepath.Join(l.root, "last-good.json"))
+	if err == nil {
+		var doc installation
+		if json.Unmarshal(last, &doc) != nil || !doc.valid() || doc.Pending != "" ||
+			!l.same(layout{doc.Program, doc.Data}) || l.check(doc.Active) != nil {
+			return invalid
+		}
+		restored = doc.state
+	} else if os.IsNotExist(err) {
+		// Before last-good.json existed the registered version must match
+		// precisely one installer-owned version with a readable manifest.
+		entries, e := os.ReadDir(l.dir(""))
+		if e != nil {
+			return e
+		}
+		for _, entry := range entries {
+			if version(entry.Name()) == display && l.check(entry.Name()) == nil {
+				// Registration precedes first boot. This is a candidate, not
+				// proof of a healthy launch or a safe rollback target.
+				if restored.Pending != "" {
+					return invalid
+				}
+				restored.Pending = entry.Name()
+			}
+		}
+	} else {
+		return err
+	}
+	if !restored.valid() || newer(version(restored.Active), setupVersion) {
+		return invalid
+	}
+	if len(data) > 0 {
+		if err := atomicWrite(filepath.Join(l.root, "current.broken-"+nonce()+".json"), strings.NewReader(string(data))); err != nil {
+			return err
+		}
+	}
+	return l.save(restored)
+}

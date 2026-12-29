@@ -131,3 +131,90 @@ func TestRedirectedAncestorBlockedBeforeDirectoryCreation(t *testing.T) {
 	}
 	missing(t, filepath.Join(other, "nested"))
 }
+
+func TestRepairDamagedInstallationPointer(t *testing.T) {
+	for _, original := range []string{"missing", "", "{broken", "{}"} {
+		for _, legacy := range []bool{false, true} {
+			t.Run(original, func(t *testing.T) {
+				l := fixture(t)
+				put(t, filepath.Join(l.data, "manager.lock"), "")
+				file := filepath.Join(l.data, "project", "result.json")
+				put(t, file, "untouched")
+				good := promote(t, l, stage(t, l, "5.1.0"))
+				if legacy {
+					must(t, os.Remove(filepath.Join(l.root, "last-good.json")))
+				}
+				current := filepath.Join(l.root, "current.json")
+				if original == "missing" {
+					must(t, os.Remove(current))
+				} else {
+					put(t, current, original)
+				}
+				bad := layout{l.root, l.data + "-other"}
+				if l.repairIndex(bad, "5.1.0") == nil || l.repairIndex(l, "9.0.0") == nil {
+					t.Fatal("accepted mismatched binding or downgrade")
+				}
+				must(t, l.repairIndex(l, "5.1.0"))
+				if legacy {
+					expectState(t, l, state{Pending: good.Active})
+					missing(t, filepath.Join(l.root, "last-good.json"))
+				} else {
+					expectState(t, l, good)
+				}
+				must(t, l.validateInstall(l))
+				promote(t, l, stage(t, l, "5.2.0"))
+				must(t, l.remove())
+				missing(t, filepath.Join(l.root, "last-good.json"))
+				expectFile(t, file, "untouched")
+			})
+		}
+	}
+}
+
+func TestRepairKeepsLastHealthyVersionAndRejectsUnknownOwnership(t *testing.T) {
+	l := fixture(t)
+	put(t, filepath.Join(l.data, "manager.lock"), "")
+	good := promote(t, l, stage(t, l, "5.1.0"))
+	stage(t, l, "5.1.1")
+	pointer := filepath.Join(l.root, "current.json")
+	put(t, pointer, "{")
+	must(t, l.repairIndex(l, "5.1.1"))
+	expectState(t, l, good)
+	put(t, pointer, "{")
+	must(t, os.Remove(filepath.Join(l.dir(good.Active), ".pangea-version")))
+	if l.repairIndex(l, "5.1.0") == nil {
+		t.Fatal("recovered an unowned version")
+	}
+	expectFile(t, pointer, "{")
+}
+
+func TestLegacyRepairDoesNotPromoteOrPruneAnUntriedUpgrade(t *testing.T) {
+	l := fixture(t)
+	lock := filepath.Join(l.data, "manager.lock")
+	good := promote(t, l, stage(t, l, "5.0.1"))
+	candidate := stage(t, l, "5.0.2")
+	must(t, os.Remove(filepath.Join(l.root, "last-good.json")))
+	pointer := filepath.Join(l.root, "current.json")
+	must(t, os.Remove(pointer))
+	if l.repairIndex(l, "5.0.2") == nil {
+		t.Fatal("missing original lock")
+	}
+	missing(t, lock)
+	put(t, lock, "")
+	put(t, pointer, `{"data":"elsewhere","trying":"bad"}`)
+	if l.repairIndex(l, "5.0.2") == nil {
+		t.Fatal("rebound redirected installation")
+	}
+	must(t, os.Remove(pointer))
+	must(t, l.repairIndex(l, "5.0.2"))
+	expectState(t, l, state{Pending: candidate.Pending})
+	missing(t, filepath.Join(l.root, "last-good.json"))
+	next := stage(t, l, "5.0.3")
+	if next.Active != "" {
+		t.Fatal("unverified rollback was selected")
+	}
+	must(t, l.check(good.Active))
+	must(t, l.check(candidate.Pending))
+	missing(t, filepath.Join(l.root, "last-good.json"))
+	promote(t, l, next)
+}

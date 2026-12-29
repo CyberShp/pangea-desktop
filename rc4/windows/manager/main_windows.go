@@ -37,6 +37,7 @@ func execute(mode string, args []string) error {
 	}
 	legacy := layout{filepath.Join(local, "Programs", "PANGEA"), filepath.Join(local, "PANGEA-Data")}
 	var l layout
+	repair := false
 	switch mode {
 	case "--progress":
 		if len(args) != 0 || !strings.EqualFold(filepath.Base(exe), "manager.exe") {
@@ -55,7 +56,12 @@ func execute(mode string, args []string) error {
 			}
 		} else {
 			if err := l.validateInstall(legacy); err != nil || mode == "--validate" {
-				return err
+				// Only a direct Setup reinstall may recover a damaged pointer.
+				// Launch, uninstall, validation and unattended updates stay read-only here.
+				if mode != "--install" || !l.validLocations() || !direct(l.root) || !direct(l.data) {
+					return err
+				}
+				repair = true
 			}
 			if err := ensureTree(l.data); err != nil {
 				return err
@@ -75,9 +81,19 @@ func execute(mode string, args []string) error {
 	if !l.validLocations() || !direct(l.data) {
 		return invalid
 	}
+	disposition := uint32(syscall.OPEN_ALWAYS)
+	if repair {
+		registered, _ := registeredLayout(legacy)
+		if !registered.same(l) {
+			return invalid
+		}
+		// A pre-existing manager lock identifies the original profile. Never
+		// create the very evidence used to recognize a damaged installation.
+		disposition = syscall.OPEN_EXISTING
+	}
 	lockPath, _ := syscall.UTF16PtrFromString(filepath.Join(l.data, "manager.lock"))
 	// Kernel lifetime, cross-session, no stale PID files or forced shutdowns.
-	handle, e := syscall.CreateFile(lockPath, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL|syscall.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	handle, e := syscall.CreateFile(lockPath, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil, disposition, syscall.FILE_ATTRIBUTE_NORMAL|syscall.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if e != nil {
 		if errors.Is(e, syscall.Errno(32)) {
 			return inUse
@@ -85,6 +101,12 @@ func execute(mode string, args []string) error {
 		return e
 	}
 	defer syscall.CloseHandle(handle)
+	if repair {
+		registered, display := registeredLayout(legacy)
+		if err := l.repairIndex(registered, display); err != nil {
+			return err
+		}
+	}
 	if mode == "--install" || mode == "--install-update" {
 		if err := ensureTree(l.root); err != nil {
 			return err
@@ -160,4 +182,36 @@ func main() {
 		}
 		os.Exit(1)
 	}
+}
+
+// Read the same per-user 64-bit installation entry that Setup uses.
+// A caller-supplied folder by itself is never sufficient to authorize repair.
+func registeredLayout(legacy layout) (layout, string) {
+	key, _ := syscall.UTF16PtrFromString(`Software\Microsoft\Windows\CurrentVersion\Uninstall\PANGEADesktop`)
+	var h syscall.Handle
+	if syscall.RegOpenKeyEx(syscall.HKEY_CURRENT_USER, key, 0, syscall.KEY_QUERY_VALUE|syscall.KEY_WOW64_64KEY, &h) != nil {
+		return layout{}, ""
+	}
+	defer syscall.RegCloseKey(h)
+	read := func(name string) (string, error) {
+		field, _ := syscall.UTF16PtrFromString(name)
+		var kind uint32
+		value := make([]uint16, 32768)
+		size := uint32(len(value) * 2)
+		err := syscall.RegQueryValueEx(h, field, nil, &kind, (*byte)(unsafe.Pointer(&value[0])), &size)
+		if err != nil {
+			return "", err
+		}
+		if kind != syscall.REG_SZ || size < 2 || size%2 != 0 {
+			return "", invalid
+		}
+		return syscall.UTF16ToString(value[:size/2]), nil
+	}
+	root, _ := read("InstallLocation")
+	display, _ := read("DisplayVersion")
+	data, err := read("DataLocation")
+	if errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) && strings.EqualFold(root, legacy.root) && display == "5.0.0" {
+		data = legacy.data
+	}
+	return layout{root, data}, display
 }

@@ -147,6 +147,11 @@ try {
   assert.deepEqual(provider.main_package,{include:'array',exclude:'array'})
   await request({action:'delete',id:withConfig.id})
   delete payload['company-build/scripts/fetch.py']
+  // A legal build directory can exceed 512 KiB after JSON/base64 encoding.
+  for (const name of ['start', 'status']) {
+    const file = 'company-build/scripts/' + name + '.py'
+    payload[file] = Buffer.concat([payload[file], Buffer.from('\n#' + 'x'.repeat(200 * 1024))])
+  }
   const legacyFiles = Object.entries(payload).map(([path,data]) => ({path, data:b64(data)}))
   await request({action:'install-build',files:legacyFiles})
   assert.deepEqual((await buildProvider()).tools,['start','status','artifacts','cancel'])

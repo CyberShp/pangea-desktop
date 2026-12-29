@@ -214,7 +214,7 @@ async function change(ctx, input, view, buildGuard) {
   } else throw new ExtensionError('未知操作。')
 }
 
-async function body(req, origin, view) {
+export async function readExtensionBody(req, origin, view) {
   if (req.headers.origin !== origin || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
     throw new ExtensionError('仅允许同源操作。', 403)
   }
@@ -231,7 +231,7 @@ async function body(req, origin, view) {
   try {
     value = JSON.parse(Buffer.concat(chunks).toString('utf8'))
   } catch { /* invalid JSON */ }
-  if (value?.action !== 'install-package' && length > 512 * 1024) throw new ExtensionError('请求过大。', 413)
+  if (!['install-package', 'install-build'].includes(value?.action) && length > 512 * 1024) throw new ExtensionError('请求过大。', 413)
   if (value && typeof value === 'object' && !Array.isArray(value)) return value
   throw new ExtensionError('请求格式错误。')
 }
@@ -257,7 +257,7 @@ export function apply(ctx, buildGuard) {
     try {
       const view = new URL(req.url, 'http://localhost').searchParams.get('view')
       if (req.method === 'POST') {
-        const input = await body(req, ctx.webServer.getOrigin(), view)
+        const input = await readExtensionBody(req, ctx.webServer.getOrigin(), view)
         const pending = tail.then(() => change(ctx, input, view, buildGuard))
         tail = pending.catch(() => {})
         await pending

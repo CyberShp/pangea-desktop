@@ -160,7 +160,15 @@ func (l layout) save(s state) error {
 		return invalid
 	}
 	bytes, _ := json.Marshal(installation{s, l.root, l.data})
-	return atomicWrite(filepath.Join(l.root, "current.json"), strings.NewReader(string(bytes)))
+	if err := atomicWrite(filepath.Join(l.root, "current.json"), strings.NewReader(string(bytes))); err != nil {
+		return err
+	}
+	// Never make an untried update the recovery baseline. A failed second
+	// write cannot invalidate a successfully committed launch.
+	if s.Active != "" && s.Pending == "" {
+		_ = atomicWrite(filepath.Join(l.root, "last-good.json"), strings.NewReader(string(bytes)))
+	}
+	return nil
 }
 func (l layout) load() (state, error) {
 	bound, s, e := readInstallation(l.root, l)
@@ -364,7 +372,11 @@ func (l layout) installWithProgress(exe string, report installReporter) error {
 		}
 		ok = true
 	}
-	l.prune(s)
+	// After repairing a pre-backup installation, none of the old versions
+	// has a proven launch. Keep them until the new one passes its first boot.
+	if s.Active != "" {
+		l.prune(s)
+	}
 	return nil
 }
 
@@ -376,6 +388,9 @@ func (l layout) remove() error {
 		return e
 	}
 	if err := l.prune(state{}); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(l.root, "last-good.json")); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	if err := os.Remove(filepath.Join(l.root, "current.json")); err != nil {

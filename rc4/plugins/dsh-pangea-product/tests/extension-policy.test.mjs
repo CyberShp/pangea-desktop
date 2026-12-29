@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { analysisMcpServers, fingerprint, prepareAnalysisExtensions } from '../analysis-extensions.js'
 import { installBuildProviders } from '../build-providers.js'
-import { forwardingReason, POLICY, readCatalog } from '../native-extensions.js'
+import { forwardingReason, POLICY, readCatalog, readExtensionBody } from '../native-extensions.js'
 
 test('forwarding evaluates option boundaries and reserved names without echoing credential values', () => {
   const reason = (args, more = {}, name = 'sshelper') => forwardingReason({
@@ -214,4 +214,19 @@ test('malformed MCP data disables optional forwarding but preserves mandatory ch
   ctx.mcpManager.list = healthy
   assert.deepEqual((await readCatalog(ctx)).unavailable,{})
   assert.deepEqual((await prepareAnalysisExtensions(undefined,ctx)).selection,[id])
+})
+
+test('构建目录与普通技能目录共享上传上限，其他操作仍限制为 512 KiB', async () => {
+  const origin = 'http://localhost'
+  const files = ['start', 'status'].map(name => ({path: 'company-build/scripts/' + name + '.py',
+    data: Buffer.from('#' + 'x'.repeat(200 * 1024)).toString('base64')}))
+  const send = (action, view = 'skills') => {
+    const req = [Buffer.from(JSON.stringify({action,files}))]
+    assert.ok(req[0].length > 512 * 1024)
+    req.headers = {origin, 'content-type':'application/json'}
+    return readExtensionBody(req,origin,view)
+  }
+  for (const action of ['install-package','install-build']) assert.deepEqual((await send(action)).files,files)
+  await assert.rejects(send('update'), {status:413})
+  await assert.rejects(send('install-build','mcp'), {status:413})
 })
