@@ -4,6 +4,7 @@ import { constants } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { isSkillName } from '@deepseek-ai/dsh-skill'
+import { parameterSchema, parameterValues } from 'dsh-pangea-companion/build-parameters'
 
 const win = process.platform === 'win32'
 const samePath = (a, b) => win ? a.toLowerCase() === b.toLowerCase() : a === b
@@ -16,6 +17,7 @@ const fetchEntry = 'scripts/fetch.py'
 const platformPaths = ['platform.json', 'scripts/platform.json']
 export const buildErrors = {
   ADAPTER_NOT_CONFIGURED: '请先配置构建服务。',
+  INVALID_BUILD_PARAMETERS: '构建参数与当前 Skill 声明不符，请核对后重试。',
   INVALID_STATE_DIR: '构建状态目录不可用，请检查工作台数据目录。',
   PLATFORM_NETWORK: '构建平台网络异常，可继续原有请求。',
   ARTIFACT_QUERY_FAILED: '查询构建产物失败，可重试。',
@@ -115,7 +117,8 @@ export function buildDeclaration(name, raw, files) {
   const manifest = JSON.parse(raw.toString('utf8'))
   check(manifest.name === name && typeof manifest.version === 'string' && /^\d+\.\d+\.\d+$/.test(manifest.version) &&
     manifest.capability === 'build' && manifest.protocol === 'pangea-build-v1' &&
-    Object.keys(manifest).every(k => ['name', 'version', 'capability', 'protocol', 'actions'].includes(k)))
+    Object.keys(manifest).every(k => ['name', 'version', 'capability', 'protocol', 'actions', 'parameters'].includes(k)))
+  const parameters = parameterSchema(manifest.parameters)
   const declared = manifest.actions
   const tools = actions.filter(action => action !== 'cancel' || Object.hasOwn(declared, action))
   check(Object.keys(declared).length === tools.length && tools.every(k => typeof declared[k] === 'string'))
@@ -131,7 +134,7 @@ export function buildDeclaration(name, raw, files) {
   // Exact keys only, never a command, a different package or a path supplied
   // by the browser, model or workspace.
   check(tools.every(action => files.has(declared[action]) && declared[action] !== platform?.path))
-  return { declared, tools, platform, fetch: files.has(fetchEntry) && !Object.values(declared).includes(fetchEntry) }
+  return { declared, tools, platform, parameters, fetch: files.has(fetchEntry) && !Object.values(declared).includes(fetchEntry) }
 }
 
 async function readBundle(ctx, home, skill, signal) {
@@ -158,12 +161,16 @@ async function readBundle(ctx, home, skill, signal) {
     files.set('scripts/' + file, bytes)
   }
   if ((await readdir(root)).includes('platform.json')) files.set('platform.json', await capture(join(root, 'platform.json')))
-  const { declared, tools, fetch, platform } = buildDeclaration(name, raw, files)
+  const { declared, tools, fetch, platform, parameters } = buildDeclaration(name, raw, files)
   const id = digest(JSON.stringify(['build-skill-v1', root, digest(raw), digest(body),
     [...files].map(([key, bytes]) => [key, digest(bytes)])]))
   check(loaded.invocation?.userInvocable === true)
+  // A dynamic variant belongs to the job. Its adapter must select the
+  // matching package from that job, without a static workspace override.
+  const dynamicVariant = parameters?.some(field => field.key === 'build_variant')
   return { descriptor: { id, name, kind: 'skill', tools, ...(fetch && { fetch: true }),
-    ...(platform?.shape && { main_package: platform.shape }), modelInvocable: loaded.invocation.modelInvocable === true }, home, files, declared, platform,
+    ...(parameters && { parameters }), ...(platform?.shape && !dynamicVariant && { main_package: platform.shape }),
+    modelInvocable: loaded.invocation.modelInvocable === true }, home, files, declared, platform,
     modelInvocable: loaded.invocation.modelInvocable === true }
 }
 
@@ -253,6 +260,18 @@ export async function executeSkill(bundle, action, payload, signal, authorize, {
   const { home, descriptor, files, declared, platform } = bundle
   const transfer = action === 'fetch'
   check(transfer ? descriptor.fetch && isAbsolute(target) : !target && descriptor.tools.includes(action))
+  if (main_package && !descriptor.main_package) throw buildFailure('BUILD_BINDING_MISMATCH')
+  const input = JSON.parse(payload)
+  if (action === 'start' && descriptor.parameters) {
+    // Revalidate the frozen payload against the captured Skill bytes before
+    // starting any process. Never inject defaults from a later binding.
+    if (Object.keys(input).some(key => !['build_id', 'request_id', 'version', 'repositories', 'parameters'].includes(key)))
+      throw buildFailure('INVALID_BUILD_PARAMETERS')
+    input.parameters = parameterValues(descriptor.parameters, input.parameters)
+    payload = JSON.stringify(input)
+  } else if (Object.hasOwn(input, 'parameters') || Object.hasOwn(input, 'build_variant')) {
+    throw buildFailure('INVALID_BUILD_PARAMETERS')
+  }
   const override = main_package && overridePlatform(platform, main_package)
   let parent, state
   try {

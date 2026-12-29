@@ -1,0 +1,33 @@
+{
+  "name": "company-build",
+  "version": "1.0.0",
+  "capability": "build",
+  "protocol": "pangea-build-v1",
+  "actions": {
+    "start": "scripts/start.py",
+    "status": "scripts/status.py",
+    "artifacts": "scripts/artifacts.py",
+    "cancel": "scripts/cancel.py"
+  },
+  "parameters": [
+    {
+      "key": "manifest_branch", "label": "构建基线分支", "type": "branch",
+      "required": true, "default": "master", "options": ["master", "release/next"],
+      "description": "MANIFEST 仓，可选择或输入其他分支。"
+    },
+    {
+      "key": "build_variant", "label": "构建变体", "type": "select",
+      "required": true, "options": ["debug", "hitest", "product", "asan"], "default": "hitest"
+    },
+    {
+      "key": "product", "label": "产品型号", "type": "text", "placeholder": "可选，留空沿用流水线配置"
+    },
+    {
+      "key": "parallelism", "label": "并行数", "type": "integer",
+      "min": 1, "max": 16, "default": 4
+    },
+    {
+      "key": "collect_logs", "label": "收集构建日志", "type": "boolean", "default": false
+    }
+  ]
+}

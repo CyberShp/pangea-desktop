@@ -18,8 +18,12 @@ export function installSettings(plugin, version, versions = {}) {
     .map(([name, hash]) => name + ' ' + (/^[0-9a-f]{40}$/.test(hash || '') ? hash.slice(0,12) : '未知')).join(' · ')
   const file = join(plugin, 'lib/client.js')
   let client = readFileSync(file, 'utf8')
-  if (createHash('sha256').update(client).digest('hex') !==
-      '6d452d7af85b437dfd0b6b907136562c28e1986b041c33664acb7cc109501957') {
+  // Keep the pinned client and the reviewed build-form CSS revision compatible.
+  const reviewed = [
+    '6d452d7af85b437dfd0b6b907136562c28e1986b041c33664acb7cc109501957',
+    'adb99f3cc4464f95239e6aa0befbb4354930d80430a432e84e651976f81cce0d',
+  ]
+  if (!reviewed.includes(createHash('sha256').update(client).digest('hex'))) {
     throw Error('Review Desktop settings against the new dsh-pangea client before packaging.')
   }
   function replace(start,end,body='') {

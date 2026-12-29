@@ -31,12 +31,35 @@ def valid_id(value):
     return isinstance(value, str) and re.fullmatch(ID, value)
 
 
-def validate(action, data):
+def validate_parameters(values):
+    # Desktop enforces the installed Skill's exact fields and constraints.
+    # This offline adapter accepts public scalar values only. A production
+    # adapter should explicitly map supported keys to its platform API.
+    error = "INVALID_BUILD_PARAMETERS"
+    check(isinstance(values, dict) and len(values) <= 32, error)
+    for key, value in values.items():
+        check(re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", key), error)
+        if isinstance(value, str):
+            check(0 < len(value) <= 256 and value == value.strip() and
+                  not re.search(r"[\x00-\x1f\x7f]", value), error)
+        else:
+            check(type(value) is bool or type(value) is int and abs(value) < 2**53, error)
+    if "build_variant" in values:
+        check(values["build_variant"] in ("debug", "hitest", "product", "asan"), error)
+    if "manifest_branch" in values:
+        check(isinstance(values["manifest_branch"], str) and not re.search(r"\s", values["manifest_branch"]), error)
+
+
+def validate(action, data, allow_parameters=False):
     check(action in ACTIONS and isinstance(data, dict))
     if action != "start":
         check(set(data) == set(IDENTITY) and all(valid_id(data[k]) for k in IDENTITY))
         return
-    check(set(data) == {"build_id", "request_id", "version", "repositories"})
+    fields = {"build_id", "request_id", "version", "repositories"}
+    if allow_parameters and "parameters" in data:
+        validate_parameters(data["parameters"])
+        fields.add("parameters")
+    check(set(data) == fields)
     check(valid_id(data["build_id"]) and valid_id(data["request_id"]))
     check(type(data["version"]) is int and data["version"] == 1)
     repos = data["repositories"]
@@ -69,15 +92,20 @@ def make_package(root, job_id):
 def simulate(db, root, action, data):
     req, build = data["request_id"], data["build_id"]
     row = db.execute("SELECT * FROM jobs WHERE request_id=?", (req,)).fetchone()
+    saved = db.execute("SELECT payload FROM job_parameters WHERE request_id=?", (req,)).fetchone()
     if action == "start":
         # Unique request_id plus locked canonical input prevents duplicate jobs on retry.
         repos = json.dumps(sorted(data["repositories"], key=lambda r: r["repo_id"]), sort_keys=True)
+        parameters = json.dumps(data["parameters"], sort_keys=True) if "parameters" in data else None
         if row:
             check(row["build_id"] == build and row["repos"] == repos, "REQUEST_CONFLICT")
+            check((saved["payload"] if saved else None) == parameters, "REQUEST_CONFLICT")
             job = row["job_id"]
         else:
             job = "demo-" + uuid.uuid4().hex
             db.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?)", (req, build, job, repos, "queued", ""))
+            if parameters is not None:
+                db.execute("INSERT INTO job_parameters VALUES (?,?)", (req, parameters))
         # Stable acceptance receipt. Current state always comes from status.
         return dict(build_id=build, request_id=req, job_id=job, state="queued")
     check(row and all(row[k] == data[k] for k in IDENTITY), "UNKNOWN_JOB")
@@ -89,9 +117,13 @@ def simulate(db, root, action, data):
         check(path.is_file() and not path.is_symlink() and
               hashlib.sha256(path.read_bytes()).hexdigest() == digest, "ARTIFACT_CHANGED")
         # Production must read the *actual checkout* from the build service.
-        return dict(**data, repositories=repos, artifacts=[{
+        receipt = dict(**data, repositories=repos, artifacts=[{
             "package_id": "package-" + job, "package_sha256": digest, "artifact_ref": job + ".zip"
         }])
+        variant = json.loads(saved["payload"]).get("build_variant") if saved else None
+        if variant:
+            receipt["build_variant"] = variant
+        return receipt
     if state in ("queued", "running"):
         if action == "cancel":
             state = "cancelled"
@@ -107,9 +139,9 @@ def simulate(db, root, action, data):
     return dict(**data, state=state, progress=progress[state])
 
 
-def dispatch(root, action, data):
+def dispatch(root, action, data, *, allow_parameters=False):
     """Integration point for both transports. This implementation never goes online."""
-    validate(action, data)
+    validate(action, data, allow_parameters)
     check(root.is_absolute() and not root.is_symlink(), "INVALID_STATE_DIR")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     database = root / "mock-build.sqlite3"
@@ -120,6 +152,10 @@ def dispatch(root, action, data):
         db.execute("""CREATE TABLE IF NOT EXISTS jobs (
             request_id TEXT PRIMARY KEY, build_id TEXT, job_id TEXT UNIQUE,
             repos TEXT, state TEXT, sha256 TEXT)""")
+        # Existing v1 jobs keep the original six-column schema. No parameter
+        # row means the legacy wire format, distinct from an empty object.
+        db.execute("""CREATE TABLE IF NOT EXISTS job_parameters (
+            request_id TEXT PRIMARY KEY, payload TEXT NOT NULL)""")
         return simulate(db, root, action, data)
 
 
@@ -134,10 +170,11 @@ def run_skill(action):
         raw = sys.stdin.buffer.read(MAX_BYTES + 1)
         check(len(raw) <= MAX_BYTES)
         payload = json.loads(raw.decode("utf-8"))
-        receipt = dispatch(state_dir(), action, payload)
+        receipt = dispatch(state_dir(), action, payload, allow_parameters=True)
         if action == "artifacts":
             # File names are optional display hints for the local Skill only.
-            receipt["artifacts"][0]["file_name"] = "company-demo.zip"
+            variant = receipt.get("build_variant")
+            receipt["artifacts"][0]["file_name"] = f"company-demo-{variant}.zip" if variant else "company-demo.zip"
     except Rejected as exc:
         sys.exit(str(exc))
     except Exception:

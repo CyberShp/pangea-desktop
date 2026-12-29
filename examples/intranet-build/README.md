@@ -16,7 +16,13 @@
 2. 也可将完整目录放入该工作台的 `DSH_HOME/skills/`。Windows 安装版通常为 `<数据目录>\instances\workbench\dsh\skills\company-build\`。确认目录内包含 `SKILL.md`、`pangea.json` 和 `scripts`。取包脚本是 `scripts/fetch.py`。
 3. 进入 **设置 → 流程绑定 → 打桩自动构建**，刷新服务列表，选择 **Skill · company-build**。保存后应显示「支持取包」。若只显示「仅登记产物」，请核对技能目录和绑定版本。
 
-宿主按 [pangea.json](skill/company-build/pangea.json) 选择入口。每次调用只运行已检查的脚本快照。模拟数据库和 ZIP 在 `DSH_HOME/pangea-build-state/company-build/` 下持久保存。生产 Skill 可在根目录或 `scripts/` 中附带一份 `platform.json`。如需按变体选包，在服务绑定处选「主包变体」，再按适配器语法填写包含和排除规则。未选择变体时使用原始平台配置。[规则和类型约定见接入协议](CONTRACT.md#按绑定选择主包变体)。
+宿主按 [pangea.json](skill/company-build/pangea.json) 选择入口。每次调用只运行已检查的脚本快照。模拟数据库和 ZIP 在 `DSH_HOME/pangea-build-state/company-build/` 下持久保存。生产 Skill 可在根目录或 `scripts/` 中附带一份 `platform.json`。未声明动态构建变体时，如需按变体选包，在服务绑定处选「主包变体」，再按适配器语法填写包含和排除规则。未选择变体时使用原始平台配置。[规则和类型约定见接入协议](CONTRACT.md#按绑定选择主包变体)。
+
+### 试用动态参数
+
+默认模板保留原有 v1 输入。需要动态表单时，在安装前复制一份 `skill/company-build/`，用 [示例声明](pangea.parameters.example.json) 替换副本根目录的 `pangea.json`。安装该副本，在「设置 → 流程绑定 → 打桩自动构建」保存工作区默认值。在「代码打桩 → 内网构建 → 流水线」可为单次启动或重建调整 MANIFEST 基线、构建变体等参数。业务仓版本由出包记录确定。
+
+本地示例会保存入参、按请求号去重并回传模拟变体，不能证明真实流水线使用了指定分支。内网开发请转交 [Skill 适配指令](PANGEA-Build-Skill-Adapter.md)，按实际接口实现字段映射、主包筛选与检出核对。
 
 ## 方式二 · MCP stdio
 

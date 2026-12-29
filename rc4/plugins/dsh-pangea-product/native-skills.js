@@ -148,7 +148,10 @@ export async function writeSkill(ctx, entries, input) {
         scripts.delete('pangea.json')
         try {
           buildDeclaration(doc.name, files.get('pangea.json'), scripts)
-        } catch { throw new ExtensionError('请核对构建技能名称、pangea.json、Python 脚本和可选的 platform.json。平台配置只能放在技能根目录或 scripts 目录中的一处。') }
+        } catch (error) {
+          if (error.code === 'INVALID_BUILD_PARAMETERS') throw new ExtensionError('请核对 pangea.json 中的 parameters 构建参数声明。')
+          throw new ExtensionError('请核对构建技能名称、pangea.json、Python 脚本和可选的 platform.json。平台配置只能放在技能根目录或 scripts 目录中的一处。')
+        }
         if (doc.name !== name) throw new ExtensionError('构建技能名称不匹配。')
       },
       async confirm(name, dest) {

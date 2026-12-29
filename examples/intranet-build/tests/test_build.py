@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -120,6 +121,48 @@ class BuildAdapterTest(unittest.TestCase):
 
     def test_skill(self):
         self.lifecycle("skill")
+
+    def test_parameter_replay_and_variant(self):
+        fields = dict(manifest_branch="release/demo", build_variant="hitest", product="demo",
+                      parallelism=0, collect_logs=False)
+        original = dict(INPUT, parameters=fields)
+        first = self.invoke("skill", "start", original)
+        self.assertEqual(first, self.invoke("skill", "start", dict(INPUT, parameters=dict(reversed(fields.items())))))
+        for change in [dict(build_variant="asan"), dict(manifest_branch="main"),
+                       dict(collect_logs=True), dict(parallelism=1)]:
+            self.invoke("skill", "start", dict(INPUT, parameters={**fields, **change}), "REQUEST_CONFLICT")
+        self.invoke("skill", "start", INPUT, "REQUEST_CONFLICT")
+        self.invoke("mcp", "start", original, "INVALID_REQUEST")
+        for variant in ("hitest", "asan"):
+            second = first if variant == "hitest" else self.invoke("skill", "start", dict(
+                INPUT, request_id="req-2", parameters=dict(fields, build_variant=variant)))
+            job = {k: second[k] for k in ("build_id", "request_id", "job_id")}
+            for _ in range(2):
+                self.invoke("skill", "status", job)
+            result = self.invoke("skill", "artifacts", job)
+            self.assertEqual(result["build_variant"], variant)
+            self.assertEqual(result["artifacts"][0]["file_name"], f"company-demo-{variant}.zip")
+            self.assertEqual(result["repositories"], INPUT["repositories"])
+            self.invoke("skill", "status", dict(job, parameters={}), "INVALID_REQUEST")
+
+    def test_parameterized_skill_preserves_existing_v1_jobs(self):
+        # Simulate a workstation whose DB predates parameter declarations.
+        db = sqlite3.connect(self.root / "mock-build.sqlite3")
+        self.addCleanup(db.close)
+        with db:
+            db.execute("""CREATE TABLE jobs (
+                request_id TEXT PRIMARY KEY, build_id TEXT, job_id TEXT UNIQUE,
+                repos TEXT, state TEXT, sha256 TEXT)""")
+            db.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?)",
+                       (INPUT["request_id"], INPUT["build_id"], "old-job",
+                        json.dumps(INPUT["repositories"], sort_keys=True), "running", ""))
+        self.assertEqual(self.invoke("skill", "start", INPUT)["job_id"], "old-job")
+        self.invoke("skill", "start", dict(INPUT, parameters={}), "REQUEST_CONFLICT")
+        other = dict(INPUT, request_id="req-empty", parameters={})
+        self.assertEqual(self.invoke("skill", "start", other), self.invoke("skill", "start", other))
+        self.invoke("skill", "start", dict(INPUT, request_id="req-empty"), "REQUEST_CONFLICT")
+        for invalid in [None, [], {"build_variant": "other"}, {"product": {}}, {"parallelism": 1.5}]:
+            self.invoke("skill", "start", dict(INPUT, parameters=invalid), "INVALID_BUILD_PARAMETERS")
 
     def test_skill_requires_existing_state(self):
         absent = self.root / "missing"

@@ -66,7 +66,7 @@ async function fixture(t) {
 test('build and transfer adapters forward only exact fixed codes, including retries and both range spellings', async t=>{
   const {dir,invoke,run,bind} = await fixture(t)
   const entry = join(dir,'scripts/start.py')
-  for (const code of ['PLATFORM_NETWORK','ARTIFACT_QUERY_FAILED','CHECKOUT_QUERY_FAILED','FETCH_NETWORK',
+  for (const code of ['PLATFORM_NETWORK','ARTIFACT_QUERY_FAILED','CHECKOUT_QUERY_FAILED','FETCH_NETWORK','INVALID_BUILD_PARAMETERS',
     'BUILD_NOT_BOUND','BUILD_BINDING_MISMATCH','REQUEST_CONFLICT','ARTIFACT_AMBIGUOUS','CHECKOUT_MISMATCH','INVALID_STATE_DIR']) {
     await writeFile(entry,'import sys; sys.exit("'+code+'")')
     await bind('sys.exit("'+code+'")')
@@ -135,6 +135,51 @@ test('platform configuration is fingerprinted and adjusted only in the isolated 
     await rm(file)
   }
   for (const name of ['platform.json','scripts/platform.json']) await writeFile(join(dir,name),'{}')
+  assert.deepEqual(await discover(),[])
+})
+
+test('only an opted-in Skill consumes the frozen, typed parameters at start', async t=>{
+  const {dir, bind, invoke, run, discover} = await fixture(t)
+  const manifest = join(dir,'pangea.json')
+  const raw = JSON.parse(await readFile(manifest,'utf8'))
+  const schema = [
+    {key:'manifest_branch',type:'branch',label:'构建基线分支',required:true,options:['master']},
+    {key:'build_variant',type:'select',label:'构建变体',options:['debug','hitest'],required:true},
+    {key:'parallelism',type:'integer',label:'线程数',min:0,max:4},
+    {key:'collect_logs',type:'boolean',label:'收集日志'},
+  ]
+  const parameters = {manifest_branch:'release/v2',build_variant:'hitest',parallelism:0,collect_logs:false}
+  const request = {version:1,build_id:'demo',request_id:'req-1',parameters,
+    repositories:[{repo_id:'business',branch:'personal/qa',commit:'1'.repeat(40)}]}
+  await writeFile(manifest,JSON.stringify({...raw,parameters:schema}))
+  await writeFile(join(dir,'platform.json'),JSON.stringify({main_package:{include:'*.zip'}}))
+  const echo = 'import sys,json\nprint(json.dumps(json.load(sys.stdin)))'
+  for (const name of ['start','status','cancel','artifacts']) await writeFile(join(dir,'scripts',name+'.py'),echo)
+  const transfer = 'assert "parameters" not in data\nprint(json.dumps({"complete":True}))'
+  const current = await bind(transfer)
+  assert.deepEqual(current.parameters,schema)
+  assert.equal(current.main_package,undefined)
+  assert.deepEqual(await invoke({input:request}),request)
+  const error = {code:'INVALID_BUILD_PARAMETERS'}
+  for (const input of [
+    {...request,parameters:undefined}, {...request,parameters:{}}, {...request,parameters:{...parameters,branch:'master'}},
+    {...request,build_variant:'debug'}, {...request,parameters:{...parameters,parallelism:'0'}},
+    {...request,parameters:{...parameters,build_variant:'product'}},
+  ]) await assert.rejects(invoke({input}),error)
+  const ids = {build_id:'demo',request_id:'req-1',job_id:'job-1'}
+  for (const action of ['status','cancel','artifacts']) {
+    assert.deepEqual(await invoke({action,tool:action,input:ids}),ids)
+    await assert.rejects(invoke({action,tool:action,input:{...ids,parameters}}),error)
+  }
+  assert.equal((await run()).complete,true)
+  const main_package = {variant:'debug',include:['*.zip'],exclude:[]}
+  await bind(transfer,main_package)
+  await assert.rejects(invoke({main_package,input:request}),{code:'BUILD_BINDING_MISMATCH'})
+  await bind(transfer)
+  await writeFile(manifest,JSON.stringify({...raw,parameters:[...schema,{key:'product',type:'text',label:'产品'}]}))
+  assert.notEqual((await discover())[0].descriptor.id,current.id)
+  await assert.rejects(invoke({input:request}),{code:'BUILD_BINDING_MISMATCH'})
+  await writeFile(manifest,JSON.stringify({...raw,parameters:[...schema,schema[0]]}))
   assert.deepEqual(await discover(),[])
 })
 

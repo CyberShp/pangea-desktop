@@ -132,6 +132,27 @@ try {
   assert.equal((await buildProvider()).id,buildBefore.id)
   await request({action:'install-build',zip:archive},409)
   await request({action:'delete',id:firstBuild.id})
+  const parameters = [
+    {key:'manifest_branch',label:'构建基线分支',type:'branch',required:true,options:['main','release/demo']},
+    {key:'build_variant',label:'构建变体',type:'select',required:true,options:['debug','hitest']},
+  ]
+  const withFields = fields => ({
+    ...payload, 'company-build/pangea.json':Buffer.from(JSON.stringify({
+      ...JSON.parse(payload['company-build/pangea.json']), parameters:fields,
+    })),
+  })
+  const invalid = withFields([...parameters, {key:'api_key',type:'text',label:'Key'}])
+  const rejectedBuild = await request({action:'install-build',zip:b64(zipSync(invalid))},400)
+  assert.match(rejectedBuild.error,/parameters/)
+  assert.equal(await buildProvider(),undefined)
+  const packaged = withFields(parameters)
+  const dynamic = row(await request({action:'install-build',zip:b64(zipSync(packaged))}),'company-build')
+  assert.deepEqual((await buildProvider()).parameters, parameters)
+  await request({action:'delete',id:dynamic.id})
+  const uploaded = Object.entries(packaged).map(([path,data]) => ({path,data:b64(data)}))
+  const folder = row(await request({action:'install-build',files:uploaded}),'company-build')
+  assert.deepEqual((await buildProvider()).parameters, parameters)
+  await request({action:'delete',id:folder.id})
   const config = Buffer.from(JSON.stringify({main_package:{include:['*.zip'],exclude:['*symbols*']}}))
   const configured = {...payload,'company-build/platform.json':config,
     'company-build/host-requirements.md':Buffer.from('# Host requirements')}

@@ -22,7 +22,7 @@ if (!phase) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'build-jobs-')))
   try {
     process.env.PANGEA_RC4_INSTANCE_ROOT = root
-    for (const step of ['skill', 'restart', 'resume-download', 'mcp-restart', 'agent']) {
+    for (const step of ['skill', 'restart', 'resume-download', 'mcp-restart', 'agent', 'params', 'params-restart']) {
       const child = spawnSync(process.execPath, [import.meta.filename, step, name], { stdio: 'inherit', timeout: 65000 })
       assert.equal(child.status, 0, step)
     }
@@ -83,6 +83,21 @@ if (!phase) {
     writeFileSync(join(dest, 'build.json'), JSON.stringify(b), { flag: 'wx' })
   }
   if (phase === 'agent') nextDelivery('bundle-agent', true)
+  const edit = { manifest_branch:'qa/release-2', build_variant:'asan', product:'NVMe-TCP', parallelism:2, collect_logs:false }
+  if (phase === 'params' || phase === 'params-restart') {
+    for (const row of scopeRows) row.build_id = 'bundle-params'
+    if (phase === 'params') {
+      nextDelivery(scope.build_id)
+      // New isolated Skill. Keep the original provider and its receipts intact.
+      const name = 'company-build-form'
+      const folder = join(env.DSH_HOME,'skills',name)
+      cpSync(join(kit, 'skill/company-build'), folder, {recursive:true, errorOnExist:true, force:false})
+      const form = JSON.parse(readFileSync(join(kit,'pangea.parameters.example.json'),'utf8'))
+      writeFileSync(join(folder,'pangea.json'),JSON.stringify({...form,name}))
+      const doc = join(folder,'SKILL.md')
+      writeFileSync(doc,readFileSync(doc,'utf8').replace('name: company-build','name: '+name))
+    }
+  }
   const host = await boot({ instance, acp: true })
   try {
     if (phase === 'mcp-restart' || phase === 'agent') {
@@ -174,7 +189,48 @@ if (!phase) {
       }
       throw new Error('No background recovery for ' + kind)
     }
-    if (phase === 'skill') {
+    if (phase === 'params') {
+      const cfg = await config('skill')
+      const descriptor = cfg.providers.find(p => p.name === 'company-build-form')
+      assert.deepEqual(descriptor.parameters.map(f => f.key), Object.keys(edit))
+      const tools = Object.fromEntries(['start','status','artifacts','cancel'].map(k => [k,k]))
+      const binding = {provider_id:descriptor.id, tools, poll_seconds:20, timeout_minutes:5, allow_agent:false}
+      const saved = await api({ action:'pipeline-bind', binding, revision:cfg.revision })
+      assert.equal(saved.binding.parameter_defaults.manifest_branch,'master')
+      assert.equal(saved.binding.parameter_defaults.collect_logs,false)
+      const {job} = await api({action:'pipeline-start',request_id:'',revision:saved.revision,parameters:edit})
+      assert.equal(job.state,'queued',job.message)
+      assert.deepEqual(job.parameters,edit)
+      await api({action:'pipeline-bind',revision:saved.revision,binding:{...binding,parameter_defaults:{
+        manifest_branch:'master',build_variant:'debug',collect_logs:true}}})
+      console.log('Submitted custom branch and ASAN, then changed defaults before host restart')
+    } else if (phase === 'params-restart') {
+      const [original] = await history()
+      assert.deepEqual(original.parameters,edit)
+      let done = original
+      for (let i=0; i<3 && done.state !== 'succeeded'; i++)
+        done = (await api({action:'pipeline-refresh',request_id:original.request_id})).job
+      assert.equal(done.state,'succeeded',done.message)
+      assert.equal(done.variant,'asan')
+      assert.equal(done.artifacts[0].file_name,'company-demo-asan.zip')
+      assert.equal(done.artifacts[0].reported_variant,'asan')
+      await api({action:'pipeline-packages-config',auto_fetch:true,directory:'',fetch_timeout_minutes:30})
+      const {packages} = await api({view:'pipeline-packages'})
+      assert.deepEqual(packages[0].parameters,edit)
+      assert.equal(packages[0].commits[0].branch,'qa/demo')
+      if (packages[0].state === 'remote') await api({action:'pipeline-package-fetch',id:packages[0].id})
+      const local = await waitForPackage(done,'ready')
+      assert.equal(local.variant_source,'platform')
+      const {revision,binding} = await config('skill')
+      assert.equal(binding.parameter_defaults.build_variant,'debug')
+      const retry = await start(revision,original.request_id)
+      assert.deepEqual(retry.parameters,edit)
+      assert.notEqual(retry.request_id,original.request_id)
+      assert.notEqual(retry.job_id,original.job_id)
+      const cancelled = await api({ action:'pipeline-cancel', request_id:retry.request_id })
+      assert.equal(cancelled.job.state,'cancelled')
+      console.log('Frozen parameters, original checkout, platform variant, transfer and rebuild verified')
+    } else if (phase === 'skill') {
       await start(await bind('skill'))
       console.log('Skill submitted, stopping host before first poll')
     } else if (phase === 'restart') {

@@ -93,12 +93,14 @@ async function invoke(ctx, guard, request, signal) {
     result = await executeSkill(bundle, action, payload, signal, authorize, { main_package: binding.main_package })
   } else {
     check(!main_package)
+    const args = JSON.parse(payload)
+    if (Object.hasOwn(args, 'parameters') || Object.hasOwn(args, 'build_variant')) throw buildFailure('INVALID_BUILD_PARAMETERS')
     const rows = await bounded(signal, () => mcpRows(ctx, signal))
     await authorize()
     const provider = mcpProviders(ctx, rows).find(matches)
     const definition = provider?.mapped.get(tool)
     check(definition && ctx.tools.get(definition.name) === definition)
-    const reply = await bounded(signal, () => definition.execute(JSON.parse(payload), { signal }))
+    const reply = await bounded(signal, () => definition.execute(args, { signal }))
     check(!reply?.isError)
     result = reply.structuredContent
   }

@@ -59,6 +59,8 @@ try {
     await assert.rejects(invoke('start', input, { tool: binding.tools.cancel }))
     await assert.rejects(invoke('start', { ...input, oversized: 'x'.repeat(256 * 1024) }))
     await assert.rejects(invoke('start', input, { provider_id: '0'.repeat(64) }))
+    await assert.rejects(invoke('start', { ...input, parameters: {} }), { code: 'INVALID_BUILD_PARAMETERS' })
+    await assert.rejects(invoke('start', { ...input, build_variant: 'debug' }), { code: 'INVALID_BUILD_PARAMETERS' })
     const { state, ...ids } = await invoke('start', input)
     assert.equal(state, 'queued')
     assert.equal((await invoke('start', input)).job_id, ids.job_id)
