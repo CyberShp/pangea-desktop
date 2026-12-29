@@ -18,8 +18,8 @@ func testProgressStrip(t *testing.T) string {
 	le.PutUint32(data[2:], uint32(len(data)))
 	le.PutUint32(data[10:], 54)
 	le.PutUint32(data[14:], 40)
-	le.PutUint32(data[18:], motionSide)
-	le.PutUint32(data[22:], ^uint32(motionSide*motionFrames-1))
+	le.PutUint32(data[18:], motionWidth)
+	le.PutUint32(data[22:], ^uint32(motionHeight*motionFrames-1))
 	le.PutUint16(data[26:], 1)
 	le.PutUint16(data[28:], 24)
 	// Uniform first two frames remain unambiguous at any desktop DPI.
@@ -36,7 +36,7 @@ func testProgressStrip(t *testing.T) string {
 func TestProgressMotionStrip(t *testing.T) {
 	path := testProgressStrip(t)
 	strip := readMotionStrip(path)
-	if strip == nil || int32(binary.LittleEndian.Uint32(strip[22:])) != -motionSide ||
+	if strip == nil || int32(binary.LittleEndian.Uint32(strip[22:])) != -motionHeight ||
 		binary.LittleEndian.Uint32(strip[34:]) != motionStride {
 		t.Fatal("expected a one-frame DIB header")
 	}
@@ -92,29 +92,32 @@ func TestProgressPixels(t *testing.T) {
 			}
 			return color
 		}
-		bright := func(x uintptr) bool { return pixel(x, 244)&255 > 200 }
+		progress := func(x uintptr) bool { return pixel(x, 279) == 0xee7814 }
 		s.draw("正在安装", 25, 0)
-		if pixel(240, 99) != 0x0000ff || !bright(160) || bright(240) || bright(320) {
+		if pixel(3, 3) != 0x0000ff || pixel(476, 189) != 0x0000ff || pixel(4, 195) != 0xfcf8f5 {
+			t.Fatal("expected a full-width panorama above the light progress panel")
+		}
+		if pixel(240, 99) != 0x0000ff || !progress(120) || pixel(240, 279) != 0xf3e3d8 || progress(360) {
 			t.Fatal("expected first red frame and a quarter of the track")
 		}
 		s.draw("正在安装", 75, 50)
-		if pixel(240, 99) != 0x00ff00 || !bright(240) || bright(320) {
+		if pixel(240, 99) != 0x00ff00 || !progress(240) || progress(360) {
 			t.Fatal("expected second green frame and three quarters of the track")
 		}
 		s.draw("正在启动", -1, 800)
-		if bright(160) || !bright(320) {
+		if progress(120) || !progress(360) {
 			t.Fatal("indeterminate light should reach the right end")
 		}
-		s.draw("正在启动", -1, 6000)
+		s.draw("正在启动", -1, 4000)
 		if pixel(240, 99) != 0x0000ff {
-			t.Fatal("animation did not return to the first frame after six seconds")
+			t.Fatal("animation did not return to the first frame after four seconds")
 		}
 		s.draw("正在启动", -1, -1)
-		if bright(160) || bright(320) || pixel(240, 99) != 0x0000ff {
-			t.Fatal("reduced motion should suppress the sweep and freeze the logo")
+		if progress(120) || progress(360) || pixel(240, 99) != 0x0000ff {
+			t.Fatal("reduced motion should suppress the sweep and freeze the city")
 		}
 		s.draw("正在安装", 100, -1)
-		if !bright(320) {
+		if !progress(360) {
 			t.Fatal("reduced motion must still report measured progress")
 		}
 		return nil

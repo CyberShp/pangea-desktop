@@ -2,6 +2,7 @@ Unicode true
 RequestExecutionLevel user
 ManifestDPIAware true
 CRCCheck force
+SetCompressor lzma
 SetCompress off
 !include "MUI2.nsh"
 !include "x64.nsh"
@@ -176,7 +177,10 @@ Function .onInit
     ; Older launchers already pass /S. Override it only when the animated
     ; window is unavailable so an update always has visible feedback.
     !ifdef MOTION
+      ; Only the repeating city frames benefit from a long compression window.
+      SetCompress auto
       File /oname=motion.bmp "${MOTION}"
+      SetCompress off
     !endif
     Call BeginUpdateWindow
     ${If} $ProgressHandle == ""

@@ -12,9 +12,11 @@ import (
 )
 
 const (
-	motionSide   = 144
-	motionStride = motionSide * motionSide * 3
-	motionFrames = 120
+	motionWidth   = 480
+	motionHeight  = 192
+	motionStride  = motionWidth * motionHeight * 3
+	motionFrames  = 80
+	motionFrameMS = 50
 )
 
 // motion.bmp is a top-down strip built with the installer. Give GDI a
@@ -26,15 +28,23 @@ func readMotionStrip(path string) []byte {
 		return nil
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, size+1))
+	// Avoid growing an io.ReadAll buffer while the installer is unpacking.
+	info, err := f.Stat()
+	if err != nil || info.Size() != size {
+		return nil
+	}
+	b := make([]byte, size)
+	if _, err := io.ReadFull(f, b); err != nil {
+		return nil
+	}
 	le := binary.LittleEndian
-	if err != nil || len(b) != size || string(b[:2]) != "BM" ||
+	if string(b[:2]) != "BM" || le.Uint32(b[2:]) != size ||
 		le.Uint32(b[10:]) != 54 || le.Uint32(b[14:]) != 40 ||
-		le.Uint32(b[18:]) != motionSide || int32(le.Uint32(b[22:])) != -motionSide*motionFrames ||
+		le.Uint32(b[18:]) != motionWidth || int32(le.Uint32(b[22:])) != -motionHeight*motionFrames ||
 		le.Uint16(b[26:]) != 1 || le.Uint16(b[28:]) != 24 || le.Uint32(b[30:]) != 0 {
 		return nil
 	}
-	le.PutUint32(b[22:], ^uint32(motionSide-1))
+	le.PutUint32(b[22:], ^uint32(motionHeight-1))
 	le.PutUint32(b[34:], motionStride)
 	return b
 }
@@ -100,7 +110,7 @@ func withProgressSurface(motion string, use func(progressSurface) error) error {
 		h, _, _ := g("CreateFontW").Call(-size, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 		return h
 	}
-	brand, detail, fallback := font(scale(18), 600), font(scale(13), 400), font(scale(92), 600)
+	brand, detail, fallback := font(scale(17), 600), font(scale(13), 400), font(scale(92), 600)
 	defer g("DeleteObject").Call(brand)
 	defer g("DeleteObject").Call(detail)
 	defer g("DeleteObject").Call(fallback)
@@ -127,27 +137,28 @@ func withProgressSurface(motion string, use func(progressSurface) error) error {
 	}
 	drawBitmap := g("StretchDIBits")
 	draw := func(label string, percent int, ms int64) {
-		fill(0, 0, width, height, 0)
+		// GDI COLORREF uses 0x00BBGGRR.
+		fill(0, 0, width, height, 0xfcf8f5)
 		var rows uintptr
 		if frames != nil {
-			i := 54 + (max(ms, 0)/50%motionFrames)*motionStride
-			rows, _, _ = drawBitmap.Call(dc, scale(150), scale(9), scale(180), scale(180),
-				0, 0, motionSide, motionSide, uintptr(unsafe.Pointer(&frames[i])), uintptr(unsafe.Pointer(&frames[14])), 0, 0xcc0020)
+			i := 54 + (max(ms, 0)/motionFrameMS%motionFrames)*motionStride
+			rows, _, _ = drawBitmap.Call(dc, 0, 0, width, scale(motionHeight),
+				0, 0, motionWidth, motionHeight, uintptr(unsafe.Pointer(&frames[i])), uintptr(unsafe.Pointer(&frames[14])), 0, 0xcc0020)
 		}
 		if rows == 0 || int32(rows) == -1 {
-			write("P", fallback, 9, 189, 0xffffff)
+			write("P", fallback, 0, motionHeight, 0x663510)
 		}
-		write("P A N G E A", brand, 174, 208, 0xffffff)
-		x, y, w, h := scale(122), scale(242), scale(236), scale(4)
-		fill(x, y, w, h, 0x3a3737)
+		write("P A N G E A", brand, 205, 237, 0x663510)
+		write(label, detail, 237, 267, 0x5d3417)
+		x, y, w, h := scale(76), scale(277), scale(328), scale(4)
+		fill(x, y, w, h, 0xf3e3d8)
 		if percent < 0 && ms >= 0 {
 			// Unknown totals have a moving segment, never a guessed percentage.
 			sweep := progressSweep(ms)
-			fill(x+(w-w/4)*sweep/800, y, w/4, h, 0xf7f7f7)
+			fill(x+(w-w/4)*sweep/800, y, w/4, h, 0xee7814)
 		} else if percent > 0 {
-			fill(x, y, w*uintptr(min(percent, 100))/100, h, 0xf7f7f7)
+			fill(x, y, w*uintptr(min(percent, 100))/100, h, 0xee7814)
 		}
-		write(label, detail, 255, 295, 0xd7d5d5)
 	}
 	return use(progressSurface{dc, width, height, draw})
 }
@@ -242,7 +253,7 @@ func (surface progressSurface) show(status func() (string, int, bool), ready fun
 		return err
 	}
 	defer u("DestroyWindow").Call(hwnd)
-	timer, _, err := u("SetTimer").Call(hwnd, 1, 50, 0)
+	timer, _, err := u("SetTimer").Call(hwnd, 1, motionFrameMS, 0)
 	if timer == 0 {
 		return err
 	}

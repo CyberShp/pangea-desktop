@@ -261,7 +261,7 @@ def installer(tree, hashes, output):
         manager = Path(scratch) / 'manager.exe'
         motion = Path(scratch) / 'motion.bmp'
         run(DESKTOP, 'node', 'scripts/render-update-motion.mjs', str(motion))
-        check(motion.stat().st_size == 54 + 144 * 144 * 3 * 120, 'Unexpected update animation layout')
+        check(motion.stat().st_size == 54 + 480 * 192 * 3 * 80, 'Unexpected update animation layout')
         with zipfile.ZipFile(archive,'x',zipfile.ZIP_DEFLATED,compresslevel=3) as out:
             for item in ['SHA256SUMS',*hashes]:
                 out.write(tree/item,'PANGEA/'+item)

@@ -1,6 +1,10 @@
 /// <reference types="vite/client" />
-import { motionURL, motionWindow, updateView } from './motion'
+import { playOpening, motionWindow, updateView } from './motion'
 import splashHtml from './launch-splash.html?raw'
+import launchClip from './motion/launch.webm?inline'
+import updateClip from './motion/update.webm?inline'
+import city from './motion/skyline.jpg?inline'
+import chip from './motion/chip.jpg?inline'
 import { productFrameScript, readyProductFrame } from './product-frame'
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import { lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
@@ -35,6 +39,13 @@ app.commandLine.appendSwitch('disable-features','Translate')
 if(check) app.dock?.hide()
 let win: BrowserWindow
 let splash: BrowserWindow | undefined
+let opening: Promise<void> | undefined
+
+// Inline only the active film. The Windows distribution ships a single main bundle.
+function motionPage(launch: boolean) {
+  return splashHtml.replace('__CITY__', city).replace('__POSTER__', launch ? chip : city)
+    .replace('__CLIP__', launch ? launchClip : updateClip)
+}
 let step='ready'
 const suite = check && process.argv.find(arg=>arg.startsWith('--suite='))?.slice(8)
 const warnings: string[] = []
@@ -49,11 +60,10 @@ async function showSplash() {
   await app.whenReady()
   splash = motionWindow()
   const current = splash
-  current.once('ready-to-show',()=>{
-    if (splash === current) raiseWindowWithoutStealingFocus(current,process.platform,()=>app.isActive())
+  // Keep the host handshake and the hidden workbench loading in parallel.
+  opening = playOpening(current, motionPage(true), () => {
+    if (splash === current) raiseWindowWithoutStealingFocus(current, process.platform, () => app.isActive())
   })
-  // Shader compilation never gates the host handshake or the first workbench frame.
-  void current.loadURL(motionURL(splashHtml,'launch')).catch(()=>{})
 }
 
 async function start({chat,entry,picker,product,inlineScripts}: Launch) {
@@ -179,6 +189,8 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
     text:document.body.innerText.length,
   })`)
   let visibleChat: string | undefined
+  // Recheck the actual destination after the film. An earlier frame may be stale.
+  await opening
   if (product) {
     step='pangea'
     // A stale recovery handoff falls back to the workbench in the plugin.
@@ -234,7 +246,7 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
       selecting = true
       try { await queueImport(win,home) } finally { selecting = false }
     })
-    const update = installUpdateController(win,nativeRoot,home,()=>updateView(win,splashHtml))
+    const update = installUpdateController(win,nativeRoot,home,()=>updateView(win,motionPage(false)))
     if (update) ipcMain.handle('pangea:check-installed', (event,action,url) => {
       if (event.sender!==web || event.senderFrame!==web.mainFrame ||
           new URL(web.mainFrame.url).origin!==origin || !validUpdateAction(action,url)) return

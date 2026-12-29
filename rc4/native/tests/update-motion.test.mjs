@@ -10,8 +10,9 @@ import { renderFrame } from '../../../scripts/render-update-motion.mjs'
 
 const html=readFileSync(new URL('../../../src/main/launch-splash.html',import.meta.url),'utf8')
 let latest
-class Panel {
+class Panel extends EventEmitter {
   constructor(options) {
+    super()
     this.options=options
     this.load=Promise.withResolvers()
     this.events=[]
@@ -33,7 +34,7 @@ globalThis.motionPanel=Panel
 const hooks=registerHooks({resolve(id,ctx,next){
   return id==='electron'?{shortCircuit:true,url:'data:text/javascript,export%20const%20BrowserWindow%3DglobalThis.motionPanel'}:next(id,ctx)
 }})
-const {progressText,updateView,motionURL}=await import('../../../src/main/motion.ts')
+const {progressText,updateView,motionURL,playOpening,motionWindow}=await import('../../../src/main/motion.ts')
 hooks.deregister()
 delete globalThis.motionPanel
 
@@ -105,11 +106,113 @@ test('a failed motion document closes without blocking the update',async()=>{
   view.destroy()
 })
 
-test('native motion matches a six second loop with visible, moving colours',()=>{
+test('native city matches a four second loop with visible, moving colours',()=>{
   const first=renderFrame(0), later=renderFrame(40)
-  assert.equal(first.length,144*144*3)
-  assert.equal(first[0],0)
-  assert.deepEqual(first,renderFrame(120))
+  assert.equal(first.length,480*192*3)
+  assert.ok(first[0]>100)
+  assert.deepEqual(first,renderFrame(80))
   assert.notDeepEqual(first,later)
   assert.ok(first.some(v=>v>235))
+})
+
+test('active film fits the data URL budget, with no remote assets or interactive controls',()=>{
+  const data=(name,mime)=>'data:'+mime+';base64,'+readFileSync(new URL('../../../src/main/motion/'+name,import.meta.url)).toString('base64')
+  const city=data('skyline.jpg','image/jpeg')
+  for(const mode of ['launch','update']){
+    const body=html.replace('__CITY__',city)
+      .replace('__POSTER__',mode==='launch'?data('chip.jpg','image/jpeg'):city)
+      .replace('__CLIP__',data(mode+'.webm','video/webm'))
+    const url=motionURL(body,mode)
+    assert.ok(url.length<2*1024*1024)
+    assert.doesNotMatch(body,/<(?:a|button|input)\b|<video[^>]*\scontrols\b|https?:\/\//)
+    assert.match(body,/media-src data:/)
+    assert.match(body,/src="data:video\/webm;base64,/)
+    assert.match(body,/prefers-reduced-motion/)
+  }
+})
+
+test('a delayed first paint starts the full no-skip interval, then waits for the last frame',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const win=motionWindow()
+  assert.equal(win.options.closable,false)
+  assert.equal(win.options.minimizable,false)
+  assert.equal(win.options.backgroundColor,'#f5f8fc')
+  const done=Promise.withResolvers()
+  win.webContents.executeJavaScript=async js=>{win.events.push(js);return done.promise}
+  const opening=playOpening(win,html,()=>win.events.push('show')).then(()=>win.events.push('done'))
+  win.load.resolve()
+  t.mock.timers.tick(3200)
+  await tick()
+  assert.deepEqual(win.events,[])
+  win.emit('ready-to-show')
+  await tick()
+  assert.deepEqual(win.events,['show','window.playLaunch()'])
+  t.mock.timers.tick(8100)
+  await tick()
+  assert.equal(win.events.length,2)
+  done.resolve()
+  await opening
+  assert.equal(win.events.at(-1),'done')
+})
+
+test('no early release for reduced motion or decode failure, bounded wait on a hung film',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for(const mode of ['reduced','failed','hung']){
+    const win=motionWindow()
+    win.webContents.executeJavaScript=async ()=>{
+      if(mode==='failed') throw Error('decoder')
+      if(mode==='hung')return new Promise(()=>{})
+    }
+    const opening=playOpening(win,html,()=>{}).then(()=>win.events.push('done'))
+    win.load.resolve();win.emit('ready-to-show')
+    await tick()
+    t.mock.timers.tick(mode==='hung'?11999:7999)
+    await tick()
+    assert.deepEqual(win.events,[])
+    t.mock.timers.tick(1)
+    await opening
+    assert.deepEqual(win.events,['done'])
+  }
+})
+
+test('a splash that cannot paint never resurfaces after the startup timeout',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const win=motionWindow()
+  const opening=playOpening(win,html,()=>win.events.push('show'))
+  t.mock.timers.tick(5000)
+  await opening
+  win.load.resolve()
+  win.emit('ready-to-show')
+  await tick()
+  assert.deepEqual(win.events,[])
+})
+
+test('the launch page keeps a still city on media failure or reduced motion and shows late host feedback',async()=>{
+  for(const mode of ['ended','error','rejected','reduced']){
+    const window=new Window({settings:{disableJavaScriptEvaluation:true}})
+    try{
+      const {document}=window
+      document.write(html.replace('__MODE__','launch'))
+      const video=document.querySelector('video')
+      let started=false, waiting
+      video.play=async()=>{started=true;if(mode==='rejected')throw Error('decoder unavailable')}
+      runInNewContext(document.querySelector('script').textContent,{
+        document,window,matchMedia:()=>({matches:mode==='reduced'}),
+        setTimeout(fn,ms){assert.equal(ms,8400);waiting=fn}
+      })
+      assert.equal(started,false)
+      const completion=window.playLaunch()
+      assert.equal(started,mode!=='reduced')
+      if(mode==='ended'||mode==='error'){
+        assert.equal(video.hidden,false)
+        video.dispatchEvent(new window.Event(mode))
+      }
+      await completion
+      assert.equal(video.hidden,true)
+      assert.equal(document.body.classList.contains('waiting'),false)
+      waiting()
+      assert.equal(document.body.classList.contains('waiting'),true)
+      assert.equal(document.querySelector('#waiting').textContent,'正在准备工作台…')
+    }finally{window.happyDOM.close()}
+  }
 })

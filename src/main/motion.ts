@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import timers from 'node:timers/promises'
 import { BrowserWindow } from 'electron'
 import type { ProgressView, UpdateProgress } from './installed-update-menu.ts'
 
@@ -35,10 +36,10 @@ export function motionWindow(parent?:BrowserWindow) {
   const win=new BrowserWindow({
     parent, title:parent?'PANGEA Desktop 更新':'PANGEA Desktop',
     width:480, height:320, show:false, frame:false, resizable:false, maximizable:false,
-    fullscreenable:false, minimizable:!!parent, closable:false, backgroundColor:'#000000',
+    fullscreenable:false, minimizable:!!parent, closable:false, backgroundColor:'#f5f8fc',
     ...(parent && process.platform==='win32' ? {
       titleBarStyle:'hidden' as const,
-      titleBarOverlay:{color:'#000000',symbolColor:'#aaaaae',height:28}
+      titleBarOverlay:{color:'#f5f8fc00',symbolColor:'#103566',height:28}
     } : {}),
     webPreferences:{sandbox:true, contextIsolation:true, nodeIntegration:false, partition:'pangea-splash'}
   })
@@ -47,6 +48,29 @@ export function motionWindow(parent?:BrowserWindow) {
   win.webContents.on('will-navigate',event=>event.preventDefault())
   win.webContents.session.setPermissionRequestHandler((_web,_permission,respond)=>respond(false))
   return win
+}
+
+// No user input releases this gate. A stalled renderer or codec must not
+// strand the user behind an unclosable window. Reduced motion retains the
+// full reading time on the static city, even if the renderer resolves early.
+export async function playOpening(win: BrowserWindow, html: string, reveal: () => void) {
+  const ready = new Promise<void>(resolve => win.once('ready-to-show', () => resolve()))
+  const controller = new AbortController()
+  const timeout = (ms: number) => timers.setTimeout(ms, false, {signal:controller.signal, ref:false})
+  try {
+    const loaded = await Promise.race([
+      Promise.all([ready, win.loadURL(motionURL(html, 'launch'))]),
+      timeout(5000)
+    ])
+    if (!loaded || win.isDestroyed()) return
+    reveal()
+    const playback = win.webContents.executeJavaScript('window.playLaunch()').catch(() => {})
+    await Promise.race([Promise.all([timeout(8000), playback]), timeout(12000)])
+  } catch {
+    // A failed splash must not interrupt a healthy host.
+  } finally {
+    controller.abort()
+  }
 }
 
 // A fast check may finish before the first paint. Only show the most recent
