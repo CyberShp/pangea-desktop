@@ -2,11 +2,11 @@
 
 [中文说明](README.zh.md)
 
-PANGEA Desktop 5.0.6 uses DSH 0.3.0-rc.5 and the independent dsh-pangea-acp plugin. The workbench brings analysis, discussion, assets, fault injection, device verification and environment management together. DSH manages sessions, workspaces, MCP and Skills. External agents use their own accounts and models.
+PANGEA Desktop 5.0.7 uses DSH 0.3.0-rc.5 and the independent dsh-pangea-acp plugin. The workbench brings analysis, discussion, assets, fault injection, device verification and environment management together. DSH manages sessions, workspaces, MCP and Skills. External agents use their own accounts and models.
 
 ## Windows x64
 
-Run `PANGEA-Desktop-Setup-5.0.6-x64.exe` to install for the current user, then launch PANGEA Desktop from the desktop or Start menu. Choose separate program and data locations on first install. The data directory defaults to `%LOCALAPPDATA%\PANGEA-Data`. It leaves portable profiles untouched and retains installed data on uninstall.
+Run `PANGEA-Desktop-Setup-5.0.7-x64.exe` to install for the current user, then launch PANGEA Desktop from the desktop or Start menu. Choose separate program and data locations on first install. The data directory defaults to `%LOCALAPPDATA%\PANGEA-Data`. It leaves portable profiles untouched and retains installed data on uninstall.
 
 Use Settings to check the internal HTTPS service or a mounted share, or import a signed Setup.exe. Updates reuse both directories. The launcher keeps the previous version available until the new workbench opens. See the [Windows notes](rc4/windows/README.md).
 
