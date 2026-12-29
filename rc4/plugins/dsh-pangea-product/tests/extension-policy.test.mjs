@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { analysisMcpServers, fingerprint, prepareAnalysisExtensions } from '../analysis-extensions.js'
+import { installBuildProviders } from '../build-providers.js'
 import { forwardingReason, POLICY, readCatalog } from '../native-extensions.js'
 
 test('forwarding evaluates option boundaries and reserved names without echoing credential values', () => {
@@ -36,7 +37,7 @@ async function fixture(t) {
   const name = 'sshelper'
   const raw = { serverName:name, transport:'streamable-http', url:'https://example.invalid/mcp' }
   const id = fingerprint(['mcp','test-row',raw])
-  const value = { analysisGrants:[id], requiredMcp:[], verificationGrants:[] }
+  const value = { requiredMcp:[] }
   const services = {
     connectors:{ async *watchServers() { yield { available:true, servers:[{ name, raw, id:'test-row', state:'on' }] } } },
     configEditor:{ configuration:() => [{ inserted:true, entry:{ options:{ name:'@deepseek-ai/dsh-mcp-manager/server', id:'test-row', config:raw }, fiber:{ uid:'current' } } }] }
@@ -50,7 +51,7 @@ async function fixture(t) {
   return { root, value, ctx, id }
 }
 
-test('HTTP capability is negotiated per worker and mandatory service selection stays frozen across revocation', async t => {
+test('connected MCPs need no separate flag, negotiate HTTP per worker and drop stale connections', async t => {
   const { ctx, id, value } = await fixture(t)
   const warnings = []
   const disconnected = { ...ctx, mcpManager: { list: () => [] } }
@@ -71,15 +72,19 @@ test('HTTP capability is negotiated per worker and mandatory service selection s
   assert.equal(analysisMcpServers(required, {http:true}).length, 1)
   assert.deepEqual((await prepareAnalysisExtensions([], ctx)).selection, [])
   assert.deepEqual((await prepareAnalysisExtensions([id], ctx)).required, [])
-  value.analysisGrants = []
+  value.analysisGrants = [] // legacy settings must not override the live connector
   value.requiredMcp = []
+  assert.equal(analysisMcpServers(required, {http:true}).length, 1)
+  ctx.mcpManager.list = () => []
   assert.deepEqual(analysisMcpServers(optional, {http:true}), [])
-  assert.throws(() => analysisMcpServers(required, {http:true}), /分析必需.*授权/)
-  await assert.rejects(prepareAnalysisExtensions(required.selection, ctx, { required:required.required }), /分析必需.*未获授权/)
+  assert.throws(() => analysisMcpServers(required, {http:true}), /分析必需.*连接已变化/)
+  await assert.rejects(prepareAnalysisExtensions(required.selection, ctx, { required:required.required }), /分析必需.*未连接/)
 })
 
-test('register local and project packages separately, invalidate both permissions on file edits', async t => {
+test('updated directory packages are available immediately, restored runs retain their original fingerprints', async t => {
   const { root, value, ctx } = await fixture(t)
+  value.analysisGrants = []
+  value.verificationGrants = []
   const files = [join(root,'personal','coverage-query'),join(root,'data','skills','project')]
   for (const folder of files) {
     await mkdir(folder, {recursive:true})
@@ -88,13 +93,74 @@ test('register local and project packages separately, invalidate both permission
   const catalog = async () => (await readCatalog(ctx)).entries.filter(row => row.kind === 'skill')
   const rows = await catalog()
   assert.deepEqual(rows.map(row => row.source), ['项目目录包','本地目录包'])
-  assert.ok(rows.every(row => row.eligible && !row.authorized && !row.verification))
-  value.analysisGrants = [rows[1].id]
-  value.verificationGrants = [rows[1].liveKey]
-  assert.ok((await catalog())[1].verification)
-  assert.match((await prepareAnalysisExtensions(undefined, ctx)).prompt, /coverage-query/)
+  assert.ok(rows.every(row => row.eligible && row.liveKey))
+  const first = await prepareAnalysisExtensions(undefined, ctx)
+  assert.match(first.prompt, /coverage-query/)
   await writeFile(rows[1].path, 'Edited page')
-  assert.ok((await catalog()).every(row => !row.authorized && !row.verification))
+  const current = (await catalog())[1]
+  assert.notEqual(current.liveKey, rows[1].liveKey)
+  assert.ok((await prepareAnalysisExtensions(undefined, ctx)).selection.includes(current.id))
+  assert.doesNotMatch((await prepareAnalysisExtensions(first.selection, ctx)).prompt, /coverage-query/)
+})
+
+test('build-only servers are identified consistently in the page and in worker selection', async t => {
+  const { ctx, value, id } = await fixture(t)
+  const buildGuard = { refreshForDispatch:async()=>{}, reserved:name=>name==='sshelper' }
+  const {entries} = await readCatalog(ctx, {buildGuard})
+  assert.equal(entries[0].eligible, false)
+  assert.match(entries[0].reason, /绑定自动化构建/)
+  assert.deepEqual((await prepareAnalysisExtensions(undefined, ctx, {}, buildGuard)).selection, [])
+  value.requiredMcp = [id]
+  await assert.rejects(prepareAnalysisExtensions(undefined, ctx, {}, buildGuard), /绑定自动化构建/)
+})
+
+test('a transient build-store outage preserves known reservations without blocking unrelated MCPs', async t => {
+  const { ctx, id } = await fixture(t)
+  const handlers = new Map()
+  const guard = installBuildProviders({
+    agents:{list:()=>[]}, on:(name,fn)=>handlers.set(name,fn), effect:fn=>fn(),
+    serial:async()=>{throw Error('store unavailable')},
+  })
+  const dispatch = name => handlers.get('tools/execute')({name}, ()=>'ok')
+  const analysis = () => prepareAnalysisExtensions(undefined,ctx,{},guard)
+  assert.ok((await dispatch('mcp__sshelper__lookup')).isError)
+  assert.deepEqual((await analysis()).selection, [])
+  const bind = provider => handlers.get('pangea/build-guard-changed')([{kind:'mcp',provider,tools:{start:'start'}}])
+  bind('company')
+  assert.ok((await dispatch('mcp__company__start')).isError)
+  assert.equal(await dispatch('mcp__sshelper__lookup'), 'ok')
+  assert.deepEqual((await analysis()).selection,[id])
+  bind('sshelper')
+  assert.ok((await dispatch('mcp__sshelper__start')).isError)
+  assert.equal(await dispatch('mcp__sshelper__lookup'), 'ok')
+  assert.deepEqual((await analysis()).selection, [])
+  await assert.rejects(guard.refresh(), /store unavailable/)
+  handlers.get('pangea/build-guard-changed')([])
+  assert.deepEqual((await analysis()).selection,[id])
+})
+
+test('large automatic catalogs shorten descriptions before omitting whole entries without blocking analysis', async t => {
+  const { ctx, root, id } = await fixture(t)
+  const install = async (start, stop) => {
+    for (let i = start; i < stop; i++) {
+      const folder = join(root, 'personal', 'demo-' + String(i).padStart(4, '0') + '-long-catalog-name')
+      await mkdir(folder, {recursive:true})
+      await writeFile(join(folder,'SKILL.md'), '---\ndescription: ' + '测试'.repeat(200) + '\n---\nBody')
+    }
+  }
+  const notices = []
+  const prepare = () => prepareAnalysisExtensions(undefined, ctx, {onOmit:m=>notices.push(m)})
+  await install(0, 50)
+  const small = await prepare()
+  assert.equal(small.selection.length, 51)
+  assert.ok(Buffer.byteLength(small.prompt) <= 32768)
+  assert.deepEqual(notices, [])
+  await install(50, 420)
+  const large = await prepare()
+  assert.ok(Buffer.byteLength(large.prompt) <= 32768)
+  assert.ok(large.selection.includes(id))
+  assert.equal(JSON.parse(large.prompt.split('\n').at(-1)).length, large.selection.length - 1)
+  assert.match(notices[0], /目录过长/)
 })
 
 test('a failed, malformed, or hung Skills read affects only that catalog and can be retried', async t => {

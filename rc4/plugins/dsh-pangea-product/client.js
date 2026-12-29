@@ -105,7 +105,6 @@ window.__ModuleLoader__.load({
       [data-native-extensions] [data-custom-server-page] button:not([role=tab]) { border-radius:9px }
       [data-native-extensions] [data-custom-server-page] [role=tablist] { border-radius:10px; background:#eaf0f7 }
       [data-native-extensions] [data-custom-server-page] [class*="_primary"] { padding-inline:18px }
-      [data-native-extensions] [data-ssh-scope][aria-pressed=true] { color:var(--pangea-link); background:var(--pangea-blue-soft); border-color:#aaceff }
       [data-native-extensions] .ext-action:is(select) { background:#f7faff; padding:8px 12px; min-height:42px }
       [data-native-extensions] .ext-action[data-ext-action=back] { color:var(--pangea-link); border-color:transparent; padding-left:0 }
       [data-native-extensions] [data-custom-server-page] input { font-size:14px }
@@ -169,16 +168,11 @@ window.__ModuleLoader__.load({
         if (probe.current === request) probe.current = null
       }
       const disabled = pending || testing
-      const toggle = (scope,label) => h('button',{
-        type:'button',className:'ext-action','data-ssh-scope':scope,'aria-pressed':!!selected && selection[scope],
-        disabled:disabled || !selected,
-        onClick:()=>refresh({action:selection[scope] ? 'revoke-ssh':'grant-ssh',scope,...target}),
-      },(selected && selection[scope] ? '撤销' : '授权给')+label)
       const note = choices === null ? '正在读取已保存的连接…' : choices === false ? '无法读取设备列表，请刷新重试。' :
-        selection.environmentId && !selected ? '原连接已变化，请重新选择并授权。' :
-        !list.length ? '请先在设备管理中保存连接。' : '分析和讨论分别授权。更换设备或角色后需重新授权。'
+        selection.environmentId && !selected ? '原连接已变化，请重新选择。' :
+        !list.length ? '请先在设备管理中保存连接。' : '选择后，分析和讨论助手可按需查询该环境。选择“不使用 SSH”即可停用。'
       return h('article',{'aria-label':'SSH MCP',className:'ext-box'},
-        bar(title('SSH MCP',note),stack(toggle('analysis','分析'),toggle('assistant','讨论助手'))),
+        title('SSH MCP',note),
         h('div',{className:'ext-bar',style:{marginTop:14}},
           h('select',{'aria-label':'SSH 环境',className:'ext-action',style:{flex:'1 1 240px',minWidth:0,maxWidth:'100%'},
             value:selected?.id || '',disabled:disabled || !list.length,
@@ -235,32 +229,27 @@ window.__ModuleLoader__.load({
         try { await refresh({ action: id ? 'update' : 'install', id, text: await file.text() }) }
         catch { setError('无法读取技能文件。') }
       }
-      const row = ({ name, enabled, authorized, eligible, managed, state, description, id, toolCount, source, verification, required, reason }) => {
+      const row = ({ name, enabled, eligible, managed, state, description, id, toolCount, source, required, reason }) => {
         const summary = managed || source ? description : builtins.get(name) ?? description
         const status = skills ? (enabled ? '已启用' : '已停用') : (states[state] || state)
         const note = skills ? (enabled || source ? summary : '已停用，原文件仍保留。') :
           [toolCount !== undefined && toolCount + ' 个工具', !eligible && state === 'connected' && ('仅限工作台' + (reason ? ' · ' + reason : ''))].filter(Boolean).join(' · ')
-        const grant = authorized ? 'revoke' : 'grant'
         return h('div', { key: id || kind + name, className:'ext-bar ext-item', 'data-ext-item': name },
           h('div', { className:'ext-copy' },
             stack(h('strong', null, name),
-              h('span', { className:'ext-tile', 'data-enabled':!!enabled }, authorized ? '分析已授权' : status),
+              h('span', { className:'ext-tile', 'data-enabled':!!enabled }, status),
               skills && h('span', { className:'ext-tile' }, source || (managed ? '工作台单文件' : '由提供方管理')),
-              verification && h('span', { className:'ext-tile' }, '核验已授权'),
               required && h('span', { className:'ext-tile' }, '分析必需')),
             note && info(note)),
           stack(managed && enabled && file && button('update', '用所选文件更新', () => install(id)),
-            eligible && button(grant, authorized ? '撤销分析授权' : '授权给分析', () => refresh({ action: grant, id })),
-            verification !== undefined && button(verification ? 'deny-live' : 'allow-live', verification ? '撤销核验授权' : '授权给核验',
-              () => refresh({ action:verification ? 'deny-live' : 'allow-live', id })),
-            !skills && (authorized || required) && button(required ? 'optional' : 'require', required ? '改为可选' : '设为分析必需',
+            !skills && (eligible || required) && button(required ? 'optional' : 'require', required ? '改为可选' : '设为分析必需',
               () => refresh({ action:required ? 'optional' : 'require', id })),
             managed && button(enabled ? 'disable' : 'enable', enabled ? '停用' : '启用', () => refresh({ action: enabled ? 'disable' : 'enable', id }))))
       }
       const needle = skills && query.trim().toLowerCase()
       const matching = needle ? entries.filter(({ name, description, source }) =>
         [name, source, description, builtins.get(name)].some(text => typeof text === 'string' && text.toLowerCase().includes(needle))) : entries
-      const permissionRows = h('div', { style:{ marginTop:16 } }, ...matching.map(row),
+      const catalogRows = h('div', { style:{ marginTop:16 } }, ...matching.map(row),
         needle && !matching.length && info('没有匹配的技能，请换个关键词。'))
       const servers = server.kind === 'list'
       const unavailable = h('p', { role:'status' }, '正在连接 MCP 管理服务…')
@@ -296,10 +285,10 @@ window.__ModuleLoader__.load({
           view.locations?.build && info('构建技能目录 · ' + view.locations.build)),
         !skills && servers && view.ssh && h(SshPanel,{selection:view.ssh,pending,refresh,revision:view}),
         skills && ready ? card(bar(
-          title('已安装技能', '在会话中输入 / 调用单文件技能。可分别为外部分析和真机核验授权。'),
+          title('已安装技能', '启用的单文件技能和已注册的目录包可供分析和真机核验按需使用。会话中输入 / 可调用单文件技能。'),
           h('input', { type:'search', className:'ext-search', 'aria-label':'搜索技能', placeholder:'搜索技能名称或说明',
-            value:query, onChange:event=>setQuery(event.target.value) })), permissionRows) :
-          servers && entries.length > 0 && card(title('外部分析权限', '授权默认用于新分析，可选服务不可用时会提示缺少的证据。设为必需后，缺少该服务将阻止分析启动。已有任务保留原选择。'), permissionRows))
+            value:query, onChange:event=>setQuery(event.target.value) })), catalogRows) :
+          servers && entries.length > 0 && card(title('分析服务', '新分析自动使用已连接且支持转发的服务。默认可选，设为必需后，服务不可用会阻止分析启动。已有任务保留原选择。'), catalogRows))
     }
     exports.inject = ['slots', 'pangea']
     exports.apply = ctx => {

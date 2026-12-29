@@ -4,7 +4,7 @@ import { buildSkills, executeSkill } from './build-skill.js'
 
 const actions = new Set(['start', 'status', 'artifacts', 'cancel'])
 const object = value => value && typeof value === 'object' && !Array.isArray(value)
-const check = ok => { if (!ok) throw new Error('构建接入未授权或配置已变化。') }
+const check = ok => { if (!ok) throw new Error('构建服务或运行设置已变化。') }
 const limit = 256 * 1024
 const blocked = '此工具已绑定自动化构建，请通过构建入口操作。'
 
@@ -138,6 +138,13 @@ export function installBuildProviders(ctx) {
       if (snapshot === epoch) set(rows)
       return bindings
     },
+    // The owning profile emits every bind/unbind below. A transient read
+    // failure must not disable unrelated tools once we know the reserved
+    // set. Build submissions always use refresh() directly, never this path.
+    async refreshForDispatch() {
+      try { await guard.refresh() }
+      catch (error) { if (!epoch) throw error }
+    },
     reserved: name => bindings.some(row => row.kind === 'mcp' && row.provider === name),
   }
   ctx.on('agent/created', async ({ agent }) => {
@@ -161,9 +168,9 @@ export function installBuildProviders(ctx) {
     if (!exec.name.startsWith('mcp__')) return next()
     let message
     try {
-      await guard.refresh()
+      await guard.refreshForDispatch()
       if (denied.has(exec.name)) message = blocked
-    } catch { message = '暂时无法核对构建工具权限。' }
+    } catch { message = '暂时无法读取构建工具绑定。' }
     if (message) return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
     return next()
   })

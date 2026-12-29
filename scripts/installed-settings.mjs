@@ -28,6 +28,7 @@ export function installSettings(plugin, version, versions = {}) {
     if (first < 0 || last < 0) throw Error('Missing settings boundary: '+start)
     client = client.slice(0,first)+body+client.slice(last)
   }
+  client = client.replace('管理工具服务器、技能与分析授权。', '管理工具服务器和已安装的技能。')
   // The desktop sidebar already has a home button (the PANGEA mark) and
   // a project switcher in the header. Keep history reachable in that switcher.
   replace("      group('工作空间',", "      group('测试与分析',")

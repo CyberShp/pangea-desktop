@@ -28,14 +28,14 @@ test('MCP page requests no device action until clicked and uses only the selecte
     const ok = value=>({ok:true,json:async()=>value})
     if (url==='/api/pangea-product/native-extensions?view=skills') {
       skillRequests++
-      return ok({entries:[],revision,unavailable:skillRequests === 1 ? {skill:'技能列表暂时无法读取，请重试。'} : {}})
+      return ok({entries:[{kind:'skill', name:'demo', managed:true, enabled:true, eligible:true, id:'demo'}],revision,unavailable:skillRequests === 1 ? {skill:'技能列表暂时无法读取，请重试。'} : {}})
     }
     if (url==='/api/pangea-product/native-extensions?view=mcp') {
       if (input) {
         assert.equal(input.revision,revision++)
-        Object.assign(config,sshPatch(config,input))
+        Object.assign(config,sshPatch(input))
       }
-      return ok({entries:[],revision,ssh:sshSelection(config)})
+      return ok({entries:[{kind:'mcp', name:'demo', id:'demo', state:'connected', enabled:true, eligible:true}],revision,ssh:sshSelection(config)})
     }
     if (!input) {
       assert.equal(url,'/api/pangea-companion/environments?ssh_targets=1')
@@ -67,20 +67,16 @@ test('MCP page requests no device action until clicked and uses only the selecte
   assert.equal(button('测试 SSH 连接').disabled,true)
   await select('one')
   assert.equal(selector().value,'one')
-  assert.equal(config.sshAnalysis,false)
-  assert.equal(config.sshAssistant,false)
-  await click('授权给分析')
-  assert.equal(config.sshAnalysis,true)
-  assert.equal(config.sshAssistant,false)
+  assert.deepEqual(config,{sshId:'one',sshUpdatedAt:stamp})
+  assert.doesNotMatch(doc.body.textContent,/授权|撤销/)
+  assert.ok(doc.querySelector('[data-ext-action="require"]'))
+  assert.equal(card().querySelectorAll('button').length,1)
   assert.equal(calls.length,0)
   await click('测试 SSH 连接')
   assert.deepEqual(calls,[{url:'/api/pangea-companion/environments',action:'test_ssh_target',environmentId:'one',environmentUpdatedAt:stamp,kind:'host'}])
   assert.match(card().textContent,/测试主机已连接/)
   await select('two')
-  assert.equal(config.sshAnalysis,false)
-  await click('授权给讨论助手')
-  assert.equal(config.sshAssistant,true)
-  assert.equal(config.sshAnalysis,false)
+  assert.deepEqual(config,{sshId:'two',sshUpdatedAt:stamp})
   assert.equal(calls.length,1)
   await click('测试 SSH 连接')
   assert.deepEqual(calls.slice(1).map(x=>[x.environmentId,x.kind]),[['two','host'],['two','array']])
@@ -91,7 +87,7 @@ test('MCP page requests no device action until clicked and uses only the selecte
   assert.equal(button('测试 SSH 连接').disabled,true)
   assert.match(card().textContent,/原连接已变化/)
   await select('two')
-  assert.equal(config.sshAssistant,false)
+  assert.equal(config.sshUpdatedAt,choices[1].updatedAt)
   await select('')
   assert.equal(config.sshId,'')
   assert.equal(calls.length,3)
@@ -102,4 +98,7 @@ test('MCP page requests no device action until clicked and uses only the selecte
   assert.equal(skillRequests,2)
   assert.ok(doc.querySelector('[data-ext-action="install"]'))
   assert.equal(doc.querySelector('[data-ext-action="retry"]'),null)
+  assert.ok(doc.querySelector('[data-ext-action="disable"]'))
+  assert.doesNotMatch(doc.body.textContent,/授权|撤销/)
+  assert.equal(doc.querySelectorAll('[data-ext-item=demo] button').length,1)
 })

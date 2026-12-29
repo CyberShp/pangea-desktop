@@ -169,7 +169,10 @@ if (!phase) {
         agent, signal:AbortSignal.timeout(10000), calls:[{ type:'tool-call', id:randomUUID(),
           name:'pangea_intranet_build', arguments:JSON.stringify({ action, build_id }) }],
       })).results[0].result
+      assert.ok((await execute('list')).value.builds.some(item => item.build_id === 'bundle-agent'))
+      assert.equal((await execute('status')).value.state, 'not_started')
       assert.equal((await execute('start')).isError, true)
+      assert.equal((await execute('status')).value.state, 'not_started')
       await api({ action:'pipeline-bind', revision, binding:{...binding,allow_agent:true} })
       assert.equal((await execute('start', scope.build_id)).isError, true)
       assert.ok((await execute('list')).value.builds.some(item => item.build_id === 'bundle-agent'))
@@ -192,7 +195,7 @@ if (!phase) {
       const [job] = (await api({view:'pipeline-jobs'},skillScope)).jobs
       for (let i=0; i<2; i++) await api({ action:'pipeline-refresh', request_id:job.request_id }, skillScope)
       assert.equal((await execute('status', skillScope.build_id)).value.registered, true)
-      console.log('Discussion tool denied before consent and for cross-Run builds, submitted once and tracked through registration')
+      console.log('Discussion reads available, starts denied when disabled or across Runs, submitted once and tracked through registration')
     }
   } finally { await host.stop() }
 }

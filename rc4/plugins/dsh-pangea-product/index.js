@@ -13,6 +13,6 @@ export function apply(ctx) {
     analysisMcpServers,
     prepareAnalysisExtensions: (selection, options) => prepareAnalysisExtensions(selection, ctx, options, buildGuard),
   })
-  applyNativeExtensions(ctx)
+  applyNativeExtensions(ctx, buildGuard)
   discussionSsh(ctx)
 }

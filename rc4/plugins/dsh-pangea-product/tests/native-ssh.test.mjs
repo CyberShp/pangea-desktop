@@ -27,14 +27,14 @@ try {
   }
   const api = ctx.pangeaAcpPolicy
   const item = {environmentId:'ssh-v2.host.123',environmentUpdatedAt:'2026-11-09T02:03:04.000Z'}
-  assert.deepEqual(await request(),{environmentId:'',environmentUpdatedAt:'',analysis:false,assistant:false})
+  const empty = {environmentId:'',environmentUpdatedAt:''}
+  assert.deepEqual(await request(),empty)
   const select = {action:'select-ssh',...item}
   await request(select,403,'https://denied.invalid')
   await request({...select,command:'disallowed'},409)
   await request({...select,revision:'stale'},409)
-  assert.deepEqual(await request(select),{...item,analysis:false,assistant:false})
-  assert.deepEqual((await api.prepareAnalysisExtensions()).selection,[])
-  assert.deepEqual(await request({action:'grant-ssh',scope:'analysis',...item}),{...item,analysis:true,assistant:false})
+  assert.deepEqual(await request(select),item)
+  for (const action of ['grant-ssh','revoke-ssh']) await request({action,scope:'analysis',...item},400)
   // The real Companion has no such saved device. No new server may be created.
   assert.deepEqual((await api.prepareAnalysisExtensions()).selection,[])
   let bound,invalid=false
@@ -61,12 +61,12 @@ try {
   assert.equal(servers[0].name,'liveverify')
   assert.equal(servers[0].args[1],'--ssh')
   assert.equal(servers[0].env.find(x=>x.name==='PANGEA_SSH_TARGETS').value,'host')
-  assert.deepEqual(await request({action:'grant-ssh',scope:'assistant',...item}),{...item,analysis:true,assistant:true})
-  const oldGrant = bound
-  assert.deepEqual(await request({action:'revoke-ssh',scope:'analysis',...item}),{...item,analysis:false,assistant:true})
-  assert.equal(oldGrant.isEnabled(),false)
+  const prior = bound
+  assert.deepEqual(await request({action:'select-ssh',...empty}),empty)
+  assert.equal(prior.isEnabled(),false)
   assert.deepEqual(api.analysisMcpServers(handle,{}),[])
-  console.log('Selection, separate grants, stale selectors, command rejection and ACP revocation passed')
+  assert.deepEqual(await request(select),item)
+  console.log('Selection, stale selectors, command rejection and SSH disconnect passed')
 
   let discussion = false
   const agent = ctx.agents.list()[0]
@@ -96,9 +96,11 @@ try {
   assert.deepEqual(captures,[false,true])
   assert.equal(bound.scope,'assistant')
   const other = {...item,environmentId:'ssh-v2.host-array.456'}
-  assert.deepEqual(await request({action:'select-ssh',...other}),{...other,analysis:false,assistant:false})
+  assert.deepEqual(await request({action:'select-ssh',...other}),other)
   assert.equal(bound.isEnabled(),false)
-  await request({action:'grant-ssh',scope:'analysis',...item},409)
+  assert.deepEqual(api.analysisMcpServers(handle,{}),[])
+  assert.deepEqual((await api.prepareAnalysisExtensions(handle.selection)).selection,[])
+  await request({action:'select-ssh',...empty})
   await turn()
   assert.deepEqual(captures,[false,true,false])
   console.log('Native first-step SSH schema restricted to the discussion, idle unmount and rebind revocation passed')

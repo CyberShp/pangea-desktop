@@ -35,7 +35,7 @@ async function readFile(path) {
   } finally { await file.close() }
 }
 
-export async function skillRows(ctx, skills, signal) {
+export async function skillRows(ctx, skills, signal, dataRoot = process.env.PANGEA_DATA_ROOT) {
   const root = await rootPath()
   const entries = []
   for (const { name, description, path, provider, invocation } of skills) {
@@ -49,7 +49,7 @@ export async function skillRows(ctx, skills, signal) {
       const text = await readFile(path)
       const loaded = await ctx.skills.get(name, { signal: signal ?? AbortSignal.timeout(5000) })
       if (loaded?.path !== path || !loaded.content || !text.trimEnd().endsWith(loaded.content)) continue
-      Object.assign(row, { id: fingerprint(['skill', path, text]), path, managed: true, eligible: invocation.modelInvocable, liveKey: liveSkillKey(path, text) })
+      Object.assign(row, { id: fingerprint(['skill', path, text]), path, managed: true, eligible: invocation?.modelInvocable === true, liveKey: liveSkillKey(path, text) })
     } catch { /* file changed, unavailable or not a standalone file */ }
   }
   signal?.throwIfAborted()
@@ -62,7 +62,7 @@ export async function skillRows(ctx, skills, signal) {
   }
   // Directory packages remain in place. Registration is by file identity,
   // without copying scripts or treating SKILL.md as a single-file install.
-  for (const {name, description, prefix, file, key, warning} of await directorySkills(process.env.PANGEA_DATA_ROOT)) {
+  for (const {name, description, prefix, file, key, warning} of await directorySkills(dataRoot)) {
     entries.push({kind:'skill', name, description:warning || description, source:prefix + '目录包',
       enabled:!warning, eligible:!warning, path:file, id:fingerprint(['package',file,key]), liveKey:warning ? undefined : key})
   }

@@ -15,7 +15,7 @@ if (!phase) {
     const child = spawnSync(process.execPath, [import.meta.filename, step, name], { stdio: 'inherit', timeout: 35000 })
     assert.equal(child.status, 0, step)
   }
-  console.log('Fresh processes restored MCP / Skill / grants and respected removal', name)
+  console.log('Fresh processes restored MCP / Skill availability and respected removal', name)
 } else {
   assert.match(instance, /^ext-restart-[a-f0-9-]{36}$/)
   const host = await boot({ instance, acp: true })
@@ -60,12 +60,10 @@ if (!phase) {
       assert.equal((await ctx.skills.get(skillName)).content, 'RESTART_MARKER')
       const entries = (await request()).filter(s => [skillName, name].includes(s.name))
       assert.equal(entries.length, 2)
-      if (phase === 'create') for (const row of entries) await request({ action: 'grant', id: row.id })
       const handle = await policy.prepareAnalysisExtensions()
       assert.equal(handle.selection.length, 2)
       assert.equal(policy.analysisMcpServers(handle)[0].name, name)
       if (phase === 'recover') {
-        for (const row of entries) await request({ action: 'revoke', id: row.id })
         await request({ action: 'disable', id: entries.find(s => s.name === skillName).id })
         const rows = await snapshot()
         await ctx.connectors.removeServer(rows.servers[0].id, rows.revision)

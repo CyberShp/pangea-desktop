@@ -8,7 +8,6 @@ const current = ctx => ctx.settings.describe().find(s => s.ns === 'pangea-produc
 export function sshSelection(value) {
   return {
     environmentId: value?.sshId || '', environmentUpdatedAt: value?.sshUpdatedAt || '',
-    analysis: value?.sshAnalysis === true, assistant: value?.sshAssistant === true,
   }
 }
 function same(a,b) {
@@ -16,19 +15,14 @@ function same(a,b) {
     a.environmentId === b.environmentId && a.environmentUpdatedAt === b.environmentUpdatedAt
 }
 
-export function sshPatch(policy,input) {
-  const { action, scope, environmentId, environmentUpdatedAt } = input
+export function sshPatch(input) {
+  const { action, environmentId, environmentUpdatedAt } = input
   const keys = ['action','environmentId','environmentUpdatedAt','revision']
   const valid = typeof environmentId === 'string' && environmentId.length <= 512 &&
     !/[\0-\x1f\x7f]/.test(environmentId) && typeof environmentUpdatedAt === 'string' &&
     environmentUpdatedAt.length <= 64 && (environmentId ? Number.isFinite(Date.parse(environmentUpdatedAt)) : !environmentUpdatedAt)
   if (valid && action === 'select-ssh' && Object.keys(input).every(k => keys.includes(k))) {
-    // A selector is never a grant, even if the same connection is selected again.
-    return {sshId:environmentId,sshUpdatedAt:environmentUpdatedAt,sshAnalysis:false,sshAssistant:false}
-  }
-  if (valid && ['grant-ssh','revoke-ssh'].includes(action) && ['analysis','assistant'].includes(scope) &&
-      Object.keys(input).every(k => k === 'scope' || keys.includes(k)) && same(sshSelection(policy),input)) {
-    return {[scope === 'analysis' ? 'sshAnalysis' : 'sshAssistant']:action === 'grant-ssh'}
+    return { sshId:environmentId, sshUpdatedAt:environmentUpdatedAt }
   }
   throw new ExtensionError('SSH 目标已变化，请刷新后重新选择。',409)
 }
@@ -36,12 +30,9 @@ export function sshPatch(policy,input) {
 // Companion owns the saved devices, revision check, credential resolution,
 // management lock and execution guard. No client-supplied transport is accepted.
 export async function bindSsh(ctx,selection,scope) {
-  if (!selection[scope]) return
+  if (!['analysis', 'assistant'].includes(scope)) return
   const {environmentId,environmentUpdatedAt} = selection
-  const isEnabled = () => {
-    const live = sshSelection(current(ctx))
-    return live[scope] && same(live,selection)
-  }
+  const isEnabled = () => same(sshSelection(current(ctx)),selection)
   if (!isEnabled()) return
   try {
     const peer = await ctx.serial('pangea/ssh-mcp',{environmentId,environmentUpdatedAt,scope,isEnabled})
@@ -95,7 +86,7 @@ export function discussionSsh(ctx) {
         await mount.await()
       } catch {
         if (turns.get(agent) === state) await release(agent)
-        ctx.logger.warn('当前讨论未挂载 SSH MCP，请检查目标和授权。')
+        ctx.logger.warn('当前讨论未挂载 SSH MCP，请检查所选环境和连接。')
       }
     })()
     await state.ready
@@ -108,7 +99,7 @@ export function discussionSsh(ctx) {
   })
   ctx.on('pangea/before-prompt',async id => {
     const selection = sshSelection(current(ctx))
-    if (!selection.assistant || !id) return
+    if (!selection.environmentId || !id) return
     const entry = pending.get(id) ?? {selection, count:0}
     entry.count++
     pending.set(id,entry)

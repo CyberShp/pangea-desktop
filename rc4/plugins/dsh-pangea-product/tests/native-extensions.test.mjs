@@ -1,10 +1,14 @@
 import { boot } from '../../../native/boot.mjs'
 import { browserCookie } from '../../../native/probe.mjs'
-import { readCatalog, ROUTE } from '../native-extensions.js'
+import { ROUTE } from '../native-extensions.js'
 import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 
+const { buildLiveSkillContext } = await import(new URL('./live-skill-context.js', import.meta.resolve('dsh-pangea-companion')))
+const verification = () => buildLiveSkillContext({
+  dataRoot: process.env.PANGEA_DATA_ROOT, targets: [{ target_key: 'sample', domain: 'p3-marker' }],
+})
 const instance = 'ext-' + randomUUID()
 const host = await boot({ instance, acp: true })
 try {
@@ -26,8 +30,6 @@ try {
   const locations = await (await fetch(origin + ROUTE + '?view=skills', { headers: {cookie} })).json()
   assert.equal(locations.locations.personal, process.env.PANGEA_LOCAL_SKILLS_ROOT)
   assert.equal(locations.locations.project, process.env.PANGEA_DATA_ROOT)
-  const first = await readCatalog(ctx)
-  console.log({ initial: first.entries.length, analysisGrants: first.policy.value.analysisGrants.length, instance })
   await request()
   await request({ action: 'install' }, 'https://foreign.invalid', 403)
   await request({ action: 'install', text: '---\nname: ../escape\ndescription: none\n---\nabc' }, origin, 400)
@@ -38,34 +40,34 @@ try {
   await request(install, origin, 409)
   console.log('Skill installed, read via ctx.skills, duplicate and cross-origin rejected')
   const acp = ctx.pangeaAcpPolicy
-  assert.deepEqual((await acp.prepareAnalysisExtensions()).selection, [])
-  const grant = id => request({ action: 'grant', id })
-  assert.equal(skill.verification, false)
-  const verify = action => request({ action, id:skill.id }).then(entries => entries.find(s => s.name === skill.name))
-  assert.equal((await verify('allow-live')).verification, true)
-  assert.deepEqual((await acp.prepareAnalysisExtensions()).selection, [])
-  assert.equal((await verify('deny-live')).verification, false)
-  await verify('allow-live')
-  await grant(skill.id)
+  assert.ok(!('authorized' in skill) && !('verification' in skill))
+  for (const action of ['grant','revoke','allow-live','deny-live']) {
+    await request({ action, id: skill.id }, origin, 400)
+  }
   assert.deepEqual((await acp.prepareAnalysisExtensions([])).selection, [])
   const handle = await acp.prepareAnalysisExtensions()
   assert.deepEqual(handle.selection, [skill.id])
   assert.ok(handle.prompt.includes('p3-marker.md'))
+  assert.match((await verification()).prompt, /Native marker/)
   const disabled = (await request({ action: 'disable', id: skill.id })).find(s => s.name === skill.name)
   assert.equal(disabled.enabled, false)
   assert.equal(await ctx.skills.get(skill.name), undefined)
+  assert.deepEqual((await acp.prepareAnalysisExtensions()).selection, [])
+  assert.deepEqual((await verification()).targets[0].skills, [])
   const enabled = await request({ action: 'enable', id: disabled.id })
-  assert.equal(enabled.find(s => s.name === skill.name).verification, false)
-  assert.deepEqual((await acp.prepareAnalysisExtensions(handle.selection)).selection, [])
-  console.log('Skill revoked, disabled, re-enabled without inheriting ACP consent')
-  await grant(skill.id)
+  assert.equal(enabled.find(s => s.name === skill.name).eligible, true)
+  assert.deepEqual((await acp.prepareAnalysisExtensions(handle.selection)).selection, [skill.id])
+  assert.match((await verification()).prompt, /Native marker/)
+  console.log('Skill disable and re-enable reflected in analysis')
   await request({ ...install, action: 'update', id: skill.id, text: install.text.replace('p3-marker','different') }, origin, 409)
   const updated = await request({ action: 'update', id: skill.id, text: install.text.replace('Native marker', 'Revised marker') })
+  assert.match((await verification()).prompt, /Revised marker/)
   assert.notEqual(updated.find(s => s.name === skill.name).id, skill.id)
   assert.equal((await ctx.skills.get(skill.name)).content, 'Revised marker')
-  assert.deepEqual((await acp.prepareAnalysisExtensions()).selection, [])
+  assert.deepEqual((await acp.prepareAnalysisExtensions()).selection, [updated.find(s => s.name === skill.name).id])
+  assert.deepEqual((await acp.prepareAnalysisExtensions(handle.selection)).selection, [])
   await request({ action: 'update', id: skill.id, text: install.text }, origin, 409)
-  console.log('Skill update loaded changed body, rejected stale and renamed versions, cleared prior approval')
+  console.log('Skill update loaded changed body, rejected stale and renamed versions, preserved the original Run snapshot')
   const snapshot = async () => {
     for await (const row of ctx.connectors.watchServers(AbortSignal.timeout(4500))) return row
   }
@@ -92,9 +94,8 @@ try {
   assert(!JSON.stringify(listed).includes('marker-mcp.mjs'))
   const mcp = listed.find(s => s.name === draft.name)
   assert.equal(mcp.eligible, true)
-  assert.deepEqual(acp.analysisMcpServers(await acp.prepareAnalysisExtensions()), [])
+  assert.equal(acp.analysisMcpServers(await acp.prepareAnalysisExtensions()).length, 1)
   assert.throws(() => acp.analysisMcpServers({ selection: [mcp.id] }))
-  await grant(mcp.id)
   await request({action:'require', id:mcp.id})
   assert.deepEqual((await acp.prepareAnalysisExtensions()).required, [mcp.id])
   await request({action:'optional', id:mcp.id})
@@ -102,7 +103,7 @@ try {
   const binding = await acp.prepareAnalysisExtensions()
   assert.deepEqual(acp.analysisMcpServers(binding), [{ name: draft.name, command: draft.command, args: draft.args, env: [] }])
   assert.deepEqual(acp.analysisMcpServers(await acp.prepareAnalysisExtensions([])), [])
-  console.log('Connected via DSH Connectors, native tool returned PHASE3_LOCAL_MARKER; grant, forgery and empty recovery checked')
+  console.log('Connected via DSH Connectors, native tool returned PHASE3_LOCAL_MARKER; auto-load, forgery and empty recovery checked')
   await ctx.connectors.setServerEnabled(row.id, false, (await snapshot()).revision)
   await waitFor(() => !ctx.tools.get('mcp__localmarker__marker'))
   assert.deepEqual(acp.analysisMcpServers(binding), [])

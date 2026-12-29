@@ -3,15 +3,15 @@
   "profile": "fresh",
   "baseBranch": "langgraph",
   "desktop": "e47b79acbf62ff34679131f501221b47df844f96",
-  "dshPangea": "8e858b285e658024c5b98d8738af9b54f47fd914",
+  "dshPangea": "b3f60a967e1f920e7728f44c46df02b1411b87e4",
   "pangeaAgent": "c0736efe6d4b54af2041c9b81ee2efa21264fb99",
   "pangeaVerify": "cb8d6465eeff670dc75b5f3c31c3c5b1b6227afd",
   "dsh": "0.3.0-rc.5",
   "node": "24.24.0",
   "electron": "43.4.0",
   "inputSha256": {
-    "desktop": "d2f11293f5daecac00a2e3a2184da4790847c2840f6925c1209779995d9fa686",
-    "dshPangea": "f9cef0f0a306dddd32a21932156edcdcbfc2ac4e61b5c3119d1cf8af6f4dbeb3",
+    "desktop": "7c9c4807e9c5bf591369ba1811607bce321589a477ff99d7c7ae92871b51a9f3",
+    "dshPangea": "74e22a99a3b38378089376c847350b83f686a52da8b316196f8d441619a1650a",
     "pangeaAgent": "655a307e001ca219d06239387729fef010876837b96079b7cae28dd4d478b2e6",
     "pangeaVerify": "8301134d6dc7373ffe779254896675f4864950f8ec48143c7d498fc0ceb05b51"
   }

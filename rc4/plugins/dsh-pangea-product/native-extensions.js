@@ -4,14 +4,11 @@ import z from '@deepseek-ai/schemastery'
 import { fingerprint } from './analysis-extensions.js'
 import { sshPatch, sshSelection } from './ssh-extension.js'
 
-// Connectors owns ordinary MCP definitions. The built-in SSH bridge only
-// stores a Companion selector, its revision and two opt-in permissions.
+// Enabled skills and connected MCPs are available directly. Ignore old
+// per-scope flags even if a previous version left them in the profile.
 export const Config = z.object({
-  verificationGrants: z.array(String).default([]).volatile(),
   requiredMcp: z.array(String).default([]).volatile(),
-  analysisGrants: z.array(String).default([]).volatile(),
   sshId: z.string().default('').volatile(), sshUpdatedAt: z.string().default('').volatile(),
-  sshAnalysis: z.boolean().default(false).volatile(), sshAssistant: z.boolean().default(false).volatile(),
 })
 export const POLICY = 'pangea-product-shell'
 export const ROUTE = '/api/pangea-product/native-extensions'
@@ -83,7 +80,7 @@ export async function mcpRows(ctx, signal) {
     const id = fingerprint(['mcp', row.id, raw])
     const reason = forwardingReason(row)
     const eligible = enabled && !reason
-    entries.push({ kind: 'mcp', id, name, enabled, eligible, reason,
+    entries.push({ kind: 'mcp', id, name, enabled, eligible, reason, configuredOn: row.state === 'on',
       state: status?.state ?? row.state, toolCount: status?.toolCount, connectedAt: status?.connectedAt, server: raw })
     live.delete(name)
   }
@@ -91,13 +88,13 @@ export async function mcpRows(ctx, signal) {
   return entries
 }
 
-export async function readCatalog(ctx, {view, timeoutMs = 5000} = {}) {
+export async function readCatalog(ctx, {view, timeoutMs = 5000, dataRoot, buildGuard} = {}) {
   const [servers, skills] = await Promise.all([
     view === 'skills' ? [] : optionalList(signal => mcpRows(ctx, signal), timeoutMs),
     view === 'mcp' ? [] : optionalList(async signal => {
       const list = await ctx.skills.list({ signal })
       if (!Array.isArray(list) || list.some(row => typeof row?.name !== 'string' || typeof row.description !== 'string')) throw new Error('SKILL_LIST_INVALID')
-      return skillRows(ctx, list, signal)
+      return skillRows(ctx, list, signal, dataRoot)
     }, timeoutMs)
   ])
   const policy = ctx.settings.describe().find(s => s.ns === POLICY)
@@ -105,34 +102,31 @@ export async function readCatalog(ctx, {view, timeoutMs = 5000} = {}) {
   const unavailable = {}
   if (!servers) unavailable.mcp = 'MCP 服务列表暂时无法读取，请重试。'
   if (!skills) unavailable.skill = '技能列表暂时无法读取，请重试。'
-  const entries = [...(servers ?? []), ...(skills ?? [])]
-  for (const row of entries) {
-    if (row.kind === 'mcp') row.required = policy.value.requiredMcp?.includes(row.id)
-    if (row.liveKey) row.verification = policy.value.verificationGrants?.includes(row.liveKey) ?? false
-    row.authorized = row.eligible && policy.value.analysisGrants.includes(row.id)
+  // ACP can only forward a whole server. The settings page and the worker
+  // must agree about which servers are reserved for the build workflow.
+  if (buildGuard && servers?.some(row => row.eligible)) {
+    let ready = true
+    try { await buildGuard.refreshForDispatch() } catch { ready = false }
+    for (const row of servers) {
+      if (row.eligible && (!ready || buildGuard.reserved(row.name))) {
+        row.eligible = false
+        row.reason = ready ? '该服务已绑定自动化构建' : '暂时无法读取构建设置'
+      }
+    }
   }
-  return { entries, policy, unavailable }
+  for (const row of servers ?? []) row.required = policy.value.requiredMcp?.includes(row.id)
+  return { entries: [...(servers ?? []), ...(skills ?? [])], policy, unavailable }
 }
 
-async function change(ctx, input, view) {
-  const { entries, policy, unavailable } = await readCatalog(ctx, {view})
+async function change(ctx, input, view, buildGuard) {
+  const { entries, policy, unavailable } = await readCatalog(ctx, {view, buildGuard})
   const { action, id, revision } = input
   if (revision !== policy.revision) throw new ExtensionError('设置已更改，请先刷新。', 409)
-  if (['select-ssh','grant-ssh','revoke-ssh'].includes(action)) {
-    await ctx.settings.update(POLICY, sshPatch(policy.value,input), revision)
-    return
-  }
-  const item = entries.find(s => s.id && s.id === id)
-  const live = new Set(policy.value.verificationGrants)
-  const required = new Set(policy.value.requiredMcp)
-  if (action === 'allow-live' || action === 'deny-live') {
-    if (!item?.liveKey) throw new ExtensionError('技能已变化，请先刷新。',409)
-    if (action === 'allow-live') live.add(item.liveKey)
-    else live.delete(item.liveKey)
-    return ctx.settings.update(POLICY, { verificationGrants:[...live] }, revision)
-  }
+  if (action === 'select-ssh') return ctx.settings.update(POLICY, sshPatch(input), revision)
   if (action === 'require' || action === 'optional') {
-    if (item?.kind !== 'mcp' || (action === 'require' && !item.authorized)) throw new ExtensionError('请先连接并授权服务。',409)
+    const item = entries.find(s => s.id && s.id === id)
+    const required = new Set(policy.value.requiredMcp)
+    if (item?.kind !== 'mcp' || (action === 'require' && !item.eligible)) throw new ExtensionError('请先连接支持分析的服务。',409)
     if (action === 'require') required.add(id)
     else required.delete(id)
     return ctx.settings.update(POLICY, { requiredMcp:[...required] }, revision)
@@ -144,17 +138,7 @@ async function change(ctx, input, view) {
     // DSH has reloaded this plugin's files, invalidate catalog consumers over
     // the same forwarded event that native plug-in updates use.
     ctx.emit('plugin-manager/changed', { reason: 'plugin' })
-  } else if (action === 'grant' || action === 'revoke') {
-    if (!item || (action === 'grant' && !item.eligible)) throw new ExtensionError('该扩展不可授权，请先刷新。', 409)
   } else throw new ExtensionError('未知操作。')
-  if (['grant','revoke','disable','update'].includes(action)) {
-    const grants = new Set(policy.value.analysisGrants)
-    if (action === 'grant') grants.add(id)
-    else grants.delete(id)
-    if (action === 'revoke') required.delete(id)
-    if (action === 'disable' || action === 'update') live.delete(item?.liveKey)
-    await ctx.settings.update(POLICY, { analysisGrants: [...grants], requiredMcp:[...required], verificationGrants:[...live] }, revision)
-  }
 }
 
 async function body(req, origin) {
@@ -175,9 +159,12 @@ async function body(req, origin) {
   throw new ExtensionError('请求格式错误。')
 }
 
-export function apply(ctx) {
+export function apply(ctx, buildGuard) {
   ctx.effect(() => ctx.settings.configure({ auto: false }))
-  ctx.effect(() => bindLiveSkillGrants(() => ctx.settings.describe().find(s => s.ns === POLICY)?.value.verificationGrants ?? []))
+  ctx.effect(() => bindLiveSkillGrants(async dataRoot => {
+    const { entries } = await readCatalog(ctx, {view:'skills', dataRoot})
+    return entries.filter(row => row.eligible && row.liveKey).map(row => row.liveKey)
+  }))
   let tail = Promise.resolve()
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: ROUTE, handler: async (req, res) => {
     res.setHeader('content-type', 'application/json; charset=utf-8')
@@ -186,14 +173,14 @@ export function apply(ctx) {
       const view = new URL(req.url, 'http://localhost').searchParams.get('view')
       if (req.method === 'POST') {
         const input = await body(req, ctx.webServer.getOrigin())
-        const pending = tail.then(() => change(ctx, input, view))
+        const pending = tail.then(() => change(ctx, input, view, buildGuard))
         tail = pending.catch(() => {})
         await pending
       } else if (req.method !== 'GET') throw new ExtensionError('不支持此方法。', 405)
-      const { entries, policy, unavailable } = await readCatalog(ctx, {view})
+      const { entries, policy, unavailable } = await readCatalog(ctx, {view, buildGuard})
       // Deliberate allowlist. No raw server rows, file paths or credential references.
-      const safe = entries.map(({ kind, id, name, description, enabled, eligible, authorized, state, toolCount, managed, verification, source, required, reason }) =>
-        ({ kind, id: eligible || managed || required ? id : undefined, name, description, enabled, eligible, authorized, state, toolCount, managed, verification, source, required, reason }))
+      const safe = entries.map(({ kind, id, name, description, enabled, eligible, state, toolCount, managed, source, required, reason }) =>
+        ({ kind, id: eligible || managed || required ? id : undefined, name, description, enabled, eligible, state, toolCount, managed, source, required, reason }))
       // Only the Skills page needs the user-managed package locations.
       const locations = view === 'skills'
         ? { personal:process.env.PANGEA_LOCAL_SKILLS_ROOT, project:process.env.PANGEA_DATA_ROOT, build:await rootPath().catch(() => undefined) } : undefined

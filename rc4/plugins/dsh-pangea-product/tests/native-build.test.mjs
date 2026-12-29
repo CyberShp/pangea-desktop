@@ -7,7 +7,6 @@ import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { boot } from '../../../native/boot.mjs'
 import { browserCookie } from '../../../native/probe.mjs'
-import { readCatalog, POLICY } from '../native-extensions.js'
 
 const examples = resolve(import.meta.dirname, '../../../../examples/intranet-build')
 const root = await realpath(await mkdtemp(join(tmpdir(), 'native-build-')))
@@ -129,9 +128,6 @@ try {
   assert.deepEqual(peer?.tools, ['build_artifacts', 'build_cancel', 'build_start', 'build_status'])
   assert.doesNotMatch(JSON.stringify(all), /server\.py|state-dir|SKILL\.md|scripts|command|headers/)
   const acp = ctx.pangeaAcpPolicy
-  const catalog = await readCatalog(ctx, { view: 'mcp' })
-  const grant = catalog.entries.find(row => row.name === draft.name)
-  await ctx.settings.update(POLICY, { analysisGrants: [grant.id] }, catalog.policy.revision)
   const handle = await acp.prepareAnalysisExtensions()
   assert.equal(acp.analysisMcpServers(handle).length, 1)
   const agent = ctx.agents.list()[0]
