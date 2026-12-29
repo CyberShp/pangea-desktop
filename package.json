@@ -1,6 +1,6 @@
 {
   "name": "pangea-desktop",
-  "version": "5.0.3",
+  "version": "5.0.4",
   "description": "AI-first desktop test workbench for PANGEA analysis and test plugins.",
   "private": true,
   "type": "module",

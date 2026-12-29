@@ -10,7 +10,7 @@
   "node": "24.24.0",
   "electron": "43.4.0",
   "inputSha256": {
-    "desktop": "0bc22fe5143d5a0ba532e4c5f83e47431ea93b5a91244c7a3b542b33f124de3b",
+    "desktop": "d2f11293f5daecac00a2e3a2184da4790847c2840f6925c1209779995d9fa686",
     "dshPangea": "f9cef0f0a306dddd32a21932156edcdcbfc2ac4e61b5c3119d1cf8af6f4dbeb3",
     "pangeaAgent": "655a307e001ca219d06239387729fef010876837b96079b7cae28dd4d478b2e6",
     "pangeaVerify": "8301134d6dc7373ffe779254896675f4864950f8ec48143c7d498fc0ceb05b51"
