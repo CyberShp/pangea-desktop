@@ -230,6 +230,7 @@ window.__ModuleLoader__.load({
       },[revision])
       const list = choices || []
       const selected = list.find(row=>row.id === selection.environmentId && row.updatedAt === selection.environmentUpdatedAt)
+      const stale = !!selection.environmentId && !selected
       const target = {environmentId:selection.environmentId,environmentUpdatedAt:selection.environmentUpdatedAt}
       async function test() {
         if (!selected || probe.current) return
@@ -249,7 +250,7 @@ window.__ModuleLoader__.load({
             })
             connected = response.ok && (await response.json()).result?.connected === true
           } catch { /* Never display raw device errors. */ }
-          results.push(roles[kind]+(connected ? '已连接' : '连接失败，请检查设备管理中的连接'))
+          results.push(roles[kind]+(connected ? '已连接' : '连接失败，请到「环境管理 → 设备管理」检查连接'))
         }
         if (!request.signal.aborted) { setResult(results.join(' · '));setTesting(false) }
         if (probe.current === request) probe.current = null
@@ -257,22 +258,275 @@ window.__ModuleLoader__.load({
       const disabled = pending || testing
       const note = choices === null ? '正在读取已保存的连接…' : choices === false ? '无法读取设备列表，请刷新重试。' :
         selection.environmentId && !selected ? '原连接已变化，请重新选择。' :
-        !list.length ? '请先在设备管理中保存连接。' : '选择后，分析和讨论助手可按需查询该环境。选择“不使用 SSH”即可停用。'
+        !list.length ? '请先在「环境管理 → 设备管理」中保存连接。' : '选择后，分析和讨论助手可按需查询该环境。选择“不使用 SSH”即可停用。'
       return h('article',{'aria-label':'SSH MCP',className:'ext-box'},
         title('SSH MCP',note),
         h('div',{className:'ext-bar',style:{marginTop:14}},
           h('select',{'aria-label':'SSH 环境',className:'ext-action',style:{flex:'1 1 240px',minWidth:0,maxWidth:'100%'},
-            value:selected?.id || '',disabled:disabled || !list.length,
+            value:stale ? '__stale__' : selected?.id || '',disabled:disabled || (!list.length && !stale),
             onChange:event=>{
               const row = list.find(item=>item.id===event.target.value)
               refresh({action:'select-ssh',environmentId:row?.id || '',environmentUpdatedAt:row?.updatedAt || ''})
-            }},h('option',{value:''},'不使用 SSH'),...list.map(row=>h('option',{key:row.id,value:row.id},
+            }},h('option',{value:''},'不使用 SSH'),
+            stale && h('option',{value:'__stale__',disabled:true},choices === null ? '正在读取…' : '原连接不可用'),
+            ...list.map(row=>h('option',{key:row.id,value:row.id},
               row.name+' · '+row.targets.map(kind=>roles[kind]).join('、')))),
           h('button',{type:'button',className:'ext-action',disabled:disabled || !selected,onClick:test},testing?'测试中…':'测试 SSH 连接')),
         result && h('p',{role:'status',className:'ext-info'},result))
     }
 
-    function Catalog({ kind, renderFactorySlot }) {
+    const flows = [
+      ['coverage-query', '平台查询覆盖率'],
+      ['module-analysis', '模块分析'],
+      ['branch-analysis', '分支分析'],
+      ['risk-analysis', '风险分析'],
+      ['coverage-analysis', '覆盖率分析'],
+      ['live-verification', '真机核验'],
+      ['assistant', '讨论助手'],
+    ]
+    const bindingStyle = `
+      [data-native-extensions=bindings] { padding:20px 24px; margin:0; min-width:0; max-width:none; background:white; border:1px solid var(--pangea-hairline); border-radius:16px; container:bindings / inline-size }
+      [data-flow] { border-top:1px solid var(--pangea-hairline) }
+      [data-flow] .flow-summary { display:grid; grid-template-columns:128px 86px minmax(0,1fr) auto; gap:8px 14px; align-items:center; min-height:62px; padding:11px 0 }
+      [data-flow] .flow-summary strong { font-weight:600; font-size:15px }
+      [data-flow] .flow-summary p { margin:0; font-size:13px }
+      [data-flow] .ext-tile { justify-self:start; white-space:nowrap; padding:4px 9px }
+      [data-flow] .ext-tile[data-warn=true] { color:#885110; background:#fff1d9 }
+      [data-flow] .flow-form { background:#f5f8fd; border-radius:12px; padding:16px; margin-bottom:16px; display:grid; gap:14px; grid-template-columns:minmax(0,1fr) }
+      [data-flow] .flow-form .ext-info { margin:0; font-size:13px }
+      [data-flow] .flow-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); gap:12px 24px }
+      [data-flow] .flow-list { border:1px solid var(--pangea-line); border-radius:10px; margin-top:8px; background:white; overflow:auto; max-height:236px; scrollbar-width:thin }
+      [data-flow] .flow-list .ext-bar { padding:8px 12px; gap:6px; min-height:48px; flex-wrap:nowrap }
+      [data-flow] .flow-list .ext-bar + .ext-bar { border-top:1px solid var(--pangea-hairline) }
+      [data-flow] .flow-list label { flex:1; min-width:0; display:flex; align-items:center; gap:10px; cursor:pointer; overflow-wrap:anywhere }
+      [data-flow] .flow-list input { width:16px; height:16px; margin:0; accent-color:var(--pangea-blue); flex:none }
+      [data-flow] .flow-list small { display:block; font-size:12px; color:var(--pangea-muted) }
+      [data-flow] .flow-list .ext-action { padding:3px 9px; font-size:12px; min-height:30px; white-space:nowrap }
+      [data-flow] .flow-list .ext-info { padding:14px }
+      [data-flow] .flow-list [data-ext-action=optional] { color:#0c55b5; background:#eaf2ff; border-color:#b7d5ff }
+      [data-flow] .flow-form select { display:block; width:100%; margin-top:6px; background:white }
+      [data-flow] .flow-form .ext-search { flex:1 1 235px; max-width:360px; font-size:13px }
+      [data-flow] .ext-action[data-ext-action=save] { color:white; border-color:var(--pangea-blue); background:var(--pangea-blue) }
+      [data-flow] .ext-action[data-ext-action=save]:enabled:hover { color:white; background:var(--pangea-blue-hover) }
+      [data-flow] .ext-action[data-ext-action=save]:disabled { opacity:.6 }
+      [data-flow] .ext-action[data-ext-action=edit] { color:var(--pangea-link); border-color:#c7ddf8; min-width:72px }
+      [data-flow] .flow-link { padding:2px 0; font-size:13px; border:0; background:none; color:var(--pangea-link) }
+      [data-flow] .flow-link:hover { text-decoration:underline }
+      [data-native-extensions=bindings] .ext-box { box-shadow:none; margin:0; border:0; border-radius:0; border-top:1px solid var(--pangea-hairline); padding:14px 0 0 }
+      [data-native-extensions=bindings] .ext-box h2 { font-size:15px }
+      [data-native-extensions=bindings] .ext-box .ext-info { font-size:13px }
+      @container bindings (max-width:700px) {
+        [data-flow] .flow-summary { grid-template-columns:auto minmax(0,1fr) auto }
+        [data-flow] .flow-summary p { grid-column:1/-1; grid-row:2 }
+      }
+      @container bindings (max-width:320px) {
+        [data-flow] .flow-summary { grid-template-columns:minmax(0,1fr) auto }
+        [data-flow] .flow-summary button { grid-column:2; grid-row:1/3 }
+        [data-flow] .flow-summary p { grid-row:3 }
+        [data-flow] .flow-form { padding:10px }
+      }
+    `
+    const flowButton = (action, label, props) => h('button', {
+      type:'button', className:'ext-action', 'data-ext-action':action, ...props
+    }, label)
+    const flowKeys = value => value.skill !== undefined ? (value.skill ? [value.skill] : []) : [...value.skills, ...(value.mcp || [])]
+    const canUse = (entry, flow) => entry.key && (flow === 'coverage-query' ? entry.coverage :
+      flow === 'live-verification' ? entry.live : flow === 'assistant' ? entry.assistant : entry.eligible)
+    function defaultChoice(flow, view) {
+      if (flow === 'coverage-query') return { skill:view.coverageDefault || '' }
+      const keys = kind => view.entries.filter(e=>e.kind === kind && canUse(e, flow)).map(e=>e.key)
+      const skills = keys('skill')
+      if (flow === 'live-verification') return { skills }
+      if (flow === 'assistant') return { skills, mcp:keys('mcp') }
+      const required = view.entries.filter(e=>e.kind === 'mcp' && e.required && e.key).map(e=>e.key)
+      return { skills, mcp:[...new Set([...keys('mcp'), ...required])], required }
+    }
+    function choiceSummary(flow, choice, label) {
+      if (flow === 'coverage-query') return choice.skill ? label(choice.skill) : '未选择查询技能'
+      const parts = [choice.skills.length + ' 个 Skill']
+      if (choice.mcp) {
+        parts.push(choice.mcp.length + ' 个 MCP' + (choice.required?.length ? '（' + choice.required.length + ' 个必需）' : ''))
+        if (choice.dts) parts.push('DTS · ' + label(choice.dts))
+        if (choice.codehub) parts.push('CodeHub · ' + label(choice.codehub))
+      } else parts.push('内置 liveverify 通道')
+      return parts.join('　')
+    }
+
+    function FlowEditor({ flow, choice, custom, view, catalog, label, pending, error, save, close }) {
+      const [draft, setDraft] = useState(choice)
+      const [search, setSearch] = useState('')
+      const eligible = key => canUse(catalog.get(key) || {}, flow)
+      const invalid = flowKeys(draft).some(key=>!eligible(key))
+      const unavailable = view.unavailable?.skill || (draft.mcp && view.unavailable?.mcp)
+      const update = patch => setDraft({...draft, ...patch})
+      const candidates = view.entries.filter(e=>canUse(e, flow))
+      const servers = candidates.filter(e=>e.kind === 'mcp')
+      const term = search.trim().toLowerCase()
+      const matching = key => !term || [label(key), catalog.get(key)?.description].some(s=>s?.toLowerCase().includes(term))
+      const toggle = (values, key) => values.includes(key) ? values.filter(k=>k!==key) : [...values, key]
+      function select(group, keys) {
+        const patch = { [group]:keys }
+        if (group === 'mcp') {
+          if (draft.required) patch.required = draft.required.filter(k=>keys.includes(k))
+          for (const role of ['dts','codehub']) if (draft[role] && !keys.includes(draft[role])) patch[role] = ''
+        }
+        update(patch)
+      }
+      function list(group, kind, name) {
+        const selected = draft[group]
+        // Keep rows stationary while checking a long list. Missing saved entries
+        // remain removable even when the provider no longer advertises them.
+        const options = [...selected.filter(key=>!eligible(key)), ...candidates.filter(e=>e.kind === kind).map(e=>e.key)].filter(matching)
+        return h('div', null,
+          bar(h('span',null, name + ' · 已选 ' + selected.length),
+            h('button',{type:'button',className:'flow-link',disabled:pending || !selected.length,
+              'aria-label':'清空' + name,onClick:()=>select(group,[])}, '清空')),
+          h('div', {className:'flow-list',role:'group','aria-label':name},
+            !options.length && info(term ? '没有匹配项' : '暂无可用的 ' + name),
+            options.map(key=>{
+              const entry = catalog.get(key)
+              const selectedNow = selected.includes(key)
+              const mandatory = draft.required?.includes(key)
+              const detail = !eligible(key) ? (entry?.reason || (entry?.state && states[entry.state]) || '已停用或移除') :
+                kind === 'skill' ? entry.source || (entry.managed ? '工作台单文件' : '由提供方管理') : entry.toolCount != null ? entry.toolCount + ' 个工具' : ''
+              return h('div', {key,className:'ext-bar','data-flow-item':entry?.name},
+                h('label',{title:entry?.description},
+                  h('input',{type:'checkbox',checked:selectedNow,disabled:pending,'aria-label':label(key),
+                    onChange:()=>select(group,toggle(selected,key))}),
+                  h('span',null, entry?.name || label(key), detail && h('small',{style:eligible(key) ? null : {color:'var(--pangea-warning)'}},detail))),
+                kind === 'mcp' && draft.required && selectedNow && flowButton(mandatory?'optional':'require',mandatory?'必需':'可选',{
+                  'aria-label':label(key)+(mandatory?'改为可选':'设为必需'),title:mandatory?'改为可选':'设为必需',disabled:pending,
+                  onClick:()=>update({required:toggle(draft.required,key)}),
+                }))
+            })))
+      }
+      function roleSelect(role, name) {
+        return h('label',null,name,h('select',{className:'ext-action','aria-label':name,value:draft[role] || '',disabled:pending,
+          onChange:e=>{
+            const key = e.target.value
+            update({[role]:key,mcp:key && !draft.mcp.includes(key) ? [...draft.mcp,key] : draft.mcp})
+          }},
+          h('option',{value:''},'不指定'),
+          draft[role] && !eligible(draft[role]) && h('option',{value:draft[role],disabled:true},label(draft[role])+' · 不可用'),
+          servers.map(e=>h('option',{key:e.key,value:e.key},e.name))))
+      }
+      const actions = stack(
+        flowButton('cancel','取消',{disabled:pending,onClick:close}),
+        flowButton('save',pending?'处理中…':'保存绑定',{disabled:pending || invalid || !!unavailable,onClick:()=>save(draft)}))
+      return h('div',{className:'flow-form'},
+        flow === 'coverage-query' ? h('div',null,
+          h('label',null,'查询 Skill',h('select',{className:'ext-action','aria-label':'查询 Skill',value:draft.skill,disabled:pending,
+            onChange:e=>update({skill:e.target.value})},
+            h('option',{value:''},'不使用平台查询'),
+            draft.skill && invalid && h('option',{value:draft.skill,disabled:true},label(draft.skill)+' · 不可用'),
+            candidates.map(e=>h('option',{key:e.key,value:e.key},label(e.key))))),
+          info(candidates.length ? '仅列出带有 scripts/coverage_query.py 的已启用技能包。' :
+            '暂无兼容技能。请在 Skills 中安装包含 SKILL.md 和 scripts/coverage_query.py 的目录包。'))
+        : h('div',null,
+          bar(info(flow === 'assistant' ? '控制助手自动调用的会话技能和 MCP。手动 / 命令仍可使用，SSH 在下方配置。' :
+            draft.mcp ? '勾选对当前分析开放的工具。必需的 MCP 不可用时，该分析无法启动。' :
+            '单条和批量核验将从已选技能中按用例匹配。设备由任务指定。'),
+            h('input',{type:'search',className:'ext-search',value:search,'aria-label':'筛选工具',placeholder:'搜索名称、来源或说明',
+              onChange:e=>setSearch(e.target.value)}))),
+        flow !== 'coverage-query' && h('div',{className:'flow-fields'},list('skills','skill','Skills'), draft.mcp && list('mcp','mcp','MCP')),
+        flow === 'risk-analysis' && h('div',{className:'flow-fields'},roleSelect('dts','DTS 读单'),roleSelect('codehub','CodeHub 读取 MR 差异')),
+        invalid && !unavailable && h('p',{className:'ext-warn'},'原绑定中有不可用的工具，请重新启用或调整选择。'),
+        error && h('p',{role:'alert',className:'ext-error'},error),
+        bar(custom ? flowButton('reset','恢复默认',{disabled:pending,onClick:()=>save(null)}) :
+          info(flow === 'coverage-query' ? '默认沿用原查询技能。' : '保存后只使用勾选的工具。'), actions))
+    }
+
+    function FlowBindings({ scope, service, visible = true }) {
+      const [view,setView] = useState()
+      const [editing,edit] = useState('')
+      const [pending,setPending] = useState(false)
+      const [error,setError] = useState('')
+      const [notice,setNotice] = useState('')
+      const requestId = useRef(0)
+      const revision = useRef()
+      const saving = useRef(false)
+      const refresh = useCallback(async input=>{
+        if (saving.current) return
+        const id = ++requestId.current
+        saving.current = !!input
+        setPending(true)
+        setError('')
+        setNotice('')
+        try {
+          const response = await fetch(path+'?view=bindings', input ? {
+            method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...input,revision:revision.current})
+          } : {cache:'no-store'})
+          const value = await response.json()
+          if (id !== requestId.current) return
+          if (!response.ok || !Array.isArray(value.entries) || !value.bindings || value.revision === undefined) {
+            throw Error(value.error || '无法读取流程绑定，请刷新重试。')
+          }
+          revision.current = value.revision
+          setView(value)
+          if (input) {
+            edit('')
+            setNotice(input.action === 'select-ssh' ? '已更新 SSH 环境' :
+              flows.find(([flow])=>flow===input.flow)[1] + (input.binding ? '已保存' : '已恢复默认'))
+            window.dispatchEvent(new window.CustomEvent('pangea-bindings-changed',{detail:{source:'extensions'}}))
+          }
+        } catch (e) {
+          if (id === requestId.current) setError(e.message || '保存失败，请刷新重试。')
+        } finally {
+          if (id === requestId.current) {
+            saving.current = false
+            setPending(false)
+          }
+        }
+      },[])
+      useEffect(()=>{
+        if (!visible) return
+        void refresh()
+        const changed = event => { if (event.detail?.source !== 'extensions') void refresh() }
+        window.addEventListener('pangea-bindings-changed',changed)
+        return ()=>{
+          window.removeEventListener('pangea-bindings-changed',changed)
+          requestId.current++
+          saving.current = false
+        }
+      },[visible, scope?.cwd, refresh])
+      const catalog = new Map(view?.entries.filter(e=>e.key).map(e=>[e.key,e]))
+      const label = key => {
+        const item = catalog.get(key)
+        return item ? [item.name,item.source].filter(Boolean).join(' · ') : view.labels?.[key] || '原绑定'
+      }
+      function row([flow, name]) {
+        const custom = !!view.bindings[flow]
+        const choice = view.bindings[flow] || defaultChoice(flow,view)
+        const unavailable = view.unavailable?.skill || (choice.mcp && view.unavailable?.mcp)
+        const invalid = flowKeys(choice).some(key=>!canUse(catalog.get(key) || {},flow))
+        const warn = unavailable || invalid || (!custom && flow==='coverage-query' && !choice.skill)
+        const status = unavailable ? '待刷新' : invalid ? '需调整' : warn ? '未配置' :
+          !custom ? '默认' : !flowKeys(choice).length ? '未使用' : '已指定'
+        const open = editing === flow
+        const change = () => { edit(open ? '' : flow); setError(''); setNotice('') }
+        return h('article',{key:flow,'data-flow':flow},
+          h('div',{className:'flow-summary'},
+            h('strong',null,name), h('span',{className:'ext-tile','data-warn':!!warn,'data-enabled':custom && !warn},status),
+            info(unavailable ? '工具列表暂时不可用' : choiceSummary(flow,choice,label)),
+            flowButton('edit',open?'收起':'配置',{'aria-label':(open?'收起':'配置')+name,'aria-expanded':open,disabled:pending,onClick:change})),
+          open && h(FlowEditor,{key:view.revision,flow,choice,custom,view,catalog,label,pending,error,close:change,
+            save:binding=>refresh({action:'bind-flow',flow,binding})}))
+      }
+      const manage = (page, name) => flowButton(page,name,{onClick:()=>service.openPage(scope,page),disabled:pending})
+      return h('section',{'data-native-extensions':'bindings','aria-label':'工具与技能'},
+        h('style',null,style+bindingStyle),
+        bar(title('工具与技能','按流程设置默认工具。已有分析任务保留原选择。'),
+          stack(manage('skills','管理 Skills'),manage('mcp','管理 MCP'),
+            flowButton('refresh',pending?'更新中…':'刷新',{disabled:pending,onClick:()=>refresh()}))),
+        !view && !error && h('p',{role:'status',className:'ext-info'},'正在读取流程绑定…'),
+        error && !editing && h('p',{role:'alert',className:'ext-error'},error),
+        notice && h('p',{role:'status',className:'ext-status'},notice),
+        Object.values(view?.unavailable || {}).map(message=>h('p',{role:'alert',className:'ext-error',key:message},message)),
+        view && h('div',{style:{marginTop:16}},flows.map(row),
+          view.ssh && h(SshPanel,{selection:view.ssh,refresh,pending,revision:view})))
+    }
+
+    function Catalog({ kind, renderFactorySlot, centralized }) {
       const skills = kind === 'skill'
       const [view, setView] = useState({ entries: [] })
       const [pending, setPending] = useState(false)
@@ -313,7 +567,10 @@ window.__ModuleLoader__.load({
           if (!response.ok || !Array.isArray(data.entries)) throw Error(data.error || '扩展服务暂时不可用。')
           revision.current = data.revision
           setView(data)
-          if (input) setRemoving(null)
+          if (input) {
+            setRemoving(null)
+            if (centralized) window.dispatchEvent(new window.CustomEvent('pangea-bindings-changed',{detail:{source:'catalog'}}))
+          }
           if (['install','install-package','update'].includes(input?.action)) {
             setNotice(input.id || input.replacements?.length ? '更新完成，旧版本已备份。' : '安装完成，可在下方查看技能。')
             setSelection(null)
@@ -330,7 +587,7 @@ window.__ModuleLoader__.load({
           if (input) posting.current = false
           if (generation.current === job) setPending(false)
         }
-      }, [skills])
+      }, [skills, centralized])
       useEffect(() => { void refresh(); return () => { generation.current++ } }, [refresh])
       const entries = view.entries.filter(e => e.kind === kind).sort((a, b) => Number(!!b.managed) - Number(!!a.managed))
       useEffect(() => {
@@ -366,7 +623,7 @@ window.__ModuleLoader__.load({
       function removeAction(item) {
         if (!item.id || !(skills ? item.removable : item.deletable)) return null
         const message = item.unregisterOnly ? '仅取消注册，保留源文件。' :
-          skills ? '保留备份。' : item.required ? '同时取消分析必需。' : ''
+          skills ? '保留备份。' : centralized ? '相关流程可能需要重新绑定。' : item.required ? '同时取消分析必需。' : ''
         const control = removing !== item.id ? button('delete','删除',()=>setRemoving(item.id)) :
           h('div',{className:'ext-confirm',role:'group','aria-label':'删除 ' + item.name},
             h('span',null,'删除「' + item.name + '」？' + message),
@@ -396,11 +653,11 @@ window.__ModuleLoader__.load({
             stack(h('strong', null, name),
               h('span', { className:'ext-tile', 'data-enabled':!!enabled && !incomplete }, status),
               skills && h('span', { className:'ext-tile' }, source || (managed ? '工作台单文件' : '由提供方管理')),
-              required && h('span', { className:'ext-tile' }, '分析必需')),
+              !centralized && required && h('span', { className:'ext-tile' }, '分析必需')),
             note && info(note),
             (item.package || !!item.warnings?.length) && packageInfo(item)),
           stack(canUpdate && button('update', item.package ? '更新整包' : '用所选文件更新', () => install(id)),
-            !skills && (eligible || required) && button(required ? 'optional' : 'require', required ? '改为可选' : '设为分析必需',
+            !centralized && !skills && (eligible || required) && button(required ? 'optional' : 'require', required ? '改为可选' : '设为分析必需',
               () => refresh({ action:required ? 'optional' : 'require', id })),
             managed && button(enabled ? 'disable' : 'enable', enabled ? '停用' : '启用', () => refresh({ action: enabled ? 'disable' : 'enable', id })),
             removeAction(item)))
@@ -446,23 +703,25 @@ window.__ModuleLoader__.load({
           info('完整技能包默认安装到个人目录。已有目录也可以直接放入下列位置，点击刷新注册。'),
           view.locations?.personal && info('个人目录 · ' + view.locations.personal),
           view.locations?.project && info('项目目录 · ' + view.locations.project + '/skills'),
-          view.locations?.build && info('自动化构建技能需将 SKILL.md、pangea.json 和 scripts 所在的完整目录放入构建技能目录，再到构建设置中绑定。'),
+          view.locations?.build && info('自动化构建技能需将 SKILL.md、pangea.json 和 scripts 所在的完整目录放入构建技能目录，再到设置中的「流程绑定」选择构建服务。'),
           view.locations?.build && info('构建技能目录 · ' + view.locations.build),
           view.canRestorePackages && button('restore-packages','恢复已移除的外部目录注册',()=>refresh({action:'restore-packages'}))),
-        !skills && servers && view.ssh && h(SshPanel,{selection:view.ssh,pending,refresh,revision:view}),
+        !centralized && !skills && servers && view.ssh && h(SshPanel,{selection:view.ssh,pending,refresh,revision:view}),
         skills && ready ? card(bar(
           title('已安装技能', '启用的单文件技能和已注册的目录包可供分析和真机核验按需使用。会话中输入 / 可调用单文件技能。'),
           h('input', { type:'search', className:'ext-search', 'aria-label':'搜索技能', placeholder:'搜索技能名称或说明',
             value:query, onChange:event=>setQuery(event.target.value) })), catalogRows) :
-          servers && entries.length > 0 && card(title('分析服务', '新分析自动使用已连接且支持转发的服务。默认可选，设为必需后，服务不可用会阻止分析启动。已有任务保留原选择。'), catalogRows))
+          servers && entries.length > 0 && card(title(centralized ? '服务状态' : '分析服务', centralized ? '可在设置中的「流程绑定」为各分析场景选择服务。' : '新分析自动使用已连接且支持转发的服务。默认可选，设为必需后，服务不可用会阻止分析启动。已有任务保留原选择。'), catalogRows))
     }
     exports.inject = ['slots', 'pangea']
     exports.apply = ctx => {
       ctx.effect(() => projectConnector(ctx,'connectors.custom',null,'pangea.mcp.servers'))
       ctx.effect(() => projectConnector(ctx,'connectors.actions','add-server','pangea.mcp.add'))
       ctx.effect(() => projectConnector(ctx,'connectors.actions','import-servers','pangea.mcp.import'))
+      const centralized = typeof ctx.pangea.registerBindingPanel === 'function'
+      if (centralized) ctx.effect(() => ctx.pangea.registerBindingPanel('extensions',FlowBindings))
       for (const [id, kind, title, order] of [['mcp','mcp','MCP',800], ['skills','skill','Skills',810]]) {
-        ctx.effect(() => ctx.pangea.registerPage({ id, title, order, component: props => h(Catalog,{...props,kind}) }))
+        ctx.effect(() => ctx.pangea.registerPage({ id, title, order, component: props => h(Catalog,{...props,kind,centralized}) }))
       }
     }
     return exports

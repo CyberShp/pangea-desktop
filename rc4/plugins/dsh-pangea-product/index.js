@@ -14,5 +14,5 @@ export function apply(ctx) {
     prepareAnalysisExtensions: (selection, options) => prepareAnalysisExtensions(selection, ctx, options, buildGuard),
   })
   applyNativeExtensions(ctx, buildGuard)
-  discussionSsh(ctx)
+  discussionSsh(ctx, buildGuard)
 }

@@ -46,7 +46,8 @@ export async function skillRows(ctx, skills, signal, dataRoot = process.env.PANG
   const entries = []
   for (const { name, description, path, provider, invocation } of skills) {
     signal?.throwIfAborted()
-    const row = { kind: 'skill', name, description, enabled: true }
+    const row = { kind: 'skill', name, description, enabled: true,
+      assistant:invocation?.modelInvocable === true, provider }
     entries.push(row)
     // Never manage an arbitrary path supplied by another provider.
     if (provider !== 'pangea-native' || !valid(name)) continue
@@ -68,7 +69,7 @@ export async function skillRows(ctx, skills, signal, dataRoot = process.env.PANG
     const path = join(root, file.name)
     const text = await readFile(path).catch(() => undefined)
     if (text !== undefined) entries.push({ kind: 'skill', name, id: fingerprint(['disabled', path, text]),
-      path, enabled: false, managed: true, removable:true, ...singleFileWarnings(name, text) })
+      path, bindingPath:activePath(root, name), enabled: false, managed: true, removable:true, ...singleFileWarnings(name, text) })
   }
   await packageRows(entries, root, dataRoot, signal)
   return entries

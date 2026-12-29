@@ -24,8 +24,8 @@ if (!phase) {
     const origin = new URL(host.entry).origin
     const cookie = await browserCookie(host.entry)
     let revision
-    async function request(input) {
-      const response = await fetch(origin + ROUTE, {
+    async function request(input, view = '') {
+      const response = await fetch(origin + ROUTE + view, {
         method: input ? 'POST' : 'GET', headers: { cookie, origin, 'content-type': 'application/json' },
         body: input ? JSON.stringify({ revision, ...input }) : undefined,
         signal: AbortSignal.timeout(9000)
@@ -52,6 +52,9 @@ if (!phase) {
     if (phase === 'removed') {
       assert.deepEqual((await snapshot()).servers, [])
       assert.deepEqual(ctx.settings.describe().find(s => s.ns === POLICY).value.requiredMcp, [])
+      await assert.rejects(policy.prepareAnalysisExtensions(undefined,{scenario:'branch-analysis'}), /必需.*restartmarker/)
+      await request()
+      await request({action:'bind-flow',flow:'branch-analysis',binding:null},'?view=bindings')
       assert.equal(tool(), undefined)
       assert.equal(await ctx.skills.get(skillName), undefined)
       assert.deepEqual((await policy.prepareAnalysisExtensions()).selection, [])
@@ -61,6 +64,18 @@ if (!phase) {
       assert.equal((await ctx.skills.get(skillName)).content, 'RESTART_MARKER')
       const entries = (await request()).filter(s => [skillName, name].includes(s.name))
       assert.equal(entries.length, 2)
+      const scenario = 'branch-analysis'
+      if (phase === 'create') {
+        const current = await request(undefined,'?view=bindings')
+        const service = current.find(row => row.name === name)
+        await request({action:'bind-flow',flow:scenario,
+          binding:{skills:[], mcp:[service.key], required:[service.key]}},'?view=bindings')
+      }
+      // A new process must load the persisted override. Unconfigured
+      // analysis scenarios continue to inherit the previous defaults.
+      const scoped = await policy.prepareAnalysisExtensions(undefined,{scenario})
+      assert.deepEqual(scoped.selection, [entries.find(row => row.name === name).id])
+      assert.deepEqual(scoped.required, scoped.selection)
       const handle = await policy.prepareAnalysisExtensions()
       assert.equal(handle.selection.length, 2)
       assert.equal(policy.analysisMcpServers(handle)[0].name, name)

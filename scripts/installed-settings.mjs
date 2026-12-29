@@ -19,7 +19,7 @@ export function installSettings(plugin, version, versions = {}) {
   const file = join(plugin, 'lib/client.js')
   let client = readFileSync(file, 'utf8')
   if (createHash('sha256').update(client).digest('hex') !==
-      'cc37778368c880b4c8f75444a5b2c3d323811078a64e46c277a28feef0c18837') {
+      '8e309d27015f654eec403e566ac32854236198d6f6b7dea820b41c0f52dadf06') {
     throw Error('Review Desktop settings against the new dsh-pangea client before packaging.')
   }
   function replace(start,end,body='') {
@@ -28,7 +28,6 @@ export function installSettings(plugin, version, versions = {}) {
     if (first < 0 || last < 0) throw Error('Missing settings boundary: '+start)
     client = client.slice(0,first)+body+client.slice(last)
   }
-  client = client.replace('管理工具服务器、技能与分析授权。', '管理工具服务器和已安装的技能。')
   // The desktop sidebar already has a home button (the PANGEA mark) and
   // a project switcher in the header. Keep history reachable in that switcher.
   replace("      group('工作空间',", "      group('测试与分析',")
@@ -37,7 +36,7 @@ export function installSettings(plugin, version, versions = {}) {
   replace('    function PageStack({ page, service, scope, ', 'renderFactorySlot, useRemoteAccess }) {',
     '    ' + installedBusinessScope.toString() + '\n    function PageStack({ page, service, scope, business, ')
   replace('          h(item.component, { visible, scope, ', 'service, renderFactorySlot, useRemoteAccess }))',
-    '          h(item.component, { visible, scope:managementPages.has(item.id) || item.id === "settings" ? scope : business, ')
+    '          h(item.component, { visible, scope:managementPages.has(item.id) ? scope : business, ')
   replace('      const page = service.activePage(scope)', '      if (!page) {', `
       const business = React.useMemo(() => installedBusinessScope(scope, workspaces, globalThis.__PANGEA_WORKBENCH__?.root), [scope, workspaces])
       const page = service.activePage(scope)
@@ -69,13 +68,15 @@ export function installSettings(plugin, version, versions = {}) {
         }),
 `)
   replace('    function updateStatusCopy(', '    const settingsIcons = ')
-  replace('      const bridge = globalThis.dshDesktop','      const openModels = ',`
-      const [section, setSection] = React.useState('general')
+  // Keep binding state and navigation common to standalone and installed
+  // clients. Settings now also uses the managed workspace for build bindings.
+  replace('      const bridge = globalThis.dshDesktop','      const [selectedSection, selectSection] = ',`
       const installed = globalThis.__PANGEA_SETUP__
       const [showSources, setShowSources] = React.useState(false)
       const [address, setAddress] = React.useState('')
       const current = ${JSON.stringify(version)}
 `)
+  replace('      React.useEffect(() => {\n        if (!updateAvailable)', '      const openModels = ')
   replace('      const checkOnline = ', '      const node = (tag, className,')
   replace('      const updateAction = ', '      const card = (title, description,',`
       const updatePanel = () => h(React.Fragment, null,

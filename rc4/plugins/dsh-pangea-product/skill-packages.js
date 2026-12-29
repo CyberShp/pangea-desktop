@@ -103,12 +103,12 @@ async function inspect(folder, signal) {
 
 // Project packages and pre-existing external mounts are registrations. Only
 // this profile's own copies can be moved, even when the source is writable.
-export async function packageRows(entries, root, dataRoot, signal) {
+export async function packageRows(entries, root, dataRoot, signal, acceptFile) {
   const controls = join(ownDir(root), 'registrations')
   const flags = new Set(await directory(controls) ? await readdir(controls) : [])
-  const rows = await directorySkills(dataRoot)
+  const rows = await directorySkills(dataRoot, acceptFile)
   const local = personal() && isAbsolute(personal()) && resolve(personal())
-  for (const source of [local, root].filter(Boolean)) {
+  for (const source of acceptFile ? [] : [local, root].filter(Boolean)) {
     const disabled = paused(source)
     if (!await directory(disabled).catch(() => false)) continue
     for (const item of await readdir(disabled, {withFileTypes:true})) {
@@ -120,7 +120,7 @@ export async function packageRows(entries, root, dataRoot, signal) {
   for (const row of entries.filter(row => row.native)) {
     rows.push({ name:row.name, file:row.path, description:row.description, native:true, prefix:'工作台', row })
   }
-  for (const {name, file, description, prefix, warning, key, disabled, native, row} of rows) {
+  for (const {name, file, description, prefix, warning, key, disabled, native, row, coverageOnly} of rows) {
     signal?.throwIfAborted()
     const folder = dirname(file)
     const base = native ? root : local
@@ -133,7 +133,9 @@ export async function packageRows(entries, root, dataRoot, signal) {
       if (native) continue
       details = { warnings:['技能目录含链接、过大或暂时不可读，无法核对配套文件。'] }
     }
-    const owned = !!(base && details.version && folder === join(disabled ? paused(base) : base, name) &&
+    // Legacy folders with non-standard names are external registrations.
+    // Never move one into the managed backup or disabled directories.
+    const owned = !!(!coverageOnly && base && details.version && folder === join(disabled ? paused(base) : base, name) &&
       (native || same(base, defaultRoot(root)) || flags.has(details.ownership + '.owned')))
     const inactive = disabled || flags.has(code + '.disabled')
     const enabled = !inactive && !warning
@@ -141,9 +143,10 @@ export async function packageRows(entries, root, dataRoot, signal) {
     if (!row) entries.push(item)
     Object.assign(item, details, {
       description:warning || details.description || description || '', path:file, source:prefix + '目录包',
+      bindingPath:disabled ? join(base, name, 'SKILL.md') : file,
       package:true, native, managed:!!(inactive || !warning), removable:true, updatable:owned && !native,
-      unregisterOnly:!owned, enabled, eligible:enabled && !native && !details.missingScript,
-      liveKey:enabled && !details.missingScript ? key : undefined,
+      unregisterOnly:!owned, enabled, eligible:enabled && !native && !coverageOnly && !details.missingScript,
+      liveKey:enabled && !coverageOnly && !details.missingScript ? key : undefined,
       id:fingerprint(['package', file, key, details.version, !!inactive])
     })
   }

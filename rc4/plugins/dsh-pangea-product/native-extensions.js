@@ -1,12 +1,15 @@
-import { bindLiveSkillGrants } from 'dsh-pangea-companion/skill-library'
+import { bindCoverageSkillResolver, bindLiveSkillGrants } from 'dsh-pangea-companion/skill-library'
 import { ExtensionError, rootPath, skillRows, writeSkill } from './native-skills.js'
 import z from '@deepseek-ai/schemastery'
 import { fingerprint } from './analysis-extensions.js'
 import { sshPatch, sshSelection } from './ssh-extension.js'
+import { packageRows } from './skill-packages.js'
+import { bindingPatch, bindingSchema, bindingView, catalogKeys, coverageFilter, liveGrants, resolveCoverage } from './flow-bindings.js'
 
-// Enabled skills and connected MCPs are available directly. Ignore old
-// per-scope flags even if a previous version left them in the profile.
+// Absent flow overrides inherit the original policy. An explicit empty
+// selection means none and must not turn into auto-selection on restart.
 export const Config = z.object({
+  flowBindings: bindingSchema,
   requiredMcp: z.array(String).default([]).volatile(),
   sshId: z.string().default('').volatile(), sshUpdatedAt: z.string().default('').volatile(),
 })
@@ -102,7 +105,7 @@ async function deleteMcp(ctx, item, buildGuard, connectorRevision) {
     try { await buildGuard.refreshForDispatch() }
     catch { throw new ExtensionError('暂时无法读取构建设置，请刷新后重试。', 503) }
     if (buildGuard.reserved(item.name)) {
-      throw new ExtensionError('此服务已绑定自动化构建，请先在构建设置中解除绑定。', 409)
+      throw new ExtensionError('此服务已绑定自动化构建，请先在设置 → 流程绑定中解除绑定。', 409)
     }
   }
   // Only Connectors owns the underlying profile row, its OAuth grants and
@@ -153,18 +156,21 @@ export async function readCatalog(ctx, {view, timeoutMs = 5000, dataRoot, buildG
   if (!skills) unavailable.skill = '技能列表暂时无法读取，请重试。'
   // ACP can only forward a whole server. The settings page and the worker
   // must agree about which servers are reserved for the build workflow.
-  if (buildGuard && servers?.some(row => row.eligible)) {
+  if (buildGuard && servers?.some(row => row.enabled)) {
     let ready = true
     try { await buildGuard.refreshForDispatch() } catch { ready = false }
     for (const row of servers) {
-      if (row.eligible && (!ready || buildGuard.reserved(row.name))) {
+      if (row.enabled && (!ready || buildGuard.reserved(row.name))) {
+        row.reserved = true
         row.eligible = false
         row.reason = ready ? '该服务已绑定自动化构建' : '暂时无法读取构建设置'
       }
     }
   }
   for (const row of servers ?? []) row.required = policy.value.requiredMcp?.includes(row.id)
-  return { entries: [...(servers ?? []), ...(skills ?? [])], policy, unavailable,
+  const entries = [...(servers ?? []), ...(skills ?? [])]
+  catalogKeys(entries)
+  return { entries, policy, unavailable,
     canRestorePackages: skills?.canRestorePackages || undefined }
 }
 
@@ -172,6 +178,9 @@ async function change(ctx, input, view, buildGuard) {
   const { entries, policy, unavailable } = await readCatalog(ctx, {view, buildGuard})
   const { action, id, revision } = input
   if (revision !== policy.revision) throw new ExtensionError('设置已更改，请先刷新。', 409)
+  if (view === 'bindings' && action === 'bind-flow') {
+    return ctx.settings.update(POLICY, bindingPatch(input, entries, policy.value), revision)
+  }
   if (action === 'delete-mcp') {
     if (view === 'skills' || unavailable.mcp) throw new ExtensionError('请先重新读取 MCP 列表。', 503)
     const item = entries.find(s => s.kind === 'mcp' && s.id && s.id === id)
@@ -194,7 +203,7 @@ async function change(ctx, input, view, buildGuard) {
       try { bindings = await buildGuard.refresh() }
       catch { throw new ExtensionError('暂时无法读取构建设置，请刷新后重试。', 503) }
       if (bindings.some(b => b.kind === 'skill' && b.provider === native.name)) {
-        throw new ExtensionError('此技能已绑定自动化构建，请先在构建设置中解除绑定。', 409)
+        throw new ExtensionError('此技能已绑定自动化构建，请先在设置 → 流程绑定中解除绑定。', 409)
       }
     }
     await writeSkill(ctx, entries, input)
@@ -229,9 +238,17 @@ async function body(req, origin, view) {
 
 export function apply(ctx, buildGuard) {
   ctx.effect(() => ctx.settings.configure({ auto: false }))
-  ctx.effect(() => bindLiveSkillGrants(async dataRoot => {
-    const { entries } = await readCatalog(ctx, {view:'skills', dataRoot})
-    return entries.filter(row => row.eligible && row.liveKey).map(row => row.liveKey)
+  const skillsAt = dataRoot => readCatalog(ctx, {view:'skills', dataRoot})
+  ctx.effect(() => bindLiveSkillGrants(async dataRoot => liveGrants(await skillsAt(dataRoot))))
+  ctx.effect(() => bindCoverageSkillResolver(async dataRoot => {
+    const policy = ctx.settings.describe().find(s => s.ns === POLICY)
+    const entries = await optionalList(async signal => {
+      const rows = []
+      await packageRows(rows, await rootPath(), dataRoot, signal, coverageFilter(policy.value))
+      catalogKeys(rows)
+      return rows
+    }, 5000)
+    return resolveCoverage({policy, entries:entries || [], unavailable:entries ? {} : {skill:'暂时无法读取查询技能，请重试。'}})
   }))
   let tail = Promise.resolve()
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: ROUTE, handler: async (req, res) => {
@@ -247,16 +264,19 @@ export function apply(ctx, buildGuard) {
       } else if (req.method !== 'GET') throw new ExtensionError('不支持此方法。', 405)
       const { entries, policy, unavailable, canRestorePackages } = await readCatalog(ctx, {view, buildGuard})
       // Deliberate allowlist. No raw server rows, file paths or credential references.
-      const safe = entries.map(({ kind, id, name, description, enabled, eligible, state, toolCount, managed, source, required, reason,
+      const safe = entries.map(({ kind, id, key, coverage, live, assistant, name, description, enabled, eligible, state, toolCount, managed, source, required, reason,
         deletable, package: bundle, fileCount, scripts, dependencies, warnings, missingScript, removable, updatable, unregisterOnly }) => ({
         kind, id: eligible || managed || required || deletable || removable ? id : undefined, name, description,
         enabled, eligible, state, toolCount, managed, source, required, reason, deletable,
+        ...(view === 'bindings' && { key, coverage, live, assistant }),
         ...(view === 'skills' && { package: bundle, fileCount, scripts, dependencies, warnings, missingScript, removable, updatable, unregisterOnly }),
       }))
       // Only the Skills page needs the user-managed package locations.
       const locations = view === 'skills'
         ? { personal:process.env.PANGEA_LOCAL_SKILLS_ROOT, project:process.env.PANGEA_DATA_ROOT, build:await rootPath().catch(() => undefined) } : undefined
-      res.end(JSON.stringify({ entries: safe, locations, canRestorePackages, unavailable, revision: policy.revision, ssh: sshSelection(policy.value) }))
+      res.end(JSON.stringify({ entries: safe, locations, canRestorePackages, unavailable,
+        ...(view === 'bindings' && bindingView(entries, policy.value)),
+        revision: policy.revision, ssh: sshSelection(policy.value) }))
     } catch (error) {
       res.statusCode = error instanceof ExtensionError ? error.status : 500
       const conflicts = res.statusCode === 409 && Array.isArray(error.conflicts)
