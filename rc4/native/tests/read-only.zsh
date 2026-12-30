@@ -26,8 +26,18 @@ ln -s native/node_modules "$fixture/node_modules"
 for dir in "$fixture/plugins/dsh-pangea-acp" "$app"; do
   (cd "$dir" && npm ci --offline --ignore-scripts --no-audit --no-fund)
 done
+node "$root/../scripts/install-tool-sidebar.mjs" "$app"
 for src in dsh-pangea dsh-pangea-asset-catalog dsh-pangea-companion; do
   (cd "$fixture/plugins/$src" && node scripts/build-client.mjs)
+  if [[ "$src" == dsh-pangea ]]; then
+    # Compare the same installed navigation and tool client as prepare-rc4.
+    node --input-type=module - "$fixture/plugins/$src" <<'NODE'
+import { installSettings } from '../scripts/installed-settings.mjs'
+import pkg from '../package.json' with {type:'json'}
+import versions from './components.json' with {type:'json'}
+installSettings(process.argv[2], pkg.version, versions)
+NODE
+  fi
   cmp "$root/plugins/$src/lib/client.js" "$fixture/plugins/$src/lib/client.js"
 done
 diff -qr "$app/node_modules/@deepseek-ai" "$root/native/node_modules/@deepseek-ai"

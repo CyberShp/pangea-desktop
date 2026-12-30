@@ -135,6 +135,7 @@ def install_modules(tmp, native, offline):
     for cwd in (host,local / 'dsh-pangea-acp'):
         run(cwd, 'npm', 'ci', '--os=win32', '--cpu=x64', '--ignore-scripts', '--no-fund', '--no-audit',
             '--no-bin-links', *(['--offline'] if offline else []))
+    run(DESKTOP, 'node', 'scripts/install-tool-sidebar.mjs', host)
     modules = host / 'node_modules'
     for name in plugins:
         link = modules / name

@@ -20,6 +20,8 @@ export function installSettings(plugin, version, versions = {}) {
   let client = readFileSync(file, 'utf8')
   // Keep the pinned client and the reviewed build-form CSS revision compatible.
   const reviewed = [
+    // Open session tools alongside the active PANGEA page.
+    'fe7f4042f4d43c462dd18939ec5e743c7f414d02feb60292edf93a458ee46986',
     // Workbench navigation, motion and business panel presentation.
     '99b759bd456c7394220e6390e798265d230795a3e43d8f07daef5b6a424bb427',
     '6d452d7af85b437dfd0b6b907136562c28e1986b041c33664acb7cc109501957',

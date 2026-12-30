@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict')
 const { writeFileSync } = require('node:fs')
 const { join } = require('node:path')
+const { checkTool } = require('./ui.cjs')
 
 module.exports = async ({web, win, sleep, step, home, until, errors, counts}) => {
   const js = expression => web.executeJavaScript(expression)
@@ -71,6 +72,9 @@ module.exports = async ({web, win, sleep, step, home, until, errors, counts}) =>
   step('knowledge-picker')
   assert.equal(await js('typeof window.dshDesktopDirectoryPicker?.precision'), 'function')
   assert.equal(await js('window.dshDesktopDirectoryPicker.precision()'), null)
+  // Verify the installed sidebar without starting a shell or loading an external URL.
+  await checkTool({js, step, until, click}, 'knowledge', 'files', '文件')
+  await wait('knowledge-after-files','[data-pangea-page=knowledge] [data-testid=knowledge-workspace]')
   // A small display starts on the icon rail. Exercise it on wide runners too.
   if (await js(query(rail)+'.dataset.pangeaNavCollapsed!=="true"')) await nav('collapse-from-knowledge','收起导航')
   await wait('compact-rail',rail+'[data-drawer=false][data-pangea-nav-collapsed=true]')

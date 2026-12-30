@@ -2,6 +2,33 @@ const assert = require('node:assert/strict')
 const { mkdirSync, writeFileSync, existsSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 
+// Collapsed tools and background sessions can keep their DOM. Only the open
+// panel's selected tab counts. Mark the original page to catch remounts too.
+async function checkTool({js, step, until, click}, page, name, label, inspect) {
+  const panel = '[data-sidebar-right-panel][data-sidebar-right-open]:not([hidden] *)'
+  const pane = panel + ' [data-dockkit-pane][data-dockkit-pane-active]'
+  const tool = {files:'[data-files-page]', terminal:'[data-sidebar-terminal]', browser:'input[placeholder*="HTTP(S)"]'}[name]
+  const main = '[data-pangea-page=' + page + ']'
+  const retained = `(() => {
+    const visible = el => el.offsetWidth && el.offsetHeight && el.checkVisibility({visibilityProperty:true})
+    const page = document.querySelector('${main}[data-tool-check]')
+    return !!page && !!visible(page) &&
+      ![...document.querySelectorAll('[data-conversation-content], [data-composer-seat]')].some(visible)
+  })()`
+  step('before-tool-'+name)
+  await js(`document.querySelector('${main}').setAttribute('data-tool-check','')`)
+  await click('open-native-'+name, '[data-pangea-tool-list] button[aria-label="' + label + '"]')
+  step('visible-tool-'+name)
+  await until(() => js(`document.querySelector('${pane} ${tool}')?.checkVisibility({visibilityProperty:true})`))
+  assert.equal(await js(retained),true)
+  if (inspect) await inspect(pane)
+  await click('collapse-'+name, panel + ' [data-sidebar-right-toggle]')
+  step('after-tool-'+name)
+  await until(() => js(`!document.querySelector('${panel}')`))
+  assert.equal(await js(retained),true)
+  await js(`document.querySelector('${main}').removeAttribute('data-tool-check')`)
+}
+
 module.exports = async ({web, home, step, sleep, until, counts, errors}) => {
   const sample = join(home, 'sample-source')
   mkdirSync(sample, { recursive: true })
@@ -105,29 +132,30 @@ module.exports = async ({web, home, step, sleep, until, counts, errors}) => {
   seen.models = (await read('[data-pangea-native-models]')).slice(0,96)
   await visit('PANGEA','workbench')
   const tools = {}
+  const controls = {js, step, until, click:(name,q) => click(name, 'document.querySelector('+JSON.stringify(q)+')')}
   for (const [name,label] of Object.entries({files:'文件',terminal:'终端',browser:'浏览器'})) {
-    await click('open-native-'+name,button(label,'[data-pangea-product-nav]'))
-    await check('native-conversation-'+name,"!document.querySelector('[data-pangea-page]')")
-    await sleep(750)
-    if (name==='files') {
-      // The native editor opens the project root. Follow the imported repository down to its file.
-      for (const folder of ['pangea-data', 'repositories', 'sample-source']) {
-        await click('open-'+folder, button(folder))
+    await checkTool(controls, 'workbench', name, label, async pane => {
+      if (name==='files') {
+        // The native editor opens the project root. Follow the imported repository down to its file.
+        for (const folder of ['pangea-data', 'repositories', 'sample-source']) {
+          await click('open-'+folder, button(folder,pane))
+        }
+        await check('native-source-file', '!!('+button('sample.js',pane)+')')
       }
-      await check('native-source-file', '!!('+button('sample.js')+')')
-    }
-    await screen('native-'+name)
-    const body = await read('body')
-    if (name==='files') {
-      assert.match(body,/sample-source/)
-      assert.match(body,/sample\.js/)
-    }
-    if (name==='terminal') assert.match(body,/\b(zsh|bash|sh)\b/)
-    if (name==='browser') assert.match(body,/HTTP\(S\)|输入地址/)
+      if (name==='terminal') await until(async () => /\b(zsh|bash|sh)\b/.test(await read(pane)))
+      await screen('native-'+name)
+      const body = await read(pane)
+      if (name==='files') {
+        assert.match(body,/sample-source/)
+        assert.match(body,/sample\.js/)
+      }
+      if (name==='terminal') assert.match(body,/\b(zsh|bash|sh)\b/)
+      if (name==='browser') assert.match(body,/HTTP\(S\)|输入地址/)
+    })
     tools[name] = 'opened'
-    await click('back-from-'+name,button('PANGEA'))
-    await check('back-at-workbench-'+name, "!!document.querySelector('[data-pangea-page=workbench]')")
   }
   assert.deepEqual(errors,[])
   return {seen, tools}
 }
+
+module.exports.checkTool = checkTool
