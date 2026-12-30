@@ -110,8 +110,15 @@ module.exports = async ({web, home, step, sleep, until, counts, errors}, restore
   assert.equal(counts.pickerRequests, 2)
   await click('return-from-external-chat', rail + ' button[aria-label=PANGEA]')
   await wait('external-workbench-ready', text('[data-pangea-system-state]', '数据空间已就绪'))
+  step('external-workbench-project')
   const project = join(home,'demo-workspace')
-  assert.equal(relative(project, await js(query('button[data-pangea-project]') + '.title')), '')
+  // The header uses a custom hint. Verify both the actual workspace and the
+  // path shown to the user, independently of the browser's native tooltip.
+  const header = query('button[data-pangea-project]')
+  const currentPath = await js(header + '.dataset.pangeaWorkspace')
+  assert.ok(currentPath)
+  assert.equal(relative(project, currentPath), '')
+  assert.equal(await js(header + '.dataset.pangeaHint'), currentPath)
   assert.equal(relative(join(home,'work'), await js('globalThis.__PANGEA_WORKBENCH__.root')), '')
   assert.equal(existsSync(join(project,'pangea-data')), false)
   assert.equal(existsSync(join(project,'.agents','pangea','dsh.md')), false)
