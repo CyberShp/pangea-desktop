@@ -1,0 +1,15 @@
+{
+  "action": "start",
+  "input": {
+    "version": 1,
+    "build_id": "build-001",
+    "request_id": "request-01",
+    "repositories": [
+      {
+        "repo_id": "demo-core",
+        "branch": "personal/demo",
+        "commit": "0123456789abcdef0123456789abcdef01234567"
+      }
+    ]
+  }
+}

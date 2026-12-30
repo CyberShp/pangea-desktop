@@ -1,0 +1,2 @@
+# The batch import checks the digest of the UTF-8 Markdown bytes on Windows.
+*.md text eol=lf

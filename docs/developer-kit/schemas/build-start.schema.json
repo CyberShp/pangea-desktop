@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BUILD-01 · start 输入",
+  "description": "直接校验脚本 stdin、MCP arguments 或普通 Agent 对象中的 input。仅声明参数的协议构建 Skill 能传 parameters。另核对仓库唯一性、参数声明与实际分支。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "build_id", "request_id", "repositories"],
+  "properties": {
+    "version": {"const": 1},
+    "build_id": {"$ref": "#/$defs/id"},
+    "request_id": {"$ref": "#/$defs/id"},
+    "repositories": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repo_id", "branch", "commit"],
+        "properties": {
+          "repo_id": {"$ref": "#/$defs/id"},
+          "branch": {"type": "string", "maxLength": 512, "pattern": "^[^\\s\\x00-\\x1f]+$"},
+          "commit": {"type": "string", "pattern": "^[a-f0-9]{40}([a-f0-9]{24})?$"}
+        }
+      }
+    },
+    "parameters": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"},
+      "additionalProperties": {"type": ["string", "integer", "boolean"]}
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^(?![sS][kK]-|[tT][oO][kK][eE][nN]|[pP][aA][sS][sS][wW][oO][rR][dD]|[sS][eE][cC][rR][eE][tT]|[bB][eE][aA][rR][eE][rR])[A-Za-z0-9_.+-]{1,120}$"
+    }
+  }
+}

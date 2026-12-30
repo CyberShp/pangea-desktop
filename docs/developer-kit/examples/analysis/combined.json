@@ -1,0 +1,97 @@
+{
+  "product": "DEMO",
+  "c_version": "C01",
+  "b_version": "",
+  "status": "success",
+  "query_resolution": {
+    "status": "matched"
+  },
+  "scope": {
+    "requested": "src/single",
+    "recursive": true,
+    "matched_dirs": [
+      "src/single"
+    ]
+  },
+  "snapshot": {
+    "sources": [
+      {
+        "source": "summary",
+        "coverage_timestamp": "2026-01-01T00:00:00Z"
+      }
+    ]
+  },
+  "summary": {
+    "per_source": [
+      {
+        "source": "summary",
+        "coverage_timestamp": "2026-01-01T00:00:00Z",
+        "metrics": [
+          "function",
+          "line",
+          "branch"
+        ]
+      }
+    ]
+  },
+  "pagination": {
+    "offset": 0,
+    "total_files": 1,
+    "returned_files": 1,
+    "has_more": false,
+    "complete": true,
+    "continue_with": null
+  },
+  "uncovered": {
+    "functions": [
+      {
+        "source": "summary",
+        "relative_path": "src/single/q000.c",
+        "uncovered_functions": [
+          "release_0"
+        ]
+      }
+    ],
+    "lines": [
+      {
+        "source": "summary",
+        "relative_path": "src/single/q000.c",
+        "uncovered_lines": [
+          12
+        ]
+      }
+    ],
+    "branches": [
+      {
+        "source": "summary",
+        "relative_path": "src/single/q000.c",
+        "uncovered_branches": [
+          {
+            "line": 12,
+            "block": 0,
+            "branch": 1,
+            "count": 0
+          }
+        ]
+      }
+    ]
+  },
+  "indeterminate": {
+    "branches": [
+      {
+        "source": "summary",
+        "relative_path": "src/single/q000.c",
+        "indeterminate_branches": [
+          {
+            "line": 12,
+            "block": 0,
+            "branch": 2,
+            "count": "-"
+          }
+        ]
+      }
+    ]
+  },
+  "missing": [],
+  "warnings": []
+}

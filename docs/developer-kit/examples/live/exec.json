@@ -1,0 +1,7 @@
+{
+  "target": "host",
+  "case_key": "LC-01",
+  "step": 1,
+  "commands": ["cat /sys/class/net/lo/operstate"],
+  "timeout_ms": 5000
+}

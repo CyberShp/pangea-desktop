@@ -1,0 +1,15 @@
+{
+  "source": {"kind": "api", "id": "offline-demo"},
+  "payload": {
+    "total": 1,
+    "cases": [{
+      "target_key": "LC-01",
+      "domain": "linkcheck",
+      "title": "检查回环接口状态",
+      "preconditions": ["已选择 Linux 测试主机"],
+      "steps": [{"action": "读取 lo 的 operstate", "expected": "成功返回单个非空状态值"}],
+      "constraints": ["仅允许读取指定主机上的 lo 接口状态"],
+      "cleanup": ["本次为只读操作，无变更"]
+    }]
+  }
+}

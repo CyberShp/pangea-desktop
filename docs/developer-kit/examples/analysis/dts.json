@@ -1,0 +1,12 @@
+[
+  {
+    "dts_id": "DTS-DEMO-001",
+    "track": "resource_lifecycle",
+    "title": "队列关闭超时后仍占用会话名额",
+    "symptom": "关闭失败后重新打开测试队列，系统报告配额不足",
+    "root_cause": "超时出口遗漏释放会话配额",
+    "fix": "关闭成功和超时共用清理出口，重复关闭不重复归还",
+    "module": "src/queue/q000.c",
+    "diff_excerpt": "diff --git a/src/queue/q000.c b/src/queue/q000.c\n--- a/src/queue/q000.c\n+++ b/src/queue/q000.c\n@@ -12,1 +12,2 @@\n+    release_0(session);\n     return timeout;\n"
+  }
+]

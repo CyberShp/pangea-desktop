@@ -1,0 +1,16 @@
+{
+  "repository": "queue-core",
+  "related_repositories": ["queue-client"],
+  "source_scope": ["src/queue"],
+  "source_investigation_policy": "repository-local-v1",
+  "target": "关闭会话超时后名额能否归还，重复回调是否重复归还",
+  "scenario": "risk-analysis",
+  "analysis_profile": "behavior-test-v2",
+  "mode": "depth",
+  "analysis_settings": {"review_policy": "enabled"},
+  "test_tool_sources": [{"repo_id": "queue-tools", "paths": ["cli"]}],
+  "dts_context": {
+    "dts_ids": ["DTS-DEMO-001"],
+    "mr_urls": ["https://codehub.example.invalid/queue/merge_requests/1"]
+  }
+}

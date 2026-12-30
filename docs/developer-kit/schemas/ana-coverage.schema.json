@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ANA-01 演示 Skill 输出（推荐现代结构，未覆盖全部历史格式）",
+  "type": "object",
+  "required": ["status"],
+  "properties": {
+    "status": {"enum": ["success", "partial", "error", "no_data", "scope_not_found"]},
+    "scope": {
+      "type": "object", "required": ["requested", "recursive"],
+      "properties": {"requested": {"type": "string", "minLength": 1}, "recursive": {"type": "boolean"}}
+    },
+    "snapshot": {
+      "type": "object", "required": ["sources"],
+      "properties": {"sources": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["source", "coverage_timestamp"]}}}
+    },
+    "pagination": {
+      "type": "object", "required": ["offset", "total_files", "returned_files", "has_more"],
+      "properties": {
+        "offset": {"type": "integer", "minimum": 0}, "total_files": {"type": "integer", "minimum": 0},
+        "returned_files": {"type": "integer", "minimum": 0}, "has_more": {"type": "boolean"}
+      },
+      "if": {"properties": {"has_more": {"const": true}}},
+      "then": {
+        "required": ["continue_with"],
+        "properties": {"continue_with": {"type": "object", "required": ["offset", "limit"],
+          "properties": {"offset": {"type": "integer", "minimum": 1}, "limit": {"type": "integer", "minimum": 1}}}}
+      }
+    },
+    "uncovered": {
+      "type": "object",
+      "properties": {
+        "functions": {"type": "array", "items": {"type": "object", "required": ["source", "relative_path", "uncovered_functions"]}},
+        "lines": {"type": "array", "items": {"type": "object", "required": ["source", "relative_path", "uncovered_lines"]}},
+        "branches": {"type": "array", "items": {"type": "object", "required": ["source", "relative_path", "uncovered_branches"]}}
+      }
+    },
+    "missing": {"type": "array"}, "warnings": {"type": "array"}
+  },
+  "if": {"properties": {"status": {"enum": ["success", "partial"]}}},
+  "then": {"required": ["product", "c_version", "scope", "snapshot", "pagination", "uncovered"]}
+}

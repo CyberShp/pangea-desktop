@@ -1,0 +1,18 @@
+[
+  {
+    "category": "特性知识",
+    "topic": "linkcheck",
+    "title": "检查回环接口状态",
+    "model": "",
+    "deployment": "",
+    "version": "",
+    "articleId": "",
+    "base": "",
+    "id": "CheckLoopback",
+    "batch": "Demo01",
+    "file": "guides/CheckLoopback.md",
+    "action": "new",
+    "body_sha256": "5a96ab2823a5927f920684787619116f3a3a4fc8618405b07c8b9d89cb37ca26",
+    "ver": "237bdede60a705fad231e40026014a4023d8181e1bf1b8c89ff35421be1bacee"
+  }
+]

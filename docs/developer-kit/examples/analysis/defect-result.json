@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.0",
+  "asset_id": "REPLACE_WITH_CURRENT_ASSET_ID",
+  "summary": "超时关闭路径未释放会话名额",
+  "items": [
+    {
+      "item_type": "historical_defect",
+      "item_id": "D1",
+      "title": "DTS-DEMO-001 超时回收遗漏",
+      "symptom": "无并发会话时再次建连被拒绝",
+      "trigger": "唯一会话超时关闭并超过清理窗口",
+      "root_cause": "超时出口未归还会话名额",
+      "propagation": ["旧会话仍占用名额", "新会话配额检查失败"],
+      "defect_mechanism": "异常返回绕过共享资源释放",
+      "exclusion_conditions": ["存在其他并发会话", "清理仍在允许窗口内"],
+      "source_references": [{"path": "historical-defect.md", "location": "根因和传播链"}]
+    }
+  ],
+  "warnings": []
+}

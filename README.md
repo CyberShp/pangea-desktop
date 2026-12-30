@@ -1,5 +1,7 @@
 # PANGEA Desktop
 
+[Developer kit · Chinese](docs/developer-kit/README.md)
+
 [中文说明](README.zh.md)
 
 PANGEA Desktop 5.0.9 uses DSH 0.3.0-rc.5 and the independent dsh-pangea-acp plugin. The workbench brings analysis, discussion, assets, fault injection, device verification and environment management together. DSH manages sessions, workspaces, MCP and Skills. External agents use their own accounts and models.

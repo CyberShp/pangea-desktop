@@ -1,0 +1,17 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "title":"PANGEA Desktop Windows installed release, consumer field subset",
+  "type":"object",
+  "required":["schema_version","product","version","channel","platform","arch","profile","package"],
+  "properties":{
+    "schema_version":{"const":1},"product":{"const":"PANGEA Desktop"},
+    "version":{"type":"string","pattern":"^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}$"},
+    "channel":{"const":"stable"},"platform":{"const":"win32"},"arch":{"const":"x64"},
+    "profile":{"const":"installed"},
+    "package":{"type":"object","required":["name","size","sha256"],
+      "properties":{"name":{"type":"string","pattern":"^PANGEA-Desktop-Setup-[0-9]+\\.[0-9]+\\.[0-9]+-x64\\.exe$"},
+        "size":{"type":"integer","minimum":1,"maximum":2147483647},
+        "sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}}
+  },
+  "description":"Also verify exact version/name correspondence, version parts, bytes and signature in the host."
+}

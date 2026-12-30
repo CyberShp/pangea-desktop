@@ -1,0 +1,6 @@
+{
+  "dropped_page": {"offset": 0, "returned_files": 100, "total_files": 101, "has_more": true, "continue_with": {"offset": 101, "limit": 100}},
+  "case_missing_expected": {"cases": [{"target_key": "BAD", "title": "无判据", "steps": [{"action": "关闭会话"}]}]},
+  "incomplete_batch": {"cases": [], "total": 2},
+  "orphan_edge": {"source_step_key": "wait", "target_step_key": "missing"}
+}

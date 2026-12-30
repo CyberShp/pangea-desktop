@@ -1,0 +1,25 @@
+{
+  "format_version": "behavior-flow-v1",
+  "flow_id": "F-QUEUE",
+  "title": "关闭会话",
+  "role": "main",
+  "attach_to": null,
+  "nodes": [
+    {"id": "close", "kind": "entry", "label": "收到关闭请求"},
+    {"id": "wait", "kind": "branch", "label": "等待下层响应"},
+    {"id": "timeout", "kind": "error", "label": "记录超时"},
+    {"id": "release", "kind": "recovery", "label": "归还一次名额"},
+    {"id": "end", "kind": "exit", "label": "返回关闭结果"}
+  ],
+  "edges": [
+    {"source_step_key": "close", "target_step_key": "wait", "condition": ""},
+    {"source_step_key": "wait", "target_step_key": "release", "condition": "正常响应"},
+    {"source_step_key": "wait", "target_step_key": "timeout", "condition": "3 秒未响应"},
+    {"source_step_key": "timeout", "target_step_key": "release", "condition": ""},
+    {"source_step_key": "release", "target_step_key": "end", "condition": ""}
+  ],
+  "paths": [
+    {"path_id": "P-01", "node_ids": ["close", "wait", "release", "end"]},
+    {"path_id": "P-02", "node_ids": ["close", "wait", "timeout", "release", "end"]}
+  ]
+}

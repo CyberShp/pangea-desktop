@@ -1,0 +1,15 @@
+[
+  {
+    "session_id": "offline-demo",
+    "command_id": "fixture-001",
+    "case_key": "LC-01",
+    "step": 1,
+    "target": "host",
+    "phase": "worker",
+    "kind": "exec",
+    "success": true,
+    "exit_code": 0,
+    "stdout": "unknown\n",
+    "stderr": ""
+  }
+]

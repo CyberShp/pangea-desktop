@@ -1,0 +1,11 @@
+{
+  "format_version": "behavior-test-case-v1",
+  "title": "关闭会话后配额恢复",
+  "preconditions": ["独立租户仅有一个可用名额，且无其他会话操作"],
+  "steps": [
+    {"action": "建立一个会话并保存编号", "expected": "返回成功，可用名额变为 0"},
+    {"action": "关闭该编号并回读配额", "expected": "返回成功，5 秒内可用名额恢复为 1"}
+  ],
+  "external_observations": ["会话编号、返回码、带时间的名额记录"],
+  "cleanup": ["仅清理本例遗留会话，确认可用名额恢复为 1"]
+}

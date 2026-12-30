@@ -1,0 +1,9 @@
+{
+  "name": "company-fetch",
+  "version": "1.0.0",
+  "capability": "fetch",
+  "protocol": "pangea-build-v1",
+  "actions": {
+    "fetch": "scripts/fetch.py"
+  }
+}

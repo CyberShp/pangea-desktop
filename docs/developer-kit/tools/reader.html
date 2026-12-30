@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>PANGEA · 内网开发与扩展接入手册</title>
+<style>
+:root{--ink:#1c2d42;--quiet:#52647a;--line:#d9e2eb;--green:#006a60;--shade:#f4f7fa;--bar:64px;--side:310px;color:var(--ink);font:16px/1.8 "Segoe UI","Microsoft YaHei","PingFang SC",sans-serif}
+*{box-sizing:border-box}body{margin:0}a{color:#006a75;text-underline-offset:4px}a:hover{color:#124bc3}
+header{height:var(--bar);display:flex;align-items:center;gap:14px;padding:0 28px;background:#102a40;color:white;position:sticky;top:0;z-index:5}
+header a{display:flex;align-items:center;gap:12px;color:white;text-decoration:none;letter-spacing:2px;font-weight:700;font-size:18px}header a:hover{color:#8ae5d2}
+header span{border-left:1px solid #4d6171;padding-left:18px;font-size:14px}header small{margin-left:auto;color:#b9d5db}
+button,input{font:inherit}button{cursor:pointer;border:1px solid var(--line);color:var(--green);background:white;border-radius:7px;padding:6px 12px;font-size:14px}button:hover{background:#eaf5f2}
+aside{background:#f6f9fb;position:fixed;left:0;top:var(--bar);height:calc(100dvh - var(--bar));width:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;z-index:4}
+.find{padding:19px 18px 8px}#q{font-size:14px;background:#fff;width:100%;padding:9px 12px;border:1px solid #b4c6d1;border-radius:8px;color:var(--ink)}:focus-visible{outline:3px solid #46afa8;outline-offset:1px}
+#status{color:var(--quiet);font-size:12px;margin:7px 2px 0}nav{overflow:auto;padding:0 12px 30px;scrollbar-width:thin}
+.navgroup{padding:10px 0 15px;border-bottom:1px solid var(--line)}
+.navgroup b{display:block;font-size:13px;margin:0 10px 4px;color:#314c63}
+nav b a{display:flex;justify-content:space-between;color:inherit;text-decoration:none}nav small{color:var(--quiet)}
+nav a span,.directory a span{display:inline-block;min-width:75px;font:12px/1.4 Consolas,monospace;color:#546d87}
+nav a span:empty,.directory span:empty{display:none}
+nav .navgroup>a,#hits a,.directory a{display:block;color:#31455a;text-decoration:none;padding:6px 10px;border-radius:6px;font-size:14px;overflow-wrap:anywhere}
+nav a:hover,nav a.selected,.directory a:hover{background:#dff0ec;color:#00594e}nav a.selected{font-weight:600;box-shadow:inset 3px 0 #078779}
+#hits small{display:block;line-height:1.55;margin:3px 0 7px}mark{background:#feebaa;color:inherit}
+main{margin-left:var(--side);padding:30px clamp(24px,5vw,92px) 60px;min-width:0}
+article,footer,.actions{max-width:970px;margin:0 auto}section{overflow-wrap:anywhere;scroll-margin-top:90px}
+.js section{display:none}.js section.current{display:block}
+.actions{display:flex;align-items:center;gap:8px;margin-bottom:16px;font-size:13px;color:var(--quiet)}.actions span{margin-right:auto}
+.eyebrow{color:var(--green);letter-spacing:1.2px;font-size:13px;font-weight:600}.eyebrow a{text-decoration:none}
+h1,h2,h3{line-height:1.42;color:#102a40}h1{font-size:clamp(24px,2.35vw,34px);margin:.38em 0 .6em;letter-spacing:-.02em}h2{font-size:22px;margin:1.5em 0 .6em}h3{font-size:18px;margin:1.3em 0 .5em}
+.access{display:inline-block;border-radius:5px;margin-bottom:12px;padding:2px 10px;font-size:13px;font-weight:600}
+.open{background:#dcf4eb;color:#006457}.config{background:#e7effd;color:#204f9e}.internal,.future{background:#fbedd6;color:#854800}
+details{border:1px solid var(--line);border-radius:8px;background:#f7f9fc;padding:9px 15px;margin:8px 0 22px;font-size:14px}
+summary{cursor:pointer;color:#355374}details h1{font-size:18px}blockquote{margin:16px 0;background:#eff8f6;border-left:4px solid #028572;padding:12px 18px}blockquote p{margin:0}li{padding-left:4px;margin:.4em 0}ul,ol{padding-left:1.5em}
+code,pre{font: .9em/1.62 "Cascadia Code",Consolas,monospace}code{background:#f0f4f7;border-radius:4px;color:#164e66;padding:2px 4px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;position:relative;background:#132e43;color:#eef8ff;padding:18px 20px;border-radius:9px}pre code{color:inherit;background:none;font:inherit;padding:0}
+table{font-size:14px;line-height:1.66;width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:15px 0 24px}
+th,td{text-align:left;padding:10px 13px;vertical-align:top}td{border-top:1px solid var(--line)}th{background:#eef4f7;color:#284458}tr:nth-child(even){background:#fafbfc}
+.directory{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.directory a{border:1px solid var(--line);padding:12px}
+.files{grid-template-columns:1fr}footer{border-top:1px solid var(--line);margin-top:32px;padding:20px 0;display:flex;justify-content:space-between;gap:15px;font-size:14px}footer a{text-decoration:none}
+#menu,#shade{display:none}.empty{font-size:14px;padding:10px;color:var(--quiet)}[hidden]{display:none!important}
+@media (max-width:900px){:root{--bar:56px;--side:min(335px,88vw)}#menu{display:block;padding:3px 9px}header{padding:0 14px;gap:10px}header span{display:none}header small{font-size:11px}main{margin:0;padding:20px 16px 45px}aside{display:none}body.show aside{display:flex}body.show #shade{display:block;position:fixed;inset:var(--bar) 0 0;z-index:3;background:#112f4870}.directory{grid-template-columns:1fr}.actions span{font-size:12px}table{display:block;overflow-x:auto}td,th{min-width:110px}h1{font-size:24px}}
+@media print{header,aside,footer,.actions{display:none}main{margin:0;padding:0}pre{color:black;background:#eee}table{display:table}tr{break-inside:avoid}}
+</style></head>
+<body>
+<header><button id="menu" aria-label="打开目录和搜索">目录</button><a href="#home"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 28 28"><path fill="#7ee1c4" d="M3 2h13L9 14H3zM18 2l7 12-7 12h-8l7-12-3-5zM3 16h6v10H3z"/></svg>PANGEA</a><span>内网开发与扩展接入手册</span><small>v@@VERSION@@　/　离线版</small></header>
+<div id="shade"></div>
+<aside><div class="find"><input aria-label="搜索手册" type="search" id="q" placeholder="搜索编号、字段或关键词　/" autocomplete="off">
+<div id="status" role="status"></div></div>
+<nav aria-label="章节"><div id="tree">@@NAV@@</div><div id="hits" hidden></div></nav></aside>
+<main>
+<div class="actions"><span id="place">开发者手册</span><button id="copy">复制本节</button><button id="print">打印</button></div>
+<noscript>浏览器已禁用脚本，以下为完整手册，可用浏览器查找。</noscript>
+<article>@@MAIN@@</article>
+<footer><a id="prev"></a><a id="next"></a></footer></main>
+<script>
+const $=s=>document.querySelector(s), pages=[...document.querySelectorAll("article>section")], codes=pages.filter(s=>s.dataset.code);
+const q=$("#q"), tree=$("#tree"), hits=$("#hits");
+let active;
+const entries=pages.map(p=>({id:p.id,title:p.dataset.title,text:[...p.children].filter(c=>!["DETAILS"].includes(c.tagName)).map(c=>c.textContent).join(" ").replace(/\s+/g," ")}));
+function closeMenu(){document.body.classList.remove("show")}
+function search(){
+ const raw=q.value.trim().toLowerCase(),words=raw.split(/\s+/);
+ tree.hidden=!!raw; hits.hidden=!raw; hits.replaceChildren();
+ if(!raw){$("#status").textContent="7 类 · @@TOTAL@@ 个条目　附离线示例";return}
+ const found=[];
+ for(const e of entries){
+  if(e.id==="index"||e.id==="files")continue;
+  const t=e.title.toLowerCase(),v=e.text.toLowerCase();
+  if(!words.every(w=>v.includes(w)||t.includes(w)))continue;
+  const pos=Math.max(0,v.indexOf(words[0]));
+  const rank=(t===raw||e.id===raw?0:t.includes(raw)?1:e.id.startsWith("file-")?4:2);
+  found.push({...e,pos,rank});
+ }
+ found.sort((a,b)=>a.rank-b.rank);
+ $("#status").textContent=found.length+" 条匹配　Esc 清空";
+ for(const e of found){
+  const a=document.createElement("a"),hint=document.createElement("small");
+  a.href="#"+e.id;a.textContent=e.title;
+  const offset=Math.max(0,e.pos-19);
+  hint.textContent=(offset>0?"…":"")+e.text.slice(offset,offset+85)+"…";a.append(hint);hits.append(a)
+ }
+ if(!found.length){const n=document.createElement("p");n.className="empty";n.textContent="没有匹配。试试覆盖率、request_id 或 BUILD-01。";hits.append(n)}
+ $("nav").scrollTop=0;
+}
+function showPage(){
+ let key;try{key=decodeURIComponent(location.hash.slice(1))}catch{key="home"}
+ const focus=document.getElementById(key||"home");
+ active=focus?.closest("article>section")||$("#home");
+ for(const p of pages)p.classList.toggle("current",p===active);
+ document.documentElement.classList.add("js");
+ document.title=active.dataset.title+" · PANGEA";
+ const i=codes.indexOf(active);
+ $("#place").textContent=i<0?"开发者手册":("接口 "+(i+1)+" / "+codes.length);
+ for(const [sel,page,label] of [["#prev",codes[i-1],"← "],["#next",codes[i+1],""]]){
+   const a=$(sel);a.hidden=!page||i<0;
+   if(page){a.href="#"+page.id;a.textContent=label+page.dataset.title+(sel==="#next"?" →":"")}
+ }
+ for(const a of tree.querySelectorAll("a"))a.classList.toggle("selected",a.hash==="#"+active.id);
+ if(!tree.hidden){const a=tree.querySelector(".selected");if(a)a.scrollIntoView({block:"nearest"})}
+ window.scrollTo(0,0);
+ if(focus&&focus!==active&&active.contains(focus)){focus.scrollIntoView();window.scrollBy(0,-86)}
+ closeMenu()
+}
+$("#menu").onclick=()=>document.body.classList.toggle("show");
+$("#shade").onclick=closeMenu;
+$("#print").onclick=()=>window.print();
+$("#copy").onclick=async function(){
+ const details=active.querySelector("details"), wasOpen=details?.open;
+ if(details)details.open=true;
+ const text=active.innerText;
+ if(details)details.open=wasOpen;
+ try{await navigator.clipboard.writeText(text);this.textContent="已复制"}
+ catch{const range=document.createRange();range.selectNodeContents(active);getSelection().removeAllRanges();getSelection().addRange(range);this.textContent="请手动复制"}
+ setTimeout(()=>this.textContent="复制本节",1700)
+};
+q.addEventListener("input",search);
+q.addEventListener("keydown",e=>{if(e.key==="Enter"&&q.value.trim())hits.querySelector("a")?.click()});
+document.addEventListener("keydown",e=>{
+ if(e.key==="/"&&e.target!==q&&!e.ctrlKey&&!e.metaKey){e.preventDefault();document.body.classList.add("show");q.focus();q.select()}
+ if(e.key==="Escape"){q.value="";search();q.blur();closeMenu()}
+});
+document.addEventListener("click",e=>{const a=e.target.closest("a");if(!a)return;if(hits.contains(a)){e.preventDefault();const next=a.hash;q.value="";search();q.blur();if(next===location.hash)showPage();else location.hash=next;closeMenu();return}if(a.hash===location.hash)showPage();closeMenu()});
+window.addEventListener("hashchange",showPage);search();showPage();
+</script>
+</body></html>

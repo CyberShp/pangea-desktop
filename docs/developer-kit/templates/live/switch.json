@@ -1,0 +1,10 @@
+{
+  "name": "交换机字段示例",
+  "switch": {
+    "ip": "192.0.2.30",
+    "port": 22,
+    "username": "lab-user",
+    "auth_kind": "key",
+    "key_path": "C:/replace-me/switch.key"
+  }
+}

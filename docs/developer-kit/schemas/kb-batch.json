@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PANGEA 批量导入清单，摘要和文件关联另行校验",
+  "type": "array", "minItems": 1,
+  "items": {
+    "type": "object",
+    "required": ["id", "batch", "file", "category", "topic", "title", "deployment", "model", "version", "action", "articleId", "base", "ver", "body_sha256"],
+    "properties": {
+      "id": {"$ref": "#/$defs/name"},
+      "batch": {"$ref": "#/$defs/name"},
+      "file": {"type": "string", "pattern": "^guides/[A-Za-z][A-Za-z0-9_-]{0,39}\\.md$"},
+      "category": {"enum": ["特性知识", "硬件与组网", "公共操作", "测试工具"]},
+      "topic": {"type": "string", "minLength": 1, "maxLength": 64},
+      "title": {"type": "string", "minLength": 1, "maxLength": 100},
+      "model": {"type": "string", "maxLength": 80},
+      "version": {"type": "string", "maxLength": 48},
+      "deployment": {"enum": ["", "集中式", "分布式"]},
+      "action": {"enum": ["new", "revise"]},
+      "articleId": {"type": "string"},
+      "base": {"type": "string"},
+      "ver": {"$ref": "#/$defs/hash"},
+      "body_sha256": {"$ref": "#/$defs/hash"}
+    },
+    "if": {"properties": {"action": {"const": "new"}}},
+    "then": {"properties": {"articleId": {"const": ""}, "base": {"const": ""}}},
+    "else": {"properties": {
+      "articleId": {"pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"},
+      "base": {"$ref": "#/$defs/hash"}
+    }}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$"},
+    "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  }
+}

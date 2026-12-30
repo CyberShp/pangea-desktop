@@ -1,0 +1,12 @@
+{
+  "domain": "linkcheck",
+  "version": "DEMO-1",
+  "sourceId": "manual-rev-1",
+  "materials": [
+    {
+      "kind": "manual",
+      "name": "linux/operstate.md",
+      "text": "Linux 测试主机的回环接口 lo 在 /sys/class/net/lo/operstate 提供运行状态。只读该文件。unknown 是可能的状态值，不能单独证明业务链路可用。"
+    }
+  ]
+}

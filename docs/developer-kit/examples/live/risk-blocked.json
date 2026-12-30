@@ -1,0 +1,12 @@
+{
+  "summary": "离线示例，构建版本未核实",
+  "items": [{
+    "target_key": "FI-DEMO-01",
+    "verdict": "blocked",
+    "hits": "",
+    "evidence_command_ids": [],
+    "observed_behavior": "未执行",
+    "cleanup_verified": false,
+    "notes": "缺少目标机器上的部署版本回读，未执行注入"
+  }]
+}

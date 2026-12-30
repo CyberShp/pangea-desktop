@@ -1,0 +1,12 @@
+{
+  "id": "lab-demo",
+  "name": "虚构 Linux 节点",
+  "nodes": {
+    "test-host": {
+      "role": "host",
+      "ssh": {"ip": "192.0.2.10", "port": 22, "username": "lab-user", "auth_kind": "agent"},
+      "protected": {"mgmt_nics": ["eth0"]},
+      "test_resources": {"data_nics": ["eth1"], "allow_reboot": false}
+    }
+  }
+}

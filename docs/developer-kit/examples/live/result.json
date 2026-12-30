@@ -1,0 +1,13 @@
+{
+  "schema_version": "live-case-result-v1",
+  "summary": "离线模拟，仅测试数据格式",
+  "items": [{
+    "target_key": "LC-01",
+    "business_outcome": "met",
+    "observed_behavior": "模拟回执显示 lo 状态读取成功",
+    "steps": [{"step_index": 1, "observation": "读取结果为 unknown，退出码为 0", "evidence_command_ids": ["fixture-001"]}],
+    "coverage": {"outcome": "not_required", "observation": "", "evidence_command_ids": []},
+    "cleanup_verified": false,
+    "notes": "未访问设备，只读示例，无变更"
+  }]
+}

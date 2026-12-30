@@ -1,0 +1,10 @@
+{
+  "enabled": true,
+  "url": "git@codehub.example.com:qa/knowledge.git",
+  "branch": "master",
+  "directory": "knowledge",
+  "webUrl": "https://codehub.example.com/qa/knowledge",
+  "apiUrl": "",
+  "project": "",
+  "intervalMinutes": 15
+}

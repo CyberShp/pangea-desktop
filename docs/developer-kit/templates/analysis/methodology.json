@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "source": "confirmed_historical_defects",
+  "non_binding": true,
+  "candidates": [{
+    "methodology_id": "queue.release-on-timeout",
+    "title": "关闭超时后核对配额归还",
+    "applicable_when": ["开启会话消耗配额，关闭可能超时"],
+    "checks": ["记录初始可用名额，关闭超时后重新申请，核对配额恢复和重复关闭效果"],
+    "expected_signals": ["清理完成后可用名额恢复为基线"],
+    "failure_signals": ["无其他会话变动，清理完成后可用名额持续减少"],
+    "exceptions": ["异步清理窗口内的短暂占用"],
+    "source_item_ids": ["REPLACE_WITH_APPROVED_ITEM_ID"]
+  }]
+}

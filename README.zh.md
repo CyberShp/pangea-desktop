@@ -1,5 +1,7 @@
 # PANGEA Desktop
 
+[内网开发者手册与 Agent 接入工具包](docs/developer-kit/README.md)
+
 PANGEA Desktop 5.0.9 使用 DSH 0.3.0-rc.5 和独立的 dsh-pangea-acp。工作台统一提供分析、讨论、资产、代码打桩、真机核验和环境入口。会话、工作区、MCP 与 Skills 由 DSH 原生管理。外部 Agent 沿用各自的登录和模型配置。
 
 ## Windows x64

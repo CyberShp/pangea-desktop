@@ -1,0 +1,26 @@
+{
+  "id": "lab-demo",
+  "name": "离线字段示例",
+  "firmware_version": "DEMO-1",
+  "service_topology": "主机直连阵列",
+  "host": {
+    "ip": "192.0.2.10",
+    "port": 22,
+    "username": "lab-user",
+    "auth_kind": "key",
+    "key_path": "C:/replace-me/host.key",
+    "default_workdir": "/tmp",
+    "protected": {"mgmt_ips": ["192.0.2.10"], "mgmt_nics": ["eth0"], "boot_disks": []},
+    "test_resources": {"data_nics": ["eth1"], "allow_reboot": false}
+  },
+  "array": {
+    "ip": "192.0.2.20",
+    "port": 22,
+    "username": "lab-user",
+    "auth_kind": "key",
+    "key_path": "C:/replace-me/array.key",
+    "device_series": "OceanStor",
+    "protected": {"mgmt_ips": ["192.0.2.20"]},
+    "test_resources": {"port_slots": ["A.IOM1.P0"], "allow_reboot": false}
+  }
+}

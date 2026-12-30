@@ -1,0 +1,5 @@
+[
+  {"port": "A.IOM1.P0", "state": "UP"},
+  {"port": "A.IOM1.P1", "state": "DOWN"},
+  {"port": "A.IOM1.P2", "state": "UNKNOWN"}
+]

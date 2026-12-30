@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "teamId": "12345678-1234-4123-8123-0123456789ab",
+  "member": "reader-demo",
+  "role": "reader",
+  "origin": "https://knowledge.example.com:8443",
+  "ca": "certs/ca.pem",
+  "cert": "certs/member.pem",
+  "key": "certs/member.key"
+}
