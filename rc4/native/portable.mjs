@@ -1,10 +1,10 @@
-// Only the designated Git, CodeHub and external Agent adapters receive user profiles.
+// Only the designated Git, CodeHub and external Agent adapters receive full profiles.
 // A normal reopen always selects the same workbench as the first launch.
 import { basename, dirname, join, isAbsolute, resolve, relative } from 'node:path'
 import { writeFileSync, appendFileSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { superviseHost } from './launcher.mjs'
-import { DesktopCheckError, openDesktop, prepareDesktop } from './desktop.mjs'
+import { DesktopCheckError, maintenanceDesktop, openDesktop, prepareDesktop } from './desktop.mjs'
 
 function directory(path) {
   if (!path || !isAbsolute(path) || resolve(path) !== path || dirname(path) === path) throw Error('INVALID_PORTABLE_ROOT')
@@ -59,10 +59,14 @@ export async function runPortable(base, mode, progress) {
   let confirmed = false
   const profiles = await readDesktopProfiles(mode)
   const interactive = mode==='--open' && process.platform==='win32'
+  // The launcher already sends the original Windows paths over its private
+  // pipe. Never pass the whole adapter profile to Electron or change process.env.
+  const {USERPROFILE, HOMEDRIVE, HOMEPATH} = profiles?.agentProfile ?? {}
+  const shellFolders = interactive ? {USERPROFILE, HOMEDRIVE, HOMEPATH} : undefined
+  const showMaintenance = payload => maintenanceDesktop(payload, shellFolders)
   if (interactive) {
     const {beforeStartup} = await import('./maintenance.mjs')
-    const {maintenanceDesktop} = await import('./desktop.mjs')
-    if (await beforeStartup(base, profiles?.agentProfile, maintenanceDesktop) === false) {
+    if (await beforeStartup(base, profiles?.agentProfile, showMaintenance) === false) {
       progress({stage:'maintenance',reason:'IMPORT_INCOMPLETE'})
       return {closed:true,maintenance:true}
     }
@@ -78,22 +82,21 @@ export async function runPortable(base, mode, progress) {
       const start = await createCase({host,home,root:lab})
       initialChat = {taskId:start.task_id,sessionId:start.chat_id,workspaceId:start.workspaceId}
     }
-    await openDesktop(host,{instance,desktop,check:verify,initialChat,onRendered:meta=>{
+    await openDesktop(host,{instance,desktop,shellFolders,check:verify,initialChat,onRendered:meta=>{
       progress({stage:'window',...meta})
       if (token && !confirmed && meta.policyApplied && !meta.securityAlerts) {
         writeFileSync(join(base,'.ready-'+token),token,{flag:'wx',mode:0o600,flush:true})
         confirmed=true
       }
     }})
-  },{prepareDesktop:mode==='--open' ? prepareDesktop : undefined})
+  },{prepareDesktop:mode==='--open' ? name => prepareDesktop(name,shellFolders) : undefined})
   try { await open() }
   catch (error) {
     if (!interactive || !/^(AGENT_TEMPLATE_[A-Z_]+|UNEXPECTED_DEFAULT_MODEL|MISSING_SERVICE_[a-zA-Z]+|PRODUCT_TOOLS_INCOMPLETE|ACP_SERVICE_INCOMPLETE)$/.test(error.message)) throw error
     // The failed host has exited and released the profile before this point.
     const {recoverStartup} = await import('./maintenance.mjs')
-    const {maintenanceDesktop} = await import('./desktop.mjs')
     progress({stage:'maintenance',reason:error.message})
-    if (!await recoverStartup(error.message, maintenanceDesktop)) return {closed:true, maintenance:true}
+    if (!await recoverStartup(error.message, showMaintenance)) return {closed:true, maintenance:true}
     await open()
   }
   return {closed:true}

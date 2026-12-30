@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isolatedEnvironment, installDir } from './isolation.mjs'
@@ -24,12 +24,29 @@ export class DesktopCheckError extends Error {
 
 // The local splash and the authenticated workbench share one Electron process.
 // Either side may finish first. Never pass a login URL to the splash.
-export function prepareDesktop(instance) {
-  return spawnDesktop(instance, {product:true, splash:true})
+export function prepareDesktop(instance, shellFolders) {
+  return spawnDesktop(instance, {product:true, splash:true, shellFolders})
 }
 
-function spawnDesktop(instance, {check=false,suite,splash=false,product}) {
+// Windows Shell expands known folders (including redirected desktops) in
+// the caller's environment. HOME, app data, cwd and Chromium stay in the instance.
+function applyShellFolders(env, {USERPROFILE, HOMEDRIVE, HOMEPATH}) {
+  const absolute = path => path && !path.includes('\0') && win32.isAbsolute(path) && win32.parse(path).root.length > 1
+  const home = HOMEDRIVE && HOMEPATH && HOMEDRIVE + HOMEPATH
+  const validHome = absolute(home)
+  const profile = absolute(USERPROFILE) ? USERPROFILE : validHome && home
+  if (!profile) return
+  // A domain user's home drive may differ from their local profile drive.
+  env.USERPROFILE = profile
+  env.HOMEDRIVE = validHome ? HOMEDRIVE : win32.parse(profile).root.replace(/[\\/]$/, '')
+  env.HOMEPATH = validHome ? HOMEPATH : profile.slice(env.HOMEDRIVE.length) || '\\'
+}
+
+function spawnDesktop(instance, {check=false,suite,splash=false,product,shellFolders}) {
   const env = isolatedEnvironment(instance,false)
+  if (process.platform === 'win32' && !check && instance === 'workbench' && shellFolders) {
+    applyShellFolders(env,shellFolders)
+  }
   // Display the same model in the native consent dialog. Team access stays on the host.
   if (!check && product && process.env.PANGEA_PRECISION_MODEL?.trim()) {
     env.PANGEA_PRECISION_MODEL = process.env.PANGEA_PRECISION_MODEL.trim()
@@ -57,10 +74,10 @@ function spawnDesktop(instance, {check=false,suite,splash=false,product}) {
   return {window,ended,requested:requested.promise,dispose}
 }
 
-export async function openDesktop(host,{instance,check=false,suite,onRendered,initialChat,desktop}) {
+export async function openDesktop(host,{instance,check=false,suite,onRendered,initialChat,desktop,shellFolders}) {
   const resumed = host.evidence.recovery?.resumed
   const chat = initialChat ?? (resumed?.length === 1 ? resumed[0].chat : undefined)
-  const {window,ended,requested} = desktop ?? spawnDesktop(instance,{check,suite,product:!!host.evidence.acpProviders})
+  const {window,ended,requested} = desktop ?? spawnDesktop(instance,{check,suite,shellFolders,product:!!host.evidence.acpProviders})
   let evidence, updating=false, offered, confirmed
   // Host recovery has a separate budget. Start the renderer deadline only now.
   const startup = setTimeout(()=>{
@@ -108,8 +125,8 @@ export async function openDesktop(host,{instance,check=false,suite,onRendered,in
 
 // No host URL, session, preload, or renderer-provided filenames are needed
 // for the pre-start copy dialog or the offline report viewer.
-export async function maintenanceDesktop(payload) {
-  const {window, requested, ended, dispose} = spawnDesktop('workbench',{product:false})
+export async function maintenanceDesktop(payload, shellFolders) {
+  const {window, requested, ended, dispose} = spawnDesktop('workbench',{product:false,shellFolders})
   try {
     const ready = await Promise.race([requested.then(()=>true), ended.then(()=>false),
       sleep(30000,false,{ref:false})])

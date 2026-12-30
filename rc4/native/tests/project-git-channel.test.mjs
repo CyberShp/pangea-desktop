@@ -33,6 +33,7 @@ test('Git and external agents receive separate private profiles, including after
     export const isolatedEnvironment = () => ({...process.env, HOME:installDir})
   `)
   fixture('installed-update.mjs', 'export function requestUpdate() {} export function reserveUpdate() {}')
+  fixture('maintenance.mjs', 'export async function beforeStartup() {}')
   fixture('boot.mjs', `
     import {installed, mrInstalled} from 'dsh-pangea-companion/project-git'
     export async function boot({agentProfile}) {
@@ -44,6 +45,7 @@ test('Git and external agents receive separate private profiles, including after
   `)
   fixture('desktop.mjs', `
     export class DesktopCheckError extends Error {}
+    export function maintenanceDesktop() { throw Error('UNEXPECTED_MAINTENANCE') }
     export function prepareDesktop() {}
     export async function openDesktop(host, {check}) {
       if (JSON.stringify([host,process.env,process.argv]).includes('private-')) throw Error('LEAK')
