@@ -5,7 +5,7 @@ import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { buildCandidates } from './build-candidates.js'
 import { executeAgentSkill } from './build-agent.js'
-import { executeSkill, fetchErrors } from './build-skill.js'
+import { executeSkill, fetchErrors, matchesBuildIdentity } from './build-skill.js'
 
 const ids = ['build_id','request_id','job_id','package_id','artifact_ref']
 const identity = [...ids, 'package_sha256']
@@ -79,7 +79,7 @@ export async function fetchArtifact(ctx, guard, request, revoked, grant = fetchG
     const binding = await authorize()
     const name = binding.provider
     const bundle = (await buildCandidates(ctx, signal, name)).find(({descriptor}) =>
-      descriptor.id === provider_id && descriptor.name === name && descriptor.fetch === true &&
+      matchesBuildIdentity(descriptor, binding) && descriptor.name === name && descriptor.fetch === true &&
       (!descriptor.fetch_only || binding.fetch_only))
     if (!bundle || bundle.descriptor.execution !== binding.execution) throw failure('FETCH_BINDING')
     let before

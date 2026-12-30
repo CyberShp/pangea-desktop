@@ -54,6 +54,7 @@
 ```
 
 - 共 1–32 个字段。每项必须有 `key`、`label`、`type`。键唯一，匹配 `^[A-Za-z][A-Za-z0-9_]{0,63}$`。避开协议字段、对象原型属性和凭据字段。标签最多 64 字符。可选 `description`、`placeholder` 及文本值最多 256 字符。
+- 认证测试开关可用 `enable_auth_test` 或 `enable_token_stats`（boolean），数量可用 `token_count`（integer），认证方式可用 `auth_mode`（select，列出选项）。请勿把凭据作为参数、默认值或选项。声明与系统字段冲突或可能接收凭据时，安装提示会指出参数序号。
 - `branch` 可给建议列表并允许输入其他合法 Git 短分支名。需要限定固定候选时，普通字段用 `select`。`manifest_branch` 必须用 `branch`，项目授权和分支存在性在内网复核。
 - `select` 必须提供 1–64 个互不重复的字符串选项。`build_variant` 必须为必填单选，选项仅从 `debug`、`hitest`、`product`、`asan` 中取实际支持的子集。
 - `integer` 允许设置整数 `min`、`max`。`boolean` 用 JSON 布尔值。`text` 用非空字符串。默认值与提交值按同一类型、范围校验。

@@ -59,11 +59,11 @@ try {
   assert.equal(await host.ctx.skills.get(first.name),undefined)
   assert.equal((await buildProvider()).id,buildBefore.id)
   const single = row(await request({action:'install',text:text('demo-query')}))
-  assert.ok(single.missingScript)
-  assert.ok(single.warnings.includes('缺少脚本 scripts/check.py'))
-  assert.equal(single.eligible, false)
-  assert.ok(!(await selection()).includes(single.id))
-  assert.doesNotMatch(await live(), /scripts\/check\.py/)
+  assert.ok(!single.missingScript)
+  assert.ok(single.warnings.includes('缺少引用文件 scripts/check.py'))
+  assert.equal(single.eligible, true)
+  assert.ok((await selection()).includes(single.id))
+  assert.match(await live(), /scripts\/check\.py/)
   const original = {action:'install-package', files:[
     {path:'demo/SKILL.md',data:b64(text('demo-query'))},
     {path:'demo/scripts/check.py',data:b64('# CHECK_SCRIPT_V1')},
@@ -135,6 +135,8 @@ try {
   const parameters = [
     {key:'manifest_branch',label:'构建基线分支',type:'branch',required:true,options:['main','release/demo']},
     {key:'build_variant',label:'构建变体',type:'select',required:true,options:['debug','hitest']},
+    {key:'enable_auth_test',label:'测试认证',type:'boolean',default:false},
+    {key:'enable_token_stats',label:'统计令牌',type:'boolean',default:true},
   ]
   const withFields = fields => ({
     ...payload, 'company-build/pangea.json':Buffer.from(JSON.stringify({
@@ -143,7 +145,8 @@ try {
   })
   const invalid = withFields([...parameters, {key:'api_key',type:'text',label:'Key'}])
   const rejectedBuild = await request({action:'install-build',zip:b64(zipSync(invalid))},400)
-  assert.match(rejectedBuild.error,/parameters/)
+  assert.match(rejectedBuild.error,/parameters 第 5 项.*凭据/)
+  assert.doesNotMatch(rejectedBuild.error,/api_key/)
   assert.equal(await buildProvider(),undefined)
   const packaged = withFields(parameters)
   const dynamic = row(await request({action:'install-build',zip:b64(zipSync(packaged))}),'company-build')

@@ -66,6 +66,12 @@ try {
     assert.equal((await invoke('start', input)).job_id, ids.job_id)
     await assert.rejects(invoke('start', { ...input, build_id:'BUILD-CONFLICT' }), { code: 'REQUEST_CONFLICT' })
     assert.equal((await invoke('status', ids)).state, 'running')
+    if (provider.kind === 'skill') {
+      const path = join(skill, 'SKILL.md')
+      const text = await readFile(path, 'utf8')
+      await writeFile(path, text.replace('自动化构建演示', '自动化构建说明（修订）'))
+      assert.equal((await providers()).find(p => p.name === provider.name)?.id, provider.id)
+    }
     assert.equal((await invoke('status', ids)).state, 'succeeded')
     const reply = await invoke('artifacts', ids)
     assert.deepEqual(reply.repositories, input.repositories)

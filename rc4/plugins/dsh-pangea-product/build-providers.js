@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { fingerprint, currentRows } from './analysis-extensions.js'
 import { mcpRows } from './native-extensions.js'
-import { buildErrors, buildFailure, executeSkill } from './build-skill.js'
+import { buildErrors, buildFailure, executeSkill, matchesBuildIdentity } from './build-skill.js'
 import { buildCandidates } from './build-candidates.js'
 import { buildAgents, executeAgentSkill } from './build-agent.js'
 import { fetchArtifact, fetchGrant } from './build-fetch.js'
@@ -100,7 +100,7 @@ async function invoke(ctx, guard, request, signal) {
     return match
   }
   const binding = await authorize()
-  const matches = ({ descriptor }) => descriptor.id === provider_id && descriptor.name === binding.provider &&
+  const matches = ({ descriptor }) => matchesBuildIdentity(descriptor, binding) && descriptor.name === binding.provider &&
     descriptor.kind === binding.kind && descriptor.tools.includes(tool)
   let result
   if (binding.kind === 'skill') {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { buildCandidates } from '../build-candidates.js'
-import { buildSkills } from '../build-skill.js'
+import { buildSkills, matchesBuildIdentity } from '../build-skill.js'
 import { skillRows, writeSkill } from '../native-skills.js'
 
 const sample = join(import.meta.dirname, '../../../../examples/intranet-build/skill')
@@ -97,7 +97,7 @@ test('single-file, directory, project and personal Skills use Agent mode with fr
   assert.ok(!cached.agentSkill.files.has('scripts/__pycache__/demo.pyc'))
 })
 
-test('disabled, removed and incomplete Skills cannot be selected, including same-name registrations', async t => {
+test('disabled and hidden Skills block binding while illustrative Markdown links are advisory', async t => {
   const {root, project, manage, query, find, catalog} = await fixture(t)
   await manage({action:'install', text:md('single')})
   await manage({action:'install-package', files:payload({'a/SKILL.md':md('download')})})
@@ -108,11 +108,15 @@ test('disabled, removed and incomplete Skills cannot be selected, including same
     await manage({action:'disable', id:(await row(name)).id})
     assert.equal(await find(name), undefined)
   }
-  const issues = (await query()).map(row => row.descriptor)
-  assert.equal(issues.length, 4)
+  const rows = (await query()).map(row => row.descriptor)
+  const issues = rows.filter(row => row.kind === 'issue')
+  assert.equal(issues.length, 3)
   assert.ok(issues.every(row => row.kind === 'issue' && row.reason && !row.id))
   assert.equal(issues.filter(row => /停用/.test(row.reason)).length, 2)
-  assert.match(issues.find(row => row.name === 'incomplete').reason, /缺少.*脚本/)
+  const example = rows.find(row => row.name === 'incomplete')
+  assert.equal(example.execution, 'agent')
+  assert.match(example.note, /提示/)
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/)
   assert.match(issues.find(row => row.name === 'hidden').reason, /user-invocable/)
   assert.doesNotMatch(JSON.stringify(issues), /PRIVATE/)
   await manage({action:'enable', id:(await row('download')).id})
@@ -128,6 +132,35 @@ test('disabled, removed and incomplete Skills cannot be selected, including same
   assert.equal((await find('download')).descriptor.id, local.descriptor.id)
   await manage({action:'delete', id:(await row('download')).id})
   assert.equal((await query('download')).length, 1)
+})
+
+test('protocol IDs distinguish execution changes from documentation while Agent prompts remain versioned', async t => {
+  const {root, find} = await fixture(t)
+  for (const name of ['company-build', 'company-fetch']) {
+    await cp(join(sample, name), join(root, name), {recursive:true})
+    const path = join(root, name, 'SKILL.md')
+    const a = (await find(name)).descriptor
+    const before = {provider_id:a.legacy_id}
+    const migrated = {...before, protocol_id:a.id}
+    assert.equal(matchesBuildIdentity(a, before), true)
+    await writeFile(path, (await readFile(path, 'utf8')) + '\n说明补充\n')
+    const b = (await find(name)).descriptor
+    assert.equal(a.id, b.id)
+    assert.notEqual(a.legacy_id, b.legacy_id)
+    assert.equal(matchesBuildIdentity(b, before), false)
+    assert.equal(matchesBuildIdentity(b, migrated), true)
+    await writeFile(path, md(name, '说明补充', 'disable-model-invocation: ' + a.modelInvocable + '\n'))
+    const changed = (await find(name)).descriptor
+    assert.notEqual(changed.id, a.id)
+    assert.equal(matchesBuildIdentity(changed, migrated), false)
+    await writeFile(path, md(name, '说明补充', 'user-invocable: false\n'))
+    assert.equal(await find(name), undefined)
+  }
+  const doc = join(root,'ordinary.md')
+  await writeFile(doc, md('ordinary','执行 A'))
+  const first = (await find('ordinary')).descriptor
+  await writeFile(doc, md('ordinary','执行 B'))
+  assert.notEqual((await find('ordinary')).descriptor.id, first.id)
 })
 
 test('native protocol bindings retain the original ID, no fallback for broken declarations or missing scripts', async t => {

@@ -76,7 +76,8 @@ async function ordinary(row, native, signal, selected) {
   const descriptor = {
     id, kind:'skill', name, execution:'agent', tools:['start','status','artifacts','cancel'], fetch:true,
     modelInvocable:doc.model && (!native || native.invocation?.modelInvocable === true),
-    note:(row.source || '工作台单文件') + '。未声明构建协议，Agent 将按技能说明执行，实际能力取决于技能内容。',
+    note:(row.source || '工作台单文件') + '。未声明构建协议，Agent 将按技能说明执行，实际能力取决于技能内容。' +
+      (row.warnings?.length ? '技能文件有提示，请在 Skills 查看详情。' : ''),
   }
   if (!selected) return {descriptor}
   return {descriptor, agentSkill:{name, content:doc.content, root, path, files}}

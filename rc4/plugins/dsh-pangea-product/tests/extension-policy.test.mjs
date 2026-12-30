@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { analysisMcpServers, fingerprint, prepareAnalysisExtensions } from '../analysis-extensions.js'
 import { installBuildProviders } from '../build-providers.js'
 import { forwardingReason, POLICY, readCatalog, readExtensionBody } from '../native-extensions.js'
+import { bindingPatch } from '../flow-bindings.js'
 
 test('forwarding evaluates option boundaries and reserved names without echoing credential values', () => {
   const reason = (args, more = {}, name = 'sshelper') => forwardingReason({
@@ -26,7 +27,7 @@ test('forwarding evaluates option boundaries and reserved names without echoing 
   for (const name of ['SSH','liveverify','pangea-internal']) assert.match(reason([], {}, name), /冲突/)
 })
 
-async function fixture(t) {
+async function fixture(t, transport = {transport:'streamable-http', url:'https://example.invalid/mcp'}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'policy-')))
   for (const [key, value] of Object.entries({ DSH_HOME:root, PANGEA_LOCAL_SKILLS_ROOT:join(root,'personal'), PANGEA_DATA_ROOT:join(root,'data') })) {
     const prev = process.env[key]
@@ -35,7 +36,7 @@ async function fixture(t) {
   }
   t.after(() => rm(root, {recursive:true, force:true}))
   const name = 'sshelper'
-  const raw = { serverName:name, transport:'streamable-http', url:'https://example.invalid/mcp' }
+  const raw = { serverName:name, ...transport }
   const id = fingerprint(['mcp','test-row',raw])
   const value = { requiredMcp:[] }
   const services = {
@@ -50,6 +51,28 @@ async function fixture(t) {
   }
   return { root, value, ctx, id }
 }
+
+test('only Python interpreter -u can be forwarded through a connected analysis binding', async t => {
+  const server = { transport:'stdio', command:'python', args:['-u', 'server.py'] }
+  const { ctx, value, id } = await fixture(t, server)
+  const {entries} = await readCatalog(ctx)
+  assert.equal(entries.find(row => row.id === id).eligible, true)
+  const scenario = 'branch-analysis'
+  Object.assign(value, bindingPatch({flow:scenario, binding:{mcp:[id], required:[id]}}, entries, value))
+  const selected = await prepareAnalysisExtensions(undefined, ctx, {scenario})
+  assert.deepEqual(analysisMcpServers(selected), [{name:'sshelper', command:'python', args:server.args, env:[]}])
+  const reason = (command, args) => forwardingReason({ name:'demo', state:'on',
+    raw:{ serverName:'demo', transport:'stdio', command, args } })
+  assert.equal(reason('C:\\Program Files\\Python\\python.exe', ['-I', '-u', 'server.py']), '')
+  assert.equal(reason('/usr/bin/python3.12', ['-u', '-m', 'test_server']), '')
+  assert.equal(reason('py.exe', ['-3', '-u', 'server.py']), '')
+  for (const args of [['server.py','-u','user'], ['-m','server','-u','user'], ['-c','pass','-u','user'],
+    ['--','-u','user'], ['-u','server.py','--token','value'], ['-u=user'], ['-U']]) {
+    assert.match(reason('python',args), /认证/)
+  }
+  assert.match(reason('tool-python',server.args), /认证/)
+  assert.match(reason('curl', ['-u','user']), /认证/)
+})
 
 test('connected MCPs need no separate flag, negotiate HTTP per worker and drop stale connections', async t => {
   const { ctx, id, value } = await fixture(t)

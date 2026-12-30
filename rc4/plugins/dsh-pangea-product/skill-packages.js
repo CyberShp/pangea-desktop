@@ -49,7 +49,10 @@ export function describeSkillFiles(name, raw, paths) {
   const scripts = paths.filter(p => executable.test(p) || /^scripts\/[^.]+$/.test(p))
   const dependencies = paths.filter(p => /^(?:requirements[^/]*\.txt|pyproject\.toml|package\.json|Pipfile|environment\.ya?ml|go\.mod|Cargo\.toml)$/i.test(posix.basename(p)))
   const warnings = new Set()
-  const links = name === 'coverage-query' ? ['scripts/coverage_query.py'] : []
+  // Prose and examples can mention optional scripts. Only a declared
+  // workflow entry point is a prerequisite for using the skill.
+  const entry = name === 'coverage-query' ? 'scripts/coverage_query.py' : undefined
+  const links = entry ? [entry] : []
   for (const match of raw.matchAll(/\]\(<?([^#)\n>]{1,1024})(?:>?(?:#[^)\n]{0,512})?)\)/g)) links.push(match[1].trim())
   for (const match of raw.matchAll(/(?:^|[\s'"`=(])(?:\.\/)?((?:scripts|references|assets)\/[\p{L}\p{N}._/-]+\.[A-Za-z0-9]+)/gu)) links.push(match[1])
   const names = new Set(paths)
@@ -59,7 +62,7 @@ export function describeSkillFiles(name, raw, paths) {
     let path
     try { path = posix.normalize(decodeURIComponent(link)) } catch { continue }
     if (names.has(path) || path.endsWith('/') || !posix.extname(path)) continue
-    const required = path.startsWith('scripts/') && executable.test(path)
+    const required = path === entry
     if (warnings.size < 12 || required && !missingScript) {
       warnings.add((required ? '缺少脚本 ' : '缺少引用文件 ') + path.slice(0, 200))
     }

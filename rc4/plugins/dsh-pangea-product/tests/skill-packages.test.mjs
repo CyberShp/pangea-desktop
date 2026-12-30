@@ -8,6 +8,7 @@ import { skillRows, writeSkill } from '../native-skills.js'
 import { readPackages } from '../skill-import.js'
 import { prepareAnalysisExtensions } from '../analysis-extensions.js'
 import { POLICY } from '../native-extensions.js'
+import { catalogKeys, liveGrants } from '../flow-bindings.js'
 
 const md = (name, text = '示例脚本 [执行](scripts/main.py)') =>
   '---\nname: ' + name + '\ndescription: 示例 ' + name + '\n---\n' + text
@@ -135,16 +136,21 @@ test('an imported coverage-query is actually unavailable to the Python query pat
   await absent(file)
 })
 
-test('backtick script references and the built-in coverage entry must resolve before dispatch', async t => {
+test('examples only warn while a missing built-in coverage entry still prevents dispatch', async t => {
   const { add, ctx, list, personal } = await fixture(t)
   const [coverage, demo] = await add({
     'coverage/SKILL.md':md('coverage-query','查覆盖率'),
-    'demo/SKILL.md':md('demo','使用 `scripts/missing.py`')
+    'demo/SKILL.md':md('demo','示例 `scripts/missing.py`，按需另行提供')
   })
   assert.deepEqual(coverage.warnings,['缺少脚本 scripts/coverage_query.py'])
-  assert.deepEqual(demo.warnings,['缺少脚本 scripts/missing.py'])
-  assert.ok(!coverage.eligible && !demo.eligible && !coverage.liveKey && !demo.liveKey)
-  assert.deepEqual((await prepareAnalysisExtensions(undefined, ctx)).selection, [])
+  assert.deepEqual(demo.warnings,['缺少引用文件 scripts/missing.py'])
+  assert.ok(coverage.missingScript && !coverage.eligible && !coverage.liveKey)
+  assert.ok(!demo.missingScript && demo.eligible && demo.liveKey)
+  const entries = [coverage, demo]
+  catalogKeys(entries)
+  assert.deepEqual(liveGrants({entries, policy:{value:{}}}), [demo.liveKey])
+  assert.deepEqual((await prepareAnalysisExtensions(undefined, ctx, {scenario:'risk-analysis'})).selection, [demo.id])
+  assert.deepEqual((await prepareAnalysisExtensions(undefined, ctx, {scenario:'module-analysis'})).selection, [])
   for (const [name,script] of [['coverage-query','coverage_query.py'],['demo','missing.py']]) {
     await mkdir(join(personal,name,'scripts'))
     await writeFile(join(personal,name,'scripts',script),'# test')

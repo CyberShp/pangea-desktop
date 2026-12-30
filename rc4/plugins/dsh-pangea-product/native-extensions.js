@@ -49,6 +49,18 @@ async function optionalList(load, timeoutMs) {
 const sensitive = /(?:^|[\s?&"'{,])(?:--?)?(?:[\w.-]+[-_.])?(?:passw(?:or)?d|(?:access|auth|refresh|bearer)?token|(?:client)?secret|api[-_]?key|authorization|bearer|ssh(?:[-_][a-z]+)?)(?:[-_](?:key|file|agent|password|token))?["']?(?:$|[=\s:])/i
 const unsafeArgument = value => typeof value !== 'string' || sensitive.test(value) ||
   /[a-z][a-z0-9+.-]*:\/\/[^/\s]+@/i.test(value) || /(?:^|\s)(?:--?(?:header|auth|credentials?|user)|-H|-u)(?:$|[= ])/i.test(value)
+function unsafeArguments(command, args = []) {
+  if (!command || unsafeArgument(command) || !Array.isArray(args)) return true
+  // Only the interpreter's own -u disables buffering. After the program,
+  // -m, -c, -- or an unknown option, treat it as a regular application flag.
+  let python = /(?:^|[\\/])(?:python(?:3(?:\.\d+)?)?|py)(?:\.exe)?$/i.test(command)
+  for (const arg of args) {
+    if (python && arg === '-u') continue
+    if (unsafeArgument(arg)) return true
+    python &&= /^-(?:[bBdEhiIOPqRsSuvVx]+|3(?:\.\d+)?)$/.test(arg)
+  }
+  return false
+}
 export function forwardingReason({ name, raw, state, inherited }) {
   if (inherited) return '继承的配置只在工作台内生效'
   if (state !== 'on' || !raw || raw.serverName !== name) return '服务未启用或配置已变化'
@@ -57,8 +69,7 @@ export function forwardingReason({ name, raw, state, inherited }) {
       /\$\{/.test(JSON.stringify(raw))) return '存在认证、环境变量或自定义请求头'
   if (raw.cwd) return '配置依赖固定工作目录'
   if (raw.transport === 'stdio') {
-    if (!raw.command || unsafeArgument(raw.command) || !Array.isArray(raw.args ?? []) ||
-        (raw.args ?? []).some(unsafeArgument)) return '启动命令或参数含认证或受限选项'
+    if (unsafeArguments(raw.command, raw.args ?? [])) return '启动命令或参数含认证或受限选项'
     return ''
   }
   if (raw.transport !== 'streamable-http' || !URL.canParse(raw.url)) return '不支持该传输方式或地址无效'

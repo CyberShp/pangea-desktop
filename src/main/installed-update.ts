@@ -117,8 +117,10 @@ function parseDocument(bytes:Buffer) {
 async function verifiedRelease(bytes:Buffer, signed:Buffer, keyPath:string, current:string) {
   const pem = await smallFile(keyPath)
   const key = createPublicKey(pem)
-  const encoded = signed.toString()
-  requireUpdate(key.asymmetricKeyType === 'ed25519' && /^[A-Za-z0-9+/]{86}==\n$/.test(encoded)
+  // Accept the text file with no final newline, LF or CRLF. The manifest
+  // passed to verify must remain byte-for-byte identical to the release.
+  const encoded = signed.toString().replace(/\r?\n$/, '')
+  requireUpdate(key.asymmetricKeyType === 'ed25519' && /^[A-Za-z0-9+/]{86}==$/.test(encoded)
     && verify(null,bytes,key,Buffer.from(encoded,'base64')), '更新清单签名无效，请联系发布人员。')
   const release = parseDocument(bytes)
   const {version, package:packet} = release

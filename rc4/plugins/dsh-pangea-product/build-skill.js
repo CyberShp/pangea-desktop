@@ -17,6 +17,11 @@ const check = (ok, reason = '构建技能不可用，请检查文件大小、类
 // Filesystem and parser errors can contain machine paths or raw configuration.
 // Only our own fixed explanations may cross the settings boundary.
 export function buildIssue(error) {
+  if (error?.code === 'INVALID_BUILD_PARAMETERS' && Number.isInteger(error.parameterIndex)) {
+    const field = 'pangea.json 的 parameters 第 ' + error.parameterIndex + ' 项'
+    if (error.parameterIssue === 'reserved') return field + '使用了系统保留名称，请更换参数名。'
+    if (error.parameterIssue === 'credential') return field + '可能接收凭据。请在构建平台配置凭据，开关请声明为 boolean。'
+  }
   if (error?.code === 'INVALID_BUILD_PARAMETERS') return '请核对 pangea.json 中的 parameters 构建参数声明。'
   return error instanceof IncompatibleSkill ? error.message : '无法读取技能，请检查文件完整性和目录权限。'
 }
@@ -194,17 +199,27 @@ export async function readBuildBundle(ctx, home, skill, signal, selected) {
   }
   if ((await readdir(root)).includes('platform.json')) files.set('platform.json', await captureSkillFile(join(root, 'platform.json')))
   const { declared, tools, fetch, fetchOnly, platform, parameters } = buildDeclaration(name, raw, files)
-  const id = digest(JSON.stringify(['build-skill-v1', root, digest(raw), digest(body),
-    [...files].map(([key, bytes]) => [key, digest(bytes)])]))
   check(loaded.invocation?.userInvocable === true, '该技能未开放用户调用，请核对 user-invocable。')
+  // Python never receives the Markdown. Retain the full old digest solely
+  // to identify an unchanged installation when upgrading an existing grant.
+  const hashes = [...files].map(([key, bytes]) => [key, digest(bytes)])
+  const legacy_id = digest(JSON.stringify(['build-skill-v1', root, digest(raw), digest(body), hashes]))
+  const id = digest(JSON.stringify(['build-skill-v2', root, digest(raw),
+    loaded.invocation.userInvocable, loaded.invocation.modelInvocable === true, hashes]))
   // A dynamic variant belongs to the job. Its adapter must select the
   // matching package from that job, without a static workspace override.
   const dynamicVariant = parameters?.some(field => field.key === 'build_variant')
-  return { descriptor: { id, name, kind: 'skill', tools, ...(fetch && { fetch: true }),
+  return { descriptor: { id, legacy_id, name, kind: 'skill', tools, ...(fetch && { fetch: true }),
     ...(fetchOnly && { fetch_only: true }),
     ...(parameters && { parameters }), ...(!fetchOnly && platform?.shape && !dynamicVariant && { main_package: platform.shape }),
     modelInvocable: loaded.invocation.modelInvocable === true }, home, files, declared, platform,
     modelInvocable: loaded.invocation.modelInvocable === true }
+}
+
+export function matchesBuildIdentity(descriptor, binding) {
+  if (binding.protocol_id) return descriptor.id === binding.protocol_id
+  return descriptor.id === binding.provider_id ||
+    (descriptor.legacy_id !== undefined && descriptor.legacy_id === binding.provider_id)
 }
 
 export async function buildSkills(ctx, signal, selected) {

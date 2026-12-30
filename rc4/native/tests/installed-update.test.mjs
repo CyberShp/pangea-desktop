@@ -198,6 +198,32 @@ function onlineFixture(t) {
   return {...local,online,fetcher,calls}
 }
 
+test('HTTPS, mounted share and import accept a detached signature with no newline, LF or CRLF only',async t=>{
+  const {home,source,key,share,name,packet,target,check,online,fetcher}=onlineFixture(t)
+  const original=readFileSync(source)
+  const encoded=readFileSync(source+'.sig','utf8').trimEnd()
+  const select=()=>checkInstaller(join(share,name),'5.0.0',key)
+  const entries=[online,check,select]
+  for (const end of ['', '\n', '\r\n']) {
+    writeFileSync(source+'.sig',encoded+end)
+    for (const read of entries) {
+      const release=await read()
+      assert.deepEqual(release.bytes,original)
+      await stageRelease(home,release,()=>{},fetcher)
+      assert.deepEqual(readFileSync(join(target,name)),packet)
+      assert.equal(readFileSync(join(target,'release.json.sig'),'utf8'),encoded+end)
+    }
+  }
+  for (const bad of [encoded+'\r', encoded+'\n\n', ' '+encoded, encoded.slice(0,12)+'\n'+encoded.slice(12),
+    Buffer.alloc(64).toString('base64')+'\r\n']) {
+    writeFileSync(source+'.sig',bad)
+    for (const read of entries) await assert.rejects(read(),/签名无效/)
+  }
+  writeFileSync(source+'.sig',encoded+'\r\n')
+  writeFileSync(source,original.toString().replaceAll('\n','\r\n'))
+  for (const read of entries) await assert.rejects(read(),/签名无效/)
+})
+
 test('installed HTTPS: resolve query paths and ordinary URLs only under the selected origin; verify and reuse cache',async t=>{
   const {home,target,name,version,calls,online,fetcher,packet}=onlineFixture(t)
   const candidate=await online()
