@@ -1,4 +1,4 @@
-import { analysisFlows, flowBinding, fingerprint } from './flow-bindings.js'
+import { analysisFlows, flowBinding, fingerprint, mcpOnlyFlows } from './flow-bindings.js'
 import { bindSsh, sshSelection } from './ssh-extension.js'
 
 // Only the Host mints a binding. A Run saves opaque fingerprints, never a
@@ -10,8 +10,10 @@ export async function prepareAnalysisExtensions(savedSelection = undefined, ctx,
   required, onOmit, scenario, dataRoot, roles: savedRoles,
 } = {}, buildGuard) {
   const { readCatalog } = await import('./native-extensions.js')
-  const { entries, policy, unavailable } = await readCatalog(ctx, {buildGuard, dataRoot})
   const restoring = savedSelection !== undefined
+  // Only existing runs may still need the Skill versions in their snapshot.
+  const view = !restoring && mcpOnlyFlows.has(scenario) ? 'mcp' : undefined
+  const { entries, policy, unavailable } = await readCatalog(ctx, {view, buildGuard, dataRoot})
   const setting = !restoring && analysisFlows.has(scenario) ? flowBinding(policy.value, scenario) : undefined
   const needed = restoring ? required : setting ? setting.required : policy.value.requiredMcp
   if (unavailable.mcp && needed?.length) {

@@ -81,6 +81,41 @@ test('connected MCPs need no separate flag, negotiate HTTP per worker and drop s
   await assert.rejects(prepareAnalysisExtensions(required.selection, ctx, { required:required.required }), /分析必需.*未连接/)
 })
 
+test('new module, branch and coverage runs skip Skills but retain MCP and historical selections', async t => {
+  const { root, value, ctx, id } = await fixture(t)
+  const folder = join(root, 'personal', 'analysis-marker')
+  await mkdir(folder, {recursive:true})
+  await writeFile(join(folder, 'SKILL.md'), 'Skill page')
+  const skill = (await readCatalog(ctx)).entries.find(row => row.kind === 'skill')
+  const risk = await prepareAnalysisExtensions(undefined, ctx, {scenario:'risk-analysis'})
+  assert.deepEqual(risk.selection, [id, skill.id])
+  assert.match(risk.prompt, /analysis-marker/)
+
+  const scenarios = ['module-analysis', 'branch-analysis', 'coverage-analysis']
+  let scans = 0
+  ctx.skills.list = async () => { scans++; return [] }
+  for (const scenario of scenarios) {
+    const legacy = { flow:scenario, skills:[skill.key, 'deleted'], mcp:[id], required:[id],
+      labels:[{key:skill.key, label:skill.name}, {key:'deleted', label:'removed-skill'}, {key:id, label:'sshelper'}] }
+    for (const bindings of [undefined, [legacy]]) {
+      value.flowBindings = bindings
+      const warnings = []
+      const run = await prepareAnalysisExtensions(undefined, ctx, {scenario, onOmit:m=>warnings.push(m)})
+      assert.equal(scans, 0, scenario)
+      assert.deepEqual(warnings, [])
+      assert.deepEqual(run.selection, [id])
+      assert.deepEqual(run.required, bindings ? [id] : [])
+      assert.doesNotMatch(run.prompt, /技能目录|SKILL\.md|analysis-marker|removed-skill/)
+      assert.equal(analysisMcpServers(run, {http:true})[0].name, 'sshelper')
+    }
+  }
+  for (const scenario of scenarios) {
+    const restored = await prepareAnalysisExtensions([skill.id], ctx, {scenario})
+    assert.deepEqual(restored.selection, [skill.id])
+    assert.match(restored.prompt, /analysis-marker/)
+  }
+})
+
 test('updated directory packages are available immediately, restored runs retain their original fingerprints', async t => {
   const { root, value, ctx } = await fixture(t)
   value.analysisGrants = []

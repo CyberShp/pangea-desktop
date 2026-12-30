@@ -361,6 +361,7 @@ window.__ModuleLoader__.load({
       ['live-verification', '真机核验'],
       ['assistant', '讨论助手'],
     ]
+    const mcpOnlyFlows = new Set(['module-analysis','branch-analysis','coverage-analysis'])
     const bindingStyle = `
       [data-native-extensions=bindings] { padding:20px 24px; margin:0; min-width:0; max-width:none; background:white; border:1px solid var(--pangea-hairline); border-radius:16px; container:bindings / inline-size }
       [data-flow] { border-top:1px solid var(--pangea-hairline) }
@@ -407,9 +408,13 @@ window.__ModuleLoader__.load({
       type:'button', className:'ext-action', 'data-ext-action':action, ...props
     }, label)
     const flowKeys = value => value.skill !== undefined ? (value.skill ? [value.skill] : []) : [...value.skills, ...(value.mcp || [])]
-    const canUse = (entry, flow) => entry.key && (flow === 'coverage-query' ? entry.coverage :
+    const canUse = (entry, flow) => entry.key && (!mcpOnlyFlows.has(flow) || entry.kind === 'mcp') &&
+      (flow === 'coverage-query' ? entry.coverage :
       flow === 'live-verification' ? entry.live : flow === 'assistant' ? entry.assistant : entry.eligible)
-    function defaultChoice(flow, view) {
+    function flowChoice(flow, view) {
+      const saved = view.bindings[flow]
+      // Previous versions could save Skills here. Keep those keys out of validation and MCP updates.
+      if (saved) return mcpOnlyFlows.has(flow) ? {skills:[],mcp:saved.mcp,required:saved.required} : saved
       if (flow === 'coverage-query') return { skill:view.coverageDefault || '' }
       const keys = kind => view.entries.filter(e=>e.kind === kind && canUse(e, flow)).map(e=>e.key)
       const skills = keys('skill')
@@ -420,7 +425,7 @@ window.__ModuleLoader__.load({
     }
     function choiceSummary(flow, choice, label) {
       if (flow === 'coverage-query') return choice.skill ? label(choice.skill) : '未选择查询技能'
-      const parts = [choice.skills.length + ' 个 Skill']
+      const parts = mcpOnlyFlows.has(flow) ? [] : [choice.skills.length + ' 个 Skill']
       if (choice.mcp) {
         parts.push(choice.mcp.length + ' 个 MCP' + (choice.required?.length ? '（' + choice.required.length + ' 个必需）' : ''))
         if (choice.dts) parts.push('DTS · ' + label(choice.dts))
@@ -429,12 +434,11 @@ window.__ModuleLoader__.load({
       return parts.join('　')
     }
 
-    function FlowEditor({ flow, choice, custom, view, catalog, label, pending, error, save, close }) {
+    function FlowEditor({ flow, choice, custom, view, catalog, label, unavailable, pending, error, save, close }) {
       const [draft, setDraft] = useState(choice)
       const [search, setSearch] = useState('')
       const eligible = key => canUse(catalog.get(key) || {}, flow)
       const invalid = flowKeys(draft).some(key=>!eligible(key))
-      const unavailable = view.unavailable?.skill || (draft.mcp && view.unavailable?.mcp)
       const update = patch => setDraft({...draft, ...patch})
       const candidates = view.entries.filter(e=>canUse(e, flow))
       const servers = candidates.filter(e=>e.kind === 'mcp')
@@ -505,7 +509,8 @@ window.__ModuleLoader__.load({
             '单条和批量核验将从已选技能中按用例匹配。设备由任务指定。'),
             h('input',{type:'search',className:'ext-search',value:search,'aria-label':'筛选工具',placeholder:'搜索名称、来源或说明',
               onChange:e=>setSearch(e.target.value)}))),
-        flow !== 'coverage-query' && h('div',{className:'flow-fields'},list('skills','skill','Skills'), draft.mcp && list('mcp','mcp','MCP')),
+        flow !== 'coverage-query' && h('div',{className:'flow-fields'},
+          !mcpOnlyFlows.has(flow) && list('skills','skill','Skills'), draft.mcp && list('mcp','mcp','MCP')),
         flow === 'risk-analysis' && h('div',{className:'flow-fields'},roleSelect('dts','DTS 读单'),roleSelect('codehub','CodeHub 读取 MR 差异')),
         invalid && !unavailable && h('p',{className:'ext-warn'},'原绑定中有不可用的工具，请重新启用或调整选择。'),
         error && h('p',{role:'alert',className:'ext-error'},error),
@@ -573,8 +578,8 @@ window.__ModuleLoader__.load({
       }
       function row([flow, name]) {
         const custom = !!view.bindings[flow]
-        const choice = view.bindings[flow] || defaultChoice(flow,view)
-        const unavailable = view.unavailable?.skill || (choice.mcp && view.unavailable?.mcp)
+        const choice = flowChoice(flow,view)
+        const unavailable = (!mcpOnlyFlows.has(flow) && view.unavailable?.skill) || (choice.mcp && view.unavailable?.mcp)
         const invalid = flowKeys(choice).some(key=>!canUse(catalog.get(key) || {},flow))
         const warn = unavailable || invalid || (!custom && flow==='coverage-query' && !choice.skill)
         const status = unavailable ? '待刷新' : invalid ? '需调整' : warn ? '未配置' :
@@ -586,7 +591,7 @@ window.__ModuleLoader__.load({
             h('strong',null,name), h('span',{className:'ext-tile','data-warn':!!warn,'data-enabled':custom && !warn},status),
             info(unavailable ? '工具列表暂时不可用' : choiceSummary(flow,choice,label)),
             flowButton('edit',open?'收起':'配置',{'aria-label':(open?'收起':'配置')+name,'aria-expanded':open,disabled:pending,onClick:change})),
-          open && h(FlowEditor,{key:view.revision,flow,choice,custom,view,catalog,label,pending,error,close:change,
+          open && h(FlowEditor,{key:view.revision,flow,choice,custom,view,catalog,label,unavailable,pending,error,close:change,
             save:binding=>refresh({action:'bind-flow',flow,binding})}))
       }
       const manage = (page, name) => flowButton(page,name,{onClick:()=>service.openPage(scope,page),disabled:pending})
@@ -839,7 +844,7 @@ window.__ModuleLoader__.load({
           view.canRestorePackages && button('restore-packages','恢复已移除的外部目录注册',()=>refresh({action:'restore-packages'}))),
         !centralized && !skills && servers && view.ssh && h(SshPanel,{selection:view.ssh,pending,refresh,revision:view}),
         skills && ready ? card(bar(
-          title('已安装技能', '启用的单文件技能和已注册的目录包可供分析和真机核验按需使用。会话中输入 / 可调用单文件技能。'),
+          title('已安装技能', '启用的单文件技能和已注册的目录包可供风险分析和真机核验按需使用。会话中输入 / 可调用单文件技能。'),
           h('div', { className:'ext-skill-filter' },
             h('span', { role:'status' },needle ? matching.length+' / '+entries.length+' 项' : '共 '+entries.length+' 项'),
             h('input', { type:'search', className:'ext-search', 'aria-label':'搜索技能', placeholder:'搜索技能名称或说明',

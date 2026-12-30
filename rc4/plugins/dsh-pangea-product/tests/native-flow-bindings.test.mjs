@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { boot } from '../../../native/boot.mjs'
 import { browserCookie } from '../../../native/probe.mjs'
-import { ROUTE } from '../native-extensions.js'
+import { POLICY, ROUTE } from '../native-extensions.js'
 
 const companion = import.meta.resolve('dsh-pangea-companion')
 const { queryCoverageAsset, workbenchSnapshot } = await import(new URL('./workbench-api.js', companion))
@@ -107,9 +107,37 @@ try {
   assert.match(frozen.prompt,/DTS 读单使用 MCP "flowsmarker"/)
   assert.deepEqual(frozen.required,[service.id])
   for (const scenario of ['module-analysis','branch-analysis','coverage-analysis']) {
+    assert.deepEqual((await analysis(scenario)).selection,[service.id])
+    await bind(scenario,{...empty,skills:[knowledge.key]},400)
+    await bind(scenario,{mcp:[service.key],required:[service.key]})
+    assert.deepEqual((await analysis(scenario)).required,[service.id])
     await bind(scenario,empty)
     assert.deepEqual((await analysis(scenario)).selection,[])
   }
+  // Emulate a profile saved before the three workflows stopped accepting Skills.
+  const moduleFlow = 'module-analysis'
+  const profile = () => ctx.settings.describe().find(row => row.ns === POLICY)
+  const priorKeys = [knowledge.key, 'removed-skill']
+  const priorLabels = priorKeys.map(key => ({key,label:'legacy'}))
+  const flowBindings = profile().value.flowBindings.map(row => row.flow === moduleFlow
+    ? {...row,skills:priorKeys,labels:priorLabels} : row)
+  await ctx.settings.update(POLICY,{flowBindings},profile().revision)
+  const previous = await request()
+  assert.deepEqual(previous.bindings[moduleFlow],empty)
+  assert.equal(previous.labels['removed-skill'],undefined)
+  const stored = () => profile().value.flowBindings.find(row => row.flow === moduleFlow)
+  await bind(moduleFlow,{...empty,mcp:[service.key],required:[service.key]})
+  assert.deepEqual(stored().skills,priorKeys)
+  assert.deepEqual((await analysis(moduleFlow)).selection,[service.id])
+  const reset = await bind(moduleFlow,null)
+  assert.equal(reset.bindings[moduleFlow],undefined)
+  assert.deepEqual(stored().labels,priorLabels)
+  assert.deepEqual((await analysis(moduleFlow)).required,[])
+  assert.deepEqual((await analysis(moduleFlow)).selection,[service.id])
+  await bind(moduleFlow,empty)
+  assert.deepEqual((await analysis(moduleFlow)).selection,[])
+  assert.deepEqual(stored().skills,priorKeys)
+  console.log('MCP-only bindings reject new Skills and preserve dormant choices through edit and reset')
   await bind(risk,empty)
   const restored = await policy.prepareAnalysisExtensions(frozen.selection,{scenario:risk,roles:frozen.roles,required:frozen.required})
   assert.equal(policy.analysisMcpServers(restored)[0].name,peer)
