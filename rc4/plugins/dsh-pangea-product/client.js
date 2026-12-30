@@ -703,7 +703,7 @@ window.__ModuleLoader__.load({
           }
           if (['install','install-package','install-build','update'].includes(input?.action)) {
             setNotice(input.action === 'install-build' ? '技能已安装，请到「设置 → 流程绑定」配置「打桩自动构建」或「构建包获取」。' :
-              input.id || input.replacements?.length ? '更新完成，旧版本已备份。' : '安装完成，可在下方查看技能。')
+              input.id || input.replacements?.length ? '更新完成，旧版本已备份。' : '安装完成，可在下方查看技能。普通技能可以在「设置 → 流程绑定」选择 Agent 执行构建或取包。')
             setSelection(null)
             setQuery('')
             setConflicts(null)
@@ -839,7 +839,7 @@ window.__ModuleLoader__.load({
           info('完整技能包默认安装到个人目录。已有目录也可以直接放入下列位置，点击刷新注册。'),
           view.locations?.personal && info('个人目录 · ' + view.locations.personal),
           view.locations?.project && info('项目目录 · ' + view.locations.project + '/skills'),
-          view.locations?.build && info('构建或取包技能请选择含 SKILL.md、pangea.json 和 scripts 的目录或 ZIP，点击「安装为构建或取包技能」，再到「设置 → 流程绑定」配置。'),
+          view.locations?.build && info('普通技能用「安装技能」，再到「设置 → 流程绑定」选择外部 Agent 执行。含 SKILL.md、pangea.json 和 scripts 的构建协议包请用「安装为构建或取包技能」。'),
           view.locations?.build && info('构建与取包技能目录 · ' + view.locations.build),
           view.canRestorePackages && button('restore-packages','恢复已移除的外部目录注册',()=>refresh({action:'restore-packages'}))),
         !centralized && !skills && servers && view.ssh && h(SshPanel,{selection:view.ssh,pending,refresh,revision:view}),

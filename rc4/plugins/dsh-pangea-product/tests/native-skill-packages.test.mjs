@@ -45,7 +45,7 @@ try {
     dataRoot: process.env.PANGEA_DATA_ROOT, targets:[{target_key:'case',domain:'demo-query'}]
   })).prompt
   const selection = async () => (await host.ctx.pangeaAcpPolicy.prepareAnalysisExtensions()).selection
-  const buildProvider = async () => (await host.ctx.serial('pangea/build-providers')).find(row => row.name === 'company-build')
+  const buildProvider = async () => (await host.ctx.serial('pangea/build-providers')).find(row => row.kind === 'skill' && row.name === 'company-build')
   const buildBefore = await buildProvider()
   assert.ok(buildBefore)
   const [first] = (await request()).filter(r => r.name === 'native-package')

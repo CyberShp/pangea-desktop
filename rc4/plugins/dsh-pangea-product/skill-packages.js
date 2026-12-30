@@ -93,10 +93,12 @@ async function inspect(folder, signal) {
   let description
   try { description = header && parse(header,{maxAliasCount:0})?.description } catch { /* legacy body */ }
   versions.sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0)
+  const paths = versions.map(([path]) => path)
   return {
-    ...describeSkillFiles(basename(folder), raw, versions.map(([path]) => path)),
+    ...describeSkillFiles(basename(folder), raw, paths),
     description:typeof description === 'string' ? description : '',
     version:fingerprint([folder, raw, versions]),
+    sourceFiles:paths,
     ownership:fingerprint([info.dev, info.ino, info.birthtimeMs]),
   }
 }

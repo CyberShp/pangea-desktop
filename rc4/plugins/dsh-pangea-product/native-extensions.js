@@ -1,5 +1,6 @@
 import { bindCoverageSkillResolver, bindLiveSkillGrants } from 'dsh-pangea-companion/skill-library'
 import { ExtensionError, rootPath, skillRows, writeSkill } from './native-skills.js'
+import { agentProviderId } from './build-candidates.js'
 import z from '@deepseek-ai/schemastery'
 import { fingerprint } from './analysis-extensions.js'
 import { sshPatch, sshSelection } from './ssh-extension.js'
@@ -197,12 +198,15 @@ async function change(ctx, input, view, buildGuard) {
   }
   if (['install', 'update', 'enable', 'disable', 'install-package', 'install-build', 'restore-packages', 'delete'].includes(action)) {
     if (view === 'mcp' || unavailable.skill) throw new ExtensionError('请先重新读取技能列表。', 503)
-    const native = entries.find(s => s.kind === 'skill' && s.native && s.id && s.id === id)
-    if (buildGuard && native && (action === 'delete' || action === 'disable')) {
+    const skill = entries.find(s => s.kind === 'skill' && s.id && s.id === id)
+    if (buildGuard && skill && (action === 'delete' || action === 'disable')) {
       let bindings
       try { bindings = await buildGuard.refresh() }
       catch { throw new ExtensionError('暂时无法读取构建设置，请刷新后重试。', 503) }
-      const bound = bindings.filter(b => b.kind === 'skill' && b.provider === native.name)
+      const matches = bindings.filter(b => b.kind === 'skill' && b.provider === skill.name)
+      const agentId = matches.some(b => b.execution === 'agent') && await agentProviderId(skill, AbortSignal.timeout(5000))
+        .catch(() => undefined)
+      const bound = matches.filter(b => b.execution === 'agent' ? b.provider_id === agentId : skill.native)
       if (bound.length) {
         const flows = bound.map(b => b.fetch_only ? '构建包获取' : '打桩自动构建').join('、')
         throw new ExtensionError('此技能已绑定「' + flows + '」，请先在设置 → 流程绑定中解除绑定。', 409)

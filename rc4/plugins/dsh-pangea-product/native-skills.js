@@ -9,7 +9,7 @@ import { liveSkillKey } from 'dsh-pangea-companion/skill-library'
 import { fingerprint } from './analysis-extensions.js'
 import { changePackage, describeSkillFiles, installPackages, packageRows } from './skill-packages.js'
 import { ExtensionError } from './skill-import.js'
-import { buildDeclaration } from './build-skill.js'
+import { buildDeclaration, buildIssue } from './build-skill.js'
 
 export { ExtensionError }
 
@@ -42,7 +42,7 @@ async function readFile(path) {
   } finally { await file.close() }
 }
 
-export async function skillRows(ctx, skills, signal, dataRoot = process.env.PANGEA_DATA_ROOT) {
+export async function skillRows(ctx, skills, signal, dataRoot = process.env.PANGEA_DATA_ROOT, acceptFile) {
   const root = await rootPath()
   const entries = []
   for (const { name, description, path, provider, invocation } of skills) {
@@ -64,7 +64,7 @@ export async function skillRows(ctx, skills, signal, dataRoot = process.env.PANG
     } catch { /* file changed, unavailable or not a standalone file */ }
   }
   signal?.throwIfAborted()
-  for (const file of await readdir(root, { withFileTypes: true })) {
+  for (const file of acceptFile ? [] : await readdir(root, { withFileTypes: true })) {
     const name = file.name.replace(/\.md\.disabled$/, '')
     if (!file.isFile() || name === file.name || !valid(name)) continue
     const path = join(root, file.name)
@@ -72,7 +72,7 @@ export async function skillRows(ctx, skills, signal, dataRoot = process.env.PANG
     if (text !== undefined) entries.push({ kind: 'skill', name, id: fingerprint(['disabled', path, text]),
       path, bindingPath:activePath(root, name), enabled: false, managed: true, removable:true, ...singleFileWarnings(name, text) })
   }
-  await packageRows(entries, root, dataRoot, signal)
+  await packageRows(entries, root, dataRoot, signal, acceptFile)
   return entries
 }
 
@@ -149,8 +149,7 @@ export async function writeSkill(ctx, entries, input) {
         try {
           buildDeclaration(doc.name, files.get('pangea.json'), scripts)
         } catch (error) {
-          if (error.code === 'INVALID_BUILD_PARAMETERS') throw new ExtensionError('请核对 pangea.json 中的 parameters 构建参数声明。')
-          throw new ExtensionError('请核对技能名称、pangea.json 和 Python 脚本。独立取包技能需声明 scripts/fetch.py。可选的 platform.json 只能放在技能根目录或 scripts 目录中的一处。')
+          throw new ExtensionError(buildIssue(error))
         }
         if (doc.name !== name) throw new ExtensionError('技能名称不匹配。')
       },

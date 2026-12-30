@@ -1,7 +1,9 @@
 import { isDeepStrictEqual } from 'node:util'
 import { fingerprint, currentRows } from './analysis-extensions.js'
 import { mcpRows } from './native-extensions.js'
-import { buildErrors, buildFailure, buildSkills, executeSkill } from './build-skill.js'
+import { buildErrors, buildFailure, executeSkill } from './build-skill.js'
+import { buildCandidates } from './build-candidates.js'
+import { buildAgents, executeAgentSkill } from './build-agent.js'
 import { fetchArtifact, fetchGrant } from './build-fetch.js'
 
 const actions = new Set(['start', 'status', 'artifacts', 'cancel'])
@@ -62,17 +64,24 @@ function mcpProviders(ctx, rows) {
 
 async function providers(ctx, query) {
   const signal = AbortSignal.timeout(5000)
-  if (query?.fetch_provider !== undefined) {
-    const name = query.fetch_provider
-    if (!name || typeof name !== 'string') return []
-    const matches = await bounded(signal, () => buildSkills(ctx, signal, name)).catch(() => [])
-    return matches.map(item => item.descriptor).filter(row => row.fetch)
-  }
+  const name = query?.fetch_provider
+  if (name !== undefined && (typeof name !== 'string' || !name)) return []
+  const failure = (name, scope) => [{descriptor:{ kind:'issue', name, scope,
+    reason:signal.aborted ? '扫描超时，请刷新服务列表。' : '读取失败，请检查服务状态后刷新。' }}]
   const [skills, servers] = await Promise.all([
-    bounded(signal, () => buildSkills(ctx, signal)).catch(() => []),
-    bounded(signal, async () => mcpProviders(ctx, await mcpRows(ctx, signal))).catch(() => []),
+    bounded(signal, () => buildCandidates(ctx, signal, name)).catch(() => failure('Skills')),
+    name ? [] : bounded(signal, async () => mcpProviders(ctx, await mcpRows(ctx, signal)))
+      .catch(() => failure('MCP', 'build')),
   ])
-  return [...skills, ...servers].map(item => item.descriptor)
+  let agents
+  const rows = [...skills, ...servers].map(({descriptor}) => {
+    if (descriptor.execution !== 'agent') return descriptor
+    agents ??= buildAgents(ctx)
+    if (!agents.length) return { kind:'issue', name:descriptor.name,
+      reason:'普通 Skill 需要外部 Agent。请在设置中检测可用 Agent，再刷新服务列表。' }
+    return { ...descriptor, agents }
+  })
+  return name ? rows.filter(row => row.fetch) : rows
 }
 
 async function invoke(ctx, guard, request, signal) {
@@ -85,6 +94,7 @@ async function invoke(ctx, guard, request, signal) {
     const rows = await bounded(signal, guard.refresh)
     if (!rows.length) throw buildFailure('BUILD_NOT_BOUND')
     const match = rows.find(row => !row.fetch_only && row.provider_id === provider_id && row.tools[action] === tool &&
+      row.execution === request.execution && row.agent_provider === request.agent_provider &&
       isDeepStrictEqual(row.main_package, main_package))
     if (!match || (agentStart && match.allow_agent !== true)) throw buildFailure('BUILD_BINDING_MISMATCH')
     return match
@@ -94,9 +104,16 @@ async function invoke(ctx, guard, request, signal) {
     descriptor.kind === binding.kind && descriptor.tools.includes(tool)
   let result
   if (binding.kind === 'skill') {
-    const bundle = (await bounded(signal, () => buildSkills(ctx, signal, binding.provider))).find(matches)
-    if (!bundle || tool !== action || (agentStart && !bundle.modelInvocable)) throw buildFailure('BUILD_BINDING_MISMATCH')
-    result = await executeSkill(bundle, action, payload, signal, authorize, { main_package: binding.main_package })
+    const bundle = (await bounded(signal, () => buildCandidates(ctx, signal, binding.provider))).find(matches)
+    if (!bundle || tool !== action || (agentStart && !bundle.descriptor.modelInvocable)) throw buildFailure('BUILD_BINDING_MISMATCH')
+    if (bundle.descriptor.execution !== binding.execution) throw buildFailure('BUILD_BINDING_MISMATCH')
+    if (binding.execution === 'agent') {
+      if (main_package || Object.hasOwn(input, 'parameters') || Object.hasOwn(input, 'build_variant'))
+        throw buildFailure('INVALID_BUILD_PARAMETERS')
+      result = await executeAgentSkill(ctx, bundle, binding, action, JSON.parse(payload), signal, authorize)
+    } else {
+      result = await executeSkill(bundle, action, payload, signal, authorize, { main_package: binding.main_package })
+    }
   } else {
     check(!main_package)
     const args = JSON.parse(payload)
@@ -180,9 +197,16 @@ export function installBuildProviders(ctx) {
     finally { transfers.delete(controller) }
   })
   ctx.on('pangea/build-invoke', async request => {
-    const signal = AbortSignal.any([AbortSignal.timeout(30000), ...(request?.signal ? [request.signal] : [])])
+    const agent = request?.execution === 'agent'
+    const revoked = new AbortController()
+    if (agent) transfers.set(revoked, rows => rows.some(row => !row.fetch_only && row.execution === 'agent' &&
+      row.provider_id === request.provider_id && row.agent_provider === request.agent_provider &&
+      row.tools[request.action] === request.tool && (!request.agent || request.action !== 'start' || row.allow_agent)))
+    const signal = AbortSignal.any([AbortSignal.timeout(agent ? 120000 : 30000), revoked.signal,
+      ...(request?.signal ? [request.signal] : [])])
     try { return await invoke(ctx, guard, request, signal) }
     catch (error) {
+      if (revoked.signal.aborted) throw buildFailure('BUILD_BINDING_MISMATCH')
       // Reconstruct fixed errors here. Never pass through an SDK error,
       // subprocess stderr, URL or other arbitrary diagnostic.
       if (signal.reason?.name === 'TimeoutError' || error?.name === 'TimeoutError' || error?.code === 'MCP_TIMEOUT')
@@ -190,8 +214,9 @@ export function installBuildProviders(ctx) {
       // DSH wraps MCP isError replies in an exception with the text as message.
       const code = error?.code === 'MCP_TOOL_ERROR' ? error.message : error?.code
       if (typeof code === 'string' && Object.hasOwn(buildErrors, code)) throw buildFailure(code)
+      if (agent) throw buildFailure('BUILD_AGENT_FAILED')
       throw new Error('构建接入未返回有效回执，请核对配置及平台状态。')
-    }
+    } finally { transfers.delete(revoked) }
   })
   // Native model calls pass through DSH dispatch. Only the trusted host
   // bridge above can call a reserved definition directly after authorization.

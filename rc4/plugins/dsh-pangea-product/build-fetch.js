@@ -3,7 +3,9 @@
 import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { buildSkills, executeSkill, fetchErrors } from './build-skill.js'
+import { buildCandidates } from './build-candidates.js'
+import { executeAgentSkill } from './build-agent.js'
+import { executeSkill, fetchErrors } from './build-skill.js'
 
 const ids = ['build_id','request_id','job_id','package_id','artifact_ref']
 const identity = [...ids, 'package_sha256']
@@ -34,8 +36,9 @@ async function part(target) {
 // A dedicated transfer grant never authorizes a build or inherits its rules.
 export function fetchGrant(request) {
   const { provider_id, build_provider_id, main_package } = request || {}
+  const matches = b => b.execution === request?.execution && b.agent_provider === request?.agent_provider
   if (build_provider_id === undefined) {
-    return rows => rows.find(b => b.kind === 'skill' && b.provider_id === provider_id &&
+    return rows => rows.find(b => b.kind === 'skill' && matches(b) && b.provider_id === provider_id &&
       !b.fetch_disabled && !b.fetch_only && b.tools.start === 'start' &&
       b.tools.status === 'status' && b.tools.artifacts === 'artifacts' &&
       isDeepStrictEqual(b.main_package, main_package))
@@ -46,8 +49,9 @@ export function fetchGrant(request) {
     const build = rows.find(b => !b.fetch_only && b.fetch_disabled && b.provider_id === build_provider_id)
     if (!build) return
     original ??= build
-    if (!isDeepStrictEqual(original.tools, build.tools) || !isDeepStrictEqual(original.main_package, build.main_package)) return
-    return rows.find(b => b.kind === 'skill' && b.fetch_only && b.fetch && !b.fetch_disabled &&
+    if (original.execution !== build.execution || original.agent_provider !== build.agent_provider ||
+        !isDeepStrictEqual(original.tools, build.tools) || !isDeepStrictEqual(original.main_package, build.main_package)) return
+    return rows.find(b => b.kind === 'skill' && matches(b) && b.fetch_only && b.fetch && !b.fetch_disabled &&
       b.build_provider_id === build_provider_id && b.provider_id === provider_id)
   }
 }
@@ -74,22 +78,27 @@ export async function fetchArtifact(ctx, guard, request, revoked, grant = fetchG
   try {
     const binding = await authorize()
     const name = binding.provider
-    const bundle = (await buildSkills(ctx, signal, name)).find(({descriptor}) =>
+    const bundle = (await buildCandidates(ctx, signal, name)).find(({descriptor}) =>
       descriptor.id === provider_id && descriptor.name === name && descriptor.fetch === true &&
       (!descriptor.fetch_only || binding.fetch_only))
-    if (!bundle) throw failure('FETCH_BINDING')
+    if (!bundle || bundle.descriptor.execution !== binding.execution) throw failure('FETCH_BINDING')
     let before
     const prepare = async () => {
       await authorize()
       stage = 'FETCH_TARGET'
-      before = await part(target)
-      if (before.size !== frozen.offset) throw failure('FETCH_TARGET')
+      const info = await part(target)
+      if (info.size !== frozen.offset || (before && (before.dev !== info.dev || before.ino !== info.ino)))
+        throw failure('FETCH_TARGET')
+      before = info
       stage = 'FETCH_FAILED'
     }
     // Wait for the process to close on abort before allowing a retry on the
     // same file. A Promise.race here would leave the previous writer alive.
-    const reply = await executeSkill(bundle, 'fetch', JSON.stringify(frozen), signal, prepare,
-      { target, main_package: binding.fetch_only ? undefined : binding.main_package })
+    const reply = binding.execution === 'agent'
+      ? await executeAgentSkill(ctx, bundle, binding, 'fetch', frozen, signal,
+          beforePrompt => !before || beforePrompt ? prepare() : authorize(), target)
+      : await executeSkill(bundle, 'fetch', JSON.stringify(frozen), signal, prepare,
+          { target, main_package: binding.fetch_only ? undefined : binding.main_package })
     stage = 'FETCH_BINDING'
     await authorize()
     stage = 'FETCH_TARGET'
@@ -117,7 +126,7 @@ export async function fetchArtifact(ctx, guard, request, revoked, grant = fetchG
     if (deadline.aborted || caller?.reason?.name === 'TimeoutError' || error?.name === 'TimeoutError') throw failure('FETCH_TIMEOUT')
     if (caller?.aborted) throw failure('FETCH_ABORTED')
     // Only explicitly recognized adapter diagnostics may cross this boundary.
-    if (error?.code === 'INVALID_STATE_DIR' || error?.code === 'BUILD_BINDING_MISMATCH' ||
+    if (error?.code === 'BUILD_AGENT_UNAVAILABLE' || error?.code === 'INVALID_STATE_DIR' || error?.code === 'BUILD_BINDING_MISMATCH' ||
         (stage === 'FETCH_FAILED' && Object.hasOwn(fetchErrors, error?.code))) throw failure(error.code)
     throw failure(stage)
   }
