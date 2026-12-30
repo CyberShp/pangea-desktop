@@ -13,6 +13,10 @@ test('Windows deployment settings reach the workbench only, without changing its
     PANGEA_CASE_SEMANTIC_MODEL: 'local-model',
     PANGEA_CASE_SEMANTIC_CACHE: join(base, 'cache'),
     PANGEA_LOCAL_SKILLS_ROOT: join(base, 'skills'),
+    PANGEA_TEAM_KNOWLEDGE_DIR: join(base, 'guides'),
+    PANGEA_TEAM_KNOWLEDGE_ID: 'fixture-team',
+  }
+  const retired = {
     PANGEA_VERIFY_KNOWLEDGE_PACK: join(base, 'pack'),
     PANGEA_VERIFY_OFFICIAL_KNOWLEDGE_PACK: join(base, 'official'),
   }
@@ -22,7 +26,7 @@ test('Windows deployment settings reach the workbench only, without changing its
     Object.assign(process.env, initial)
     rmSync(base, {recursive: true, force: true})
   })
-  Object.assign(process.env, keys, {PANGEA_RC4_INSTANCE_ROOT: resolve(base, 'instances'),
+  Object.assign(process.env, keys, retired, {PANGEA_RC4_INSTANCE_ROOT: resolve(base, 'instances'),
     PANGEA_KNOWLEDGE_HOME: base, PANGEA_CASE_SEMANTIC_TOKEN: 'private'})
   const product = isolatedEnvironment('main', true)
   const other = isolatedEnvironment('test')
@@ -32,6 +36,12 @@ test('Windows deployment settings reach the workbench only, without changing its
     assert.equal(product[key], value)
     assert.equal(other[key], undefined)
   }
+  for (const key of Object.keys(retired)) {
+    assert.ok(!launcher.includes('"' + key + '"'), key)
+    assert.equal(product[key], undefined)
+    assert.equal(other[key], undefined)
+  }
+  assert.equal(existsSync(keys.PANGEA_TEAM_KNOWLEDGE_DIR), false)
   assert.equal(existsSync(keys.PANGEA_LOCAL_SKILLS_ROOT), false)
   assert.equal(product.PANGEA_CASE_SEMANTIC_TOKEN, undefined)
   assert.equal(product.HOME, join(base, 'instances', 'main'))

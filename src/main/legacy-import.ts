@@ -163,28 +163,24 @@ async function readTasks(roots: Roots, home: string, runs: Set<string>, aliases:
 const remote = (url: string) => /^(?:https?:\/\/[^/@\s]+\/|ssh:\/\/(?:[\w.-]+@)?[^/@\s]+\/|(?:[\w.-]+@)?[\w.-]+:(?!:|\/\/))[^?#\s\\]+$/i.test(url)
 async function settings(roots: Roots, aliases: Mapping) {
   const result: Record<string, Json> = Object.create(null)
-  const config = join(roots.data, '.pangea')
-  const folder = join(config, 'repository-settings')
-  for (const name of [...(await children(folder)).filter(n => n.endsWith('.json')).map(n => join('repository-settings', n)), 'verify-settings.json']) {
-    const input = await json(join(config, name))
+  const folder = join(roots.data, '.pangea', 'repository-settings')
+  for (const name of await children(folder)) {
+    if (!name.endsWith('.json')) continue
+    const input = await json(join(folder, name))
     if (!input) continue
     const next: Json = {}
-    for (const key of ['personal_branch', 'sync_branch', 'remote', 'remote_branch', 'base_ref', 'official_git_branch']) {
+    for (const key of ['personal_branch', 'sync_branch', 'remote', 'remote_branch', 'base_ref']) {
       if (typeof input[key] === 'string') next[key] = input[key]
     }
     if (typeof input.auto_sync === 'boolean') next.auto_sync = input.auto_sync
-    for (const key of ['pipeline_url', 'official_git_url']) {
-      const url = input[key]
-      if (typeof url === 'string' && remote(url) && (key !== 'pipeline_url' || /^https?:\/\//.test(url))) next[key] = url
-    }
-    for (const key of ['git_path', 'knowledge_pack_dir', 'official_knowledge_pack_dir']) {
-      if (typeof input[key] === 'string') next[key] = mapped(input[key], aliases)
-    }
+    const url = input.pipeline_url
+    if (typeof url === 'string' && remote(url) && /^https?:\/\//.test(url)) next.pipeline_url = url
+    if (typeof input.git_path === 'string') next.git_path = mapped(input.git_path, aliases)
     // An unavailable external checkout must not redirect publication to the analysis clone.
     if (input.git_path && !next.git_path) {
       for (const key of ['personal_branch', 'remote', 'remote_branch', 'base_ref']) delete next[key]
     }
-    if (Object.values(next).some(v => v !== undefined)) result[name] = next
+    if (Object.values(next).some(v => v !== undefined)) result[join('repository-settings', name)] = next
   }
   return result
 }
@@ -337,8 +333,8 @@ async function stageData(p: Plan, payload: string) {
   await fs.mkdir(data, { recursive: true })
   // Only user data, never the old .agents template, DSH profile, device
   // credentials, connector policies, update packages or job/lock state.
-  for (const folder of ['repositories', 'runs', 'assets', 'coverage', 'inbox', 'methodologies', 'knowledge-pack',
-    'official-knowledge-pack', '.pangea/skill-runs', '.pangea/case-reviews', '.pangea/live-verification',
+  for (const folder of ['repositories', 'runs', 'assets', 'coverage', 'inbox', 'methodologies',
+    '.pangea/skill-runs', '.pangea/case-reviews', '.pangea/live-verification',
     '.pangea/live-skill-library', '.pangea/linked-repositories']) {
     const source = join(p.roots.data, folder)
     if (await checked(source)) await copyTree(source, join(data, folder), p.aliases, folder)

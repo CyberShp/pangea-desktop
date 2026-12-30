@@ -51,7 +51,7 @@
 
 - 通过工作台选择本机源码、覆盖率文件、DTS 或精准学习材料。精准学习只使用所选工程、工程内脚本和明确选择的拓扑。原脚本的执行仍单独确认。
 - 个人技能包默认放在实例的 `local-skills`。已有目录可用 `PANGEA_LOCAL_SKILLS_ROOT` 指向绝对路径。覆盖率查询需要完整的 `coverage-query` 包，单个 Markdown 文件仅提供参考资料。
-- 真机核验优先使用工作台保存的个人、官方知识包目录。清空后分别使用 `PANGEA_VERIFY_KNOWLEDGE_PACK` 和 `PANGEA_VERIFY_OFFICIAL_KNOWLEDGE_PACK`，未指定时沿用默认目录。官方同步复用项目 Git 的登录环境，仅允许快进更新。
+- 在“设置 → 团队知识库”配置 CodeHub 知识源。普通用例核验可以自动匹配适用的已发布指南，也可在核验条件中手动选择。核验记录会显示本次绑定的指南及版本。
 - 基础用例解析始终可用。需要语义预读时，由部署人员配置 `PANGEA_CASE_SEMANTIC_CLI` 的可执行文件绝对路径、`PANGEA_CASE_SEMANTIC_MODEL` 和已有的 `PANGEA_LIVE_READ_GRANTS` 业务域授权。可选的 `PANGEA_CASE_SEMANTIC_CACHE` 使用绝对路径。解析器不自动授权设备操作。
 - 变更上述环境设置后重开应用。外部构建链接只在点击后交给系统浏览器，支持不含账号密码的 HTTP 和 HTTPS 地址。
 

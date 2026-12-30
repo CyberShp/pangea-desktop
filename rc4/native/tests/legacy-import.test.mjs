@@ -54,9 +54,13 @@ async function fixture(t, layout = '5.0.1') {
   await put(join(data, '.pangea', 'repository-settings', '驱动 + TCP.json'), {
     personal_branch: 'paul', auto_sync: false, password: 'secret', command: 'reject',
     pipeline_url: 'https://user:secret@private.example/job',
+    official_git_url: 'https://example.test/book', official_git_branch: 'retired',
+    knowledge_pack_dir: (moved ? win32.join : join)(data_root, 'knowledge-pack'),
     git_path: (moved ? win32.join : join)(data_root, 'repositories', '驱动 + TCP'),
   })
   await put(join(data, '.pangea', 'verify-settings.json'), { official_git_url: 'https://example.test/book', api_key: 'private' })
+  await put(join(data, 'knowledge-pack', 'catalog.json'), {})
+  await put(join(data, 'official-knowledge-pack', 'catalog.json'), {})
   await put(join(data, 'skills', 'project', 'SKILL.md'))
   await put(join(instance, 'local-skills', 'personal', 'SKILL.md'))
   await put(join(instance, 'local-skills', 'personal', 'scripts', 'run.py'))
@@ -80,7 +84,7 @@ for (const layout of ['3.0.41', '3.0.42', '5.0.0', '5.0.1']) {
     const preview = await f.preview()
     assert.equal(preview.layout.split(' ')[0], layout.startsWith('5.') ? '5.x' : layout)
     assert.deepEqual([preview.repositories, preview.tasks, preview.reports, preview.skills, preview.settings, preview.paused],
-      [1, 2, 1, layout === '3.0.41' ? 2 : 3, 2, 1])
+      [1, 2, 1, layout === '3.0.41' ? 2 : 3, 1, 1])
     assert.deepEqual(await fs.readdir(f.home), before)
     assert.equal((await previewLegacyImport(f.data, f.home, f.roaming)).revision, preview.revision)
     assert.deepEqual(await importLegacyData(preview, f.home), { alreadyImported: false })
@@ -104,7 +108,11 @@ for (const layout of ['3.0.41', '3.0.42', '5.0.0', '5.0.1']) {
     assert.equal(await get(join(checkout, 'driver.c')), 'return 0;')
     assert.deepEqual(await load(join(f.out, '.pangea/repository-settings/驱动 + TCP.json')),
       { personal_branch: 'paul', git_path: checkout, auto_sync: false })
-    assert.deepEqual(await load(join(f.out, '.pangea/verify-settings.json')), { official_git_url: 'https://example.test/book' })
+    await absent(join(f.out, '.pangea/verify-settings.json'))
+    for (const name of ['knowledge-pack', 'official-knowledge-pack']) {
+      await absent(join(f.out, name))
+      assert.deepEqual(await load(join(f.data, name, 'catalog.json')), {})
+    }
     assert.equal(await get(join(f.home, 'work/.agents/pangea/dsh.md')), 'current template')
     assert.equal(await get(join(f.home, 'local-skills/personal/SKILL.md')), 'fixture')
     for (const file of ['local-skills/personal/scripts', 'dsh/credentials.json', 'dsh/dsh-pangea-companion/acp-runtime-v1.json',

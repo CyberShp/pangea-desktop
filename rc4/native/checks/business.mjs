@@ -1,6 +1,7 @@
 // Real rc.5 Host, local HTTP, native sessions and Jobs, isolated Python Graph.
 // Only the ACP peer is deterministic. No external model, device or credentials.
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { join } from 'node:path'
@@ -63,7 +64,7 @@ try {
   const work = (body,query,expected) => request('companion/workbench',body,query,expected)
   const home = () => work(null,{view:'home'})
   if (phase === 'native') {
-    await exerciseNativeAgent(ctx,request)
+    await exerciseNativeAgent(ctx)
   } else {
     await exerciseAcp()
   }
@@ -253,7 +254,7 @@ if (phase==='restart') {
 
 // Verify the registered native tools and real subagent controller independently
 // of the external ACP transport. This adapter has no network implementation.
-async function exerciseNativeAgent(ctx,request) {
+async function exerciseNativeAgent(ctx) {
   const { LlmAdapter } = await import('@deepseek-ai/dsh-llm')
   const route = {provider:'pangea-in-memory-test',model:'offline'}
   const agentEvents = []
@@ -310,13 +311,17 @@ async function exerciseNativeAgent(ctx,request) {
   const {sessionId} = await ctx.sessionController.create({cwd})
   await ctx.sessionController.selectModel({sessionId,...route})
   const parent = ctx.agents.get(sessionId)
-  const post = (action,extra={}) => request('companion/live-verification',{
-    cwd,data_root:env.PANGEA_DATA_ROOT,action,session_id:sessionId,...extra,
-  })
-  await post('trainer-prompt',{text:'离线问答'})
+  await ctx.sessionController.prompt({sessionId,mode:'queue',requestId:randomUUID(),
+    content:[{type:'text',text:'离线问答'}]},AbortSignal.timeout(12000))
   await parent.whenIdle()
-  const history = await post('trainer-history')
-  assert.deepEqual(history.messages.map(item=>item.text),['离线问答','本地受控回复'])
+  const history = await ctx.sessionController.page({address:{kind:'session',sessionId},maxMessages:12},AbortSignal.timeout(12000))
+  const messages = history.records.flatMap(({event}) => {
+    if (event.type === 'user/message' && event.data.source.kind === 'user') return [event.data.content]
+    if (event.type === 'assistant/message') return [event.data.message.content]
+    return []
+  })
+  assert.deepEqual(messages.map(parts=>parts.filter(part=>part.type==='text').map(part=>part.text).join('')),
+    ['离线问答','本地受控回复'])
   ctx.on('subagent/start',info=>{agentEvents.push({kind:'start',...info})})
   ctx.on('subagent/end',info=>{
     agentEvents.push({kind:'end',...info})
