@@ -150,13 +150,13 @@ export async function writeSkill(ctx, entries, input) {
           buildDeclaration(doc.name, files.get('pangea.json'), scripts)
         } catch (error) {
           if (error.code === 'INVALID_BUILD_PARAMETERS') throw new ExtensionError('请核对 pangea.json 中的 parameters 构建参数声明。')
-          throw new ExtensionError('请核对构建技能名称、pangea.json、Python 脚本和可选的 platform.json。平台配置只能放在技能根目录或 scripts 目录中的一处。')
+          throw new ExtensionError('请核对技能名称、pangea.json 和 Python 脚本。独立取包技能需声明 scripts/fetch.py。可选的 platform.json 只能放在技能根目录或 scripts 目录中的一处。')
         }
-        if (doc.name !== name) throw new ExtensionError('构建技能名称不匹配。')
+        if (doc.name !== name) throw new ExtensionError('技能名称不匹配。')
       },
       async confirm(name, dest) {
         if (!await waitForSkill(ctx, name, join(dest, 'SKILL.md'), true)) {
-          throw new ExtensionError('工作台未识别新构建技能，已撤销本次安装，请检查技能声明。',409)
+          throw new ExtensionError('工作台未识别新技能，已撤销本次安装，请检查技能声明。',409)
         }
       },
     })

@@ -40,11 +40,11 @@ async function fixture(t) {
   const skill = { name:'company-build', path, provider:'pangea-native', invocation:{userInvocable:true},
     content:(await readFile(path,'utf8')).trimEnd() }
   const handlers = new Map()
-  let binding
+  let binding, grants
   const ctx = {
     on:(name,fn)=>handlers.set(name,fn), effect:fn=>fn(), agents:{list:()=>[]},
     skills:{list:async()=>[skill],get:async()=>skill},
-    serial:async name=>{ assert.equal(name,'pangea/build-guard'); return binding ? [binding] : [] },
+    serial:async name=>{ assert.equal(name,'pangea/build-guard'); return grants ?? (binding ? [binding] : []) },
   }
   installBuildProviders(ctx)
   const discover = () => buildSkills(ctx,AbortSignal.timeout(2000))
@@ -60,8 +60,92 @@ async function fixture(t) {
   }
   const run = opts=>handlers.get('pangea/build-fetch')({provider_id:binding.provider_id,input,target,...opts})
   const invoke = opts=>handlers.get('pangea/build-invoke')({provider_id:binding.provider_id,action:'start',tool:'start',input:{},...opts})
-  return {home, dir, target, run, invoke, discover, bind, script, revoke:()=>handlers.get('pangea/build-guard-changed')([])}
+  const change = rows => { grants = rows; handlers.get('pangea/build-guard-changed')(rows) }
+  const lookup = name => handlers.get('pangea/build-providers')({fetch_provider:name})
+  return {home, dir, target, run, invoke, discover, bind, script, lookup, change, skills:ctx.skills, revoke:()=>change([])}
 }
+
+const source = {kind:'mcp', provider_id:'b'.repeat(64), provider:'platform', fetch_disabled:true,
+  tools:{start:'launch',status:'poll',artifacts:'list'}}
+const transport = skill => ({kind:'skill', provider_id:skill.id, provider:skill.name, tools:{},
+  fetch_only:true, fetch:true, build_provider_id:source.provider_id})
+
+test('standalone fetch adapter executes only the frozen transfer for its bound build service',async t=>{
+  const {bind,dir,script,lookup,change,skills,run,invoke,target} = await fixture(t)
+  const first = await bind(`assert data['artifact_ref'] == 'archived'
+with target.open('ab') as f: f.write(b'def')
+print(json.dumps({"total_bytes":6}))`)
+  const manifest = {name:first.name,version:'1.0.0',protocol:'pangea-build-v1',capability:'fetch',
+    actions:{fetch:'scripts/fetch.py'}}
+  const write = value=>writeFile(join(dir,'pangea.json'),JSON.stringify(value))
+  let listed = false
+  skills.list = async()=>{ listed = true; return [] }
+  for (const invalid of [
+    {actions:{}}, {actions:{fetch:'scripts/start.py'}}, {actions:{...manifest.actions,start:'scripts/start.py'}},
+    {capability:'build'}, {parameters:[{key:'name',type:'text',label:'名称'}]},
+  ]) {
+    await write({...manifest,...invalid})
+    assert.deepEqual(await lookup(first.name),[])
+  }
+  await write(manifest)
+  const [skill] = await lookup(first.name)
+  assert.equal(skill.fetch,true)
+  assert.equal(skill.fetch_only,true)
+  assert.deepEqual(skill.tools,[])
+  assert.equal(listed,false)
+  assert.deepEqual(await lookup('absent'),[])
+  const params = {provider_id:skill.id,build_provider_id:source.provider_id}
+  const grant = transport(skill)
+  change([source,grant])
+  await assert.rejects(invoke({provider_id:skill.id}),{code:'BUILD_BINDING_MISMATCH'})
+  for (const opts of [{build_provider_id:undefined},{build_provider_id:''},{build_provider_id:'c'.repeat(64)},
+    {provider_id:first.id},{main_package:{variant:'debug'}}])
+    await assert.rejects(run({...params,...opts}),{code:'FETCH_BINDING'})
+  change([grant])
+  await assert.rejects(run(params),{code:'FETCH_BINDING'})
+  change([source,grant])
+  assert.deepEqual(await run(params),{...identity,bytes_written:6,total_bytes:6,complete:true})
+  assert.equal(await readFile(target,'utf8'),'abcdef')
+  await writeFile(script,'print("{}")')
+  await assert.rejects(run(params),{code:'FETCH_BINDING'})
+  await rm(script)
+  assert.deepEqual(await lookup(first.name),[])
+})
+
+test('manual mode revokes transfers even with the same Skill and preserves direct build actions',async t=>{
+  const {dir,bind,change,invoke,run} = await fixture(t)
+  await writeFile(join(dir,'scripts/start.py'),'print("{}")')
+  const skill = await bind('print(json.dumps({"complete":True}))')
+  const build = {kind:'skill',provider_id:skill.id,provider:skill.name,fetch:true,fetch_disabled:true,
+    tools:Object.fromEntries(skill.tools.map(action=>[action,action]))}
+  const opts = {build_provider_id:build.provider_id}
+  change([build,{...transport(skill),...opts}])
+  assert.equal((await run(opts)).complete,true)
+  await assert.rejects(run(),{code:'FETCH_BINDING'})
+  change([build])
+  await assert.rejects(run(opts),{code:'FETCH_BINDING'})
+  await assert.rejects(run(),{code:'FETCH_BINDING'})
+  assert.deepEqual(await invoke(),{})
+  change([{...build,fetch_disabled:false}])
+  await assert.rejects(run(opts),{code:'FETCH_BINDING'})
+  assert.equal((await run()).complete,true)
+})
+
+test('changing the source tools or disabling dedicated downloads stops a running transfer',async t=>{
+  const {bind,run,change,target} = await fixture(t)
+  for (const mode of ['tools','manual']) {
+    const skill = await bind(`import time
+with target.open('ab') as f: f.write(b'x')
+time.sleep(30)`)
+    const grant = transport(skill)
+    change([source,grant])
+    const done = assert.rejects(run({build_provider_id:source.provider_id}),{code:'FETCH_BINDING'})
+    for (let i=0; i<150 && (await readFile(target)).length===3; i++) await sleep(20)
+    change(mode==='tools' ? [{...source,tools:{...source.tools,artifacts:'other'}},grant] : [source])
+    await done
+    assert.equal(await readFile(target,'utf8'),'abcx')
+  }
+})
 
 test('build and transfer adapters forward only exact fixed codes, including retries and both range spellings', async t=>{
   const {dir,invoke,run,bind} = await fixture(t)

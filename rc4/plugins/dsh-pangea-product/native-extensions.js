@@ -202,8 +202,10 @@ async function change(ctx, input, view, buildGuard) {
       let bindings
       try { bindings = await buildGuard.refresh() }
       catch { throw new ExtensionError('暂时无法读取构建设置，请刷新后重试。', 503) }
-      if (bindings.some(b => b.kind === 'skill' && b.provider === native.name)) {
-        throw new ExtensionError('此技能已绑定自动化构建，请先在设置 → 流程绑定中解除绑定。', 409)
+      const bound = bindings.filter(b => b.kind === 'skill' && b.provider === native.name)
+      if (bound.length) {
+        const flows = bound.map(b => b.fetch_only ? '构建包获取' : '打桩自动构建').join('、')
+        throw new ExtensionError('此技能已绑定「' + flows + '」，请先在设置 → 流程绑定中解除绑定。', 409)
       }
     }
     await writeSkill(ctx, entries, input)

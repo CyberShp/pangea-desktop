@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { fingerprint, currentRows } from './analysis-extensions.js'
 import { mcpRows } from './native-extensions.js'
 import { buildErrors, buildFailure, buildSkills, executeSkill } from './build-skill.js'
-import { fetchArtifact } from './build-fetch.js'
+import { fetchArtifact, fetchGrant } from './build-fetch.js'
 
 const actions = new Set(['start', 'status', 'artifacts', 'cancel'])
 const object = value => value && typeof value === 'object' && !Array.isArray(value)
@@ -60,8 +60,14 @@ function mcpProviders(ctx, rows) {
   return result
 }
 
-async function providers(ctx) {
+async function providers(ctx, query) {
   const signal = AbortSignal.timeout(5000)
+  if (query?.fetch_provider !== undefined) {
+    const name = query.fetch_provider
+    if (!name || typeof name !== 'string') return []
+    const matches = await bounded(signal, () => buildSkills(ctx, signal, name)).catch(() => [])
+    return matches.map(item => item.descriptor).filter(row => row.fetch)
+  }
   const [skills, servers] = await Promise.all([
     bounded(signal, () => buildSkills(ctx, signal)).catch(() => []),
     bounded(signal, async () => mcpProviders(ctx, await mcpRows(ctx, signal))).catch(() => []),
@@ -78,7 +84,7 @@ async function invoke(ctx, guard, request, signal) {
   const authorize = async () => {
     const rows = await bounded(signal, guard.refresh)
     if (!rows.length) throw buildFailure('BUILD_NOT_BOUND')
-    const match = rows.find(row => row.provider_id === provider_id && row.tools[action] === tool &&
+    const match = rows.find(row => !row.fetch_only && row.provider_id === provider_id && row.tools[action] === tool &&
       isDeepStrictEqual(row.main_package, main_package))
     if (!match || (agentStart && match.allow_agent !== true)) throw buildFailure('BUILD_BINDING_MISMATCH')
     return match
@@ -131,10 +137,7 @@ export function installBuildProviders(ctx) {
       typeof row.provider === 'string' && object(row.tools)))
     bindings = structuredClone(rows)
     epoch++
-    for (const [controller, current] of transfers) {
-      if (!bindings.some(b => b.kind === 'skill' && b.provider_id === current.provider_id &&
-          isDeepStrictEqual(b.main_package, current.main_package))) controller.abort()
-    }
+    for (const [controller, grant] of transfers) if (!grant(bindings)) controller.abort()
     const names = new Set(rows.filter(row => row.kind === 'mcp').flatMap(row =>
       Object.values(row.tools).map(tool => 'mcp__' + row.provider + '__' + tool)))
     if (names.size === denied.size && [...names].every(name => denied.has(name))) return
@@ -168,11 +171,12 @@ export function installBuildProviders(ctx) {
     for (const agent of masks.keys()) release(agent)
   })
   ctx.on('pangea/build-guard-changed', set)
-  ctx.on('pangea/build-providers', () => providers(ctx))
+  ctx.on('pangea/build-providers', query => providers(ctx, query))
   ctx.on('pangea/build-fetch', async request => {
     const controller = new AbortController()
-    transfers.set(controller, { provider_id: request?.provider_id, main_package: request?.main_package })
-    try { return await fetchArtifact(ctx, guard, request, controller.signal) }
+    const grant = fetchGrant(request)
+    transfers.set(controller, grant)
+    try { return await fetchArtifact(ctx, guard, request, controller.signal, grant) }
     finally { transfers.delete(controller) }
   })
   ctx.on('pangea/build-invoke', async request => {

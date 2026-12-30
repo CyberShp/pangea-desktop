@@ -110,18 +110,21 @@ async function capture(path) {
   } finally { await file.close() }
 }
 
-// Directory/ZIP installation and discovery must accept exactly the same v1
-// declaration. fetch.py is an optional transport, never a fifth build action.
+// A standalone transport has no build tools. A combined build adapter still
+// opts in via an undeclared scripts/fetch.py, preserving its v1 fingerprint.
 export function buildDeclaration(name, raw, files) {
   check(isSkillName(name) && raw?.length <= maxBytes)
   const manifest = JSON.parse(raw.toString('utf8'))
+  const fetchOnly = manifest.capability === 'fetch'
   check(manifest.name === name && typeof manifest.version === 'string' && /^\d+\.\d+\.\d+$/.test(manifest.version) &&
-    manifest.capability === 'build' && manifest.protocol === 'pangea-build-v1' &&
+    (fetchOnly || manifest.capability === 'build') && manifest.protocol === 'pangea-build-v1' &&
     Object.keys(manifest).every(k => ['name', 'version', 'capability', 'protocol', 'actions', 'parameters'].includes(k)))
-  const parameters = parameterSchema(manifest.parameters)
   const declared = manifest.actions
-  const tools = actions.filter(action => action !== 'cancel' || Object.hasOwn(declared, action))
-  check(Object.keys(declared).length === tools.length && tools.every(k => typeof declared[k] === 'string'))
+  check(declared && typeof declared === 'object' && !Array.isArray(declared))
+  if (fetchOnly) check(manifest.parameters === undefined && declared.fetch === fetchEntry)
+  const parameters = parameterSchema(manifest.parameters)
+  const entries = fetchOnly ? ['fetch'] : actions.filter(action => action !== 'cancel' || Object.hasOwn(declared, action))
+  check(Object.keys(declared).length === entries.length && entries.every(k => typeof declared[k] === 'string'))
   const platform = platformConfig(files)
   check(files.size <= (platform ? 65 : 64))
   let total = 0
@@ -133,18 +136,19 @@ export function buildDeclaration(name, raw, files) {
   }
   // Exact keys only, never a command, a different package or a path supplied
   // by the browser, model or workspace.
-  check(tools.every(action => files.has(declared[action]) && declared[action] !== platform?.path))
-  return { declared, tools, platform, parameters, fetch: files.has(fetchEntry) && !Object.values(declared).includes(fetchEntry) }
+  check(entries.every(action => files.has(declared[action]) && declared[action] !== platform?.path))
+  if (fetchOnly) return { declared, tools: [], platform, fetch: true, fetchOnly: true }
+  return { declared, tools: entries, platform, parameters, fetch: files.has(fetchEntry) && !Object.values(declared).includes(fetchEntry) }
 }
 
-async function readBundle(ctx, home, skill, signal) {
+async function readBundle(ctx, home, skill, signal, selected) {
   const { name } = skill
   const root = await directory(join(home, 'skills', name))
   const doc = join(root, 'SKILL.md')
   check(samePath(skill.path, doc))
   const raw = await capture(join(root, 'pangea.json'))
   const body = await capture(doc)
-  const loaded = await ctx.skills.get(name, { signal })
+  const loaded = selected ? skill : await ctx.skills.get(name, { signal })
   check(loaded?.provider === 'pangea-native' && samePath(loaded.path, doc) &&
     loaded.content && body.toString('utf8').trimEnd().endsWith(loaded.content))
   const scripts = await directory(join(root, 'scripts'))
@@ -161,7 +165,7 @@ async function readBundle(ctx, home, skill, signal) {
     files.set('scripts/' + file, bytes)
   }
   if ((await readdir(root)).includes('platform.json')) files.set('platform.json', await capture(join(root, 'platform.json')))
-  const { declared, tools, fetch, platform, parameters } = buildDeclaration(name, raw, files)
+  const { declared, tools, fetch, fetchOnly, platform, parameters } = buildDeclaration(name, raw, files)
   const id = digest(JSON.stringify(['build-skill-v1', root, digest(raw), digest(body),
     [...files].map(([key, bytes]) => [key, digest(bytes)])]))
   check(loaded.invocation?.userInvocable === true)
@@ -169,7 +173,8 @@ async function readBundle(ctx, home, skill, signal) {
   // matching package from that job, without a static workspace override.
   const dynamicVariant = parameters?.some(field => field.key === 'build_variant')
   return { descriptor: { id, name, kind: 'skill', tools, ...(fetch && { fetch: true }),
-    ...(parameters && { parameters }), ...(platform?.shape && !dynamicVariant && { main_package: platform.shape }),
+    ...(fetchOnly && { fetch_only: true }),
+    ...(parameters && { parameters }), ...(!fetchOnly && platform?.shape && !dynamicVariant && { main_package: platform.shape }),
     modelInvocable: loaded.invocation.modelInvocable === true }, home, files, declared, platform,
     modelInvocable: loaded.invocation.modelInvocable === true }
 }
@@ -180,12 +185,13 @@ export async function buildSkills(ctx, signal, selected) {
   const home = await directory(resolve(path))
   await directory(join(home, 'skills'))
   const result = []
-  for (const skill of await ctx.skills.list({ signal })) {
+  const candidates = selected ? [await ctx.skills.get(selected, { signal })] : await ctx.skills.list({ signal })
+  for (const skill of candidates) {
     signal.throwIfAborted()
-    if (skill.provider !== 'pangea-native' || typeof skill.name !== 'string' || !isSkillName(skill.name) || (selected && selected !== skill.name) ||
+    if (skill?.provider !== 'pangea-native' || typeof skill.name !== 'string' || !isSkillName(skill.name) || (selected && selected !== skill.name) ||
         typeof skill.path !== 'string' || !samePath(skill.path, join(home, 'skills', skill.name, 'SKILL.md'))) continue
     try {
-      const bundle = await readBundle(ctx, home, skill, signal)
+      const bundle = await readBundle(ctx, home, skill, signal, selected)
       result.push(selected ? bundle : { descriptor: bundle.descriptor })
     } catch { signal.throwIfAborted() } // Broken or unrelated packages never become executable.
   }

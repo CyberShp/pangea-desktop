@@ -177,6 +177,48 @@ try {
   await request({action:'install-build',files:legacyFiles})
   assert.deepEqual((await buildProvider()).tools,['start','status','artifacts','cancel'])
   assert.equal((await buildProvider()).fetch,undefined)
+  const name = 'only-fetch'
+  const fetchFiles = {
+    'SKILL.md': Buffer.from(text(name).replace('check.py','fetch.py')),
+    'pangea.json': Buffer.from(JSON.stringify({name,version:'1.0.0',capability:'fetch',
+      protocol:'pangea-build-v1',actions:{fetch:'scripts/fetch.py'}})),
+    'scripts/fetch.py': Buffer.from('print("{}")'),
+  }
+  const bundle = b64(zipSync(fetchFiles))
+  const lookup = () => host.ctx.serial('pangea/build-providers',{fetch_provider:name})
+  assert.match((await request({action:'install-package',zip:bundle},400)).error,/安装为构建或取包技能/)
+  await request({action:'install-build',zip:b64(zipSync({'SKILL.md':fetchFiles['SKILL.md'],
+    'pangea.json':fetchFiles['pangea.json']}))},400)
+  const standalone = row(await request({action:'install-build',zip:bundle}),name)
+  assert.ok(standalone.enabled && !standalone.eligible)
+  const [selected] = await lookup()
+  assert.equal(selected.fetch_only,true)
+  assert.deepEqual(selected.tools,[])
+  const bindFetch = async (revision,fetch_binding) => {
+    const response = await fetch(origin + '/api/pangea-companion/fault-injection', {
+      method:'POST', headers:{origin,cookie,'content-type':'application/json'},
+      body: JSON.stringify({cwd:process.env.PANGEA_WORKSPACE_ROOT,data_root:process.env.PANGEA_DATA_ROOT,
+        action:'pipeline-fetch-bind',revision,fetch_binding}), signal:AbortSignal.timeout(10000),
+    })
+    const result = await response.json()
+    assert.equal(response.status,200,result.error)
+    return result
+  }
+  const saved = await bindFetch('0',{mode:'skill',provider_id:selected.id})
+  assert.equal(saved.binding,null)
+  for (const action of ['disable','delete']) {
+    assert.match((await request({action,id:standalone.id},409)).error,/构建包获取/)
+  }
+  await bindFetch(saved.revision,{mode:'follow'})
+  const fetchOff = row(await request({action:'disable',id:standalone.id}),name)
+  assert.deepEqual(await lookup(),[])
+  const fetchOn = row(await request({action:'enable',id:fetchOff.id}),name)
+  assert.equal((await lookup())[0].id,selected.id)
+  await request({action:'delete',id:fetchOn.id})
+  assert.deepEqual(await lookup(),[])
+  await request({action:'install-build',files:Object.entries(fetchFiles).map(([path,data])=>({path,data:b64(data)}))})
+  assert.equal((await lookup())[0].id,selected.id)
+  console.log('Independent fetch folder and ZIP import, early binding, removal guard and reactivation passed')
   console.log('Explicit build ZIP and legacy folder imports, wrong manifest and duplicate rejection passed')
   console.log('Native directory and single-file deletion, large imports, ZIP replacement, verification, analysis and registration recovery passed')
 } finally {

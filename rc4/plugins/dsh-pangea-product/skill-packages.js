@@ -205,12 +205,12 @@ function planPackages(entries, packages, { id, replacements }) {
 export async function installPackages(root, entries, input, backupSingle, build) {
   const packages = await readPackages(input, { build:!!build })
   if (build) {
-    if (packages.length !== 1 || input.id || input.replacements) throw new ExtensionError('请单独选择一个完整的构建技能目录或 ZIP。')
+    if (packages.length !== 1 || input.id || input.replacements) throw new ExtensionError('请单独选择一个完整的构建或取包技能目录或 ZIP。')
     const [pkg] = packages
     build.validate(pkg)
     if (entries.some(item => item.kind === 'skill' && item.name.toLowerCase() === pkg.name.toLowerCase()) ||
         await stat(join(paused(root), pkg.name))) {
-      throw new ExtensionError('已存在同名技能。更新构建技能前，请先解除绑定并移除旧版本。',409)
+      throw new ExtensionError('已存在同名技能。请先解除绑定并移除旧版本。',409)
     }
   } else {
     planPackages(entries, packages, input)

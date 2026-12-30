@@ -121,8 +121,8 @@ export async function readPackages({ files, zip }, { build = false } = {}) {
     if (manifest) {
       let config
       try { config = JSON.parse(manifest.toString('utf8')) } catch { /* custom metadata */ }
-      if (config?.capability === 'build' || config?.protocol === 'pangea-build-v1') {
-        throw new ExtensionError(pkg.name + ' 是自动化构建技能，请选择「安装为构建技能」。')
+      if (config?.capability === 'build' || config?.capability === 'fetch' || config?.protocol === 'pangea-build-v1') {
+        throw new ExtensionError(pkg.name + ' 需要专用安装入口，请选择「安装为构建或取包技能」。')
       }
     }
   }

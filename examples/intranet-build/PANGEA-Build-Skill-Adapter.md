@@ -103,6 +103,18 @@
 - `artifacts` 回传三编号、真实 `repositories` 和 `artifacts`。主包排第一，含 `package_id`、`artifact_ref`、64 位小写 `package_sha256`，尽量给出 `file_name` 和 `total_bytes`。有平台证据时，在主包记录返回 `build_variant`。只有请求值时省略回执变体，避免把用户选择伪装为平台证明。
 - 业务仓证据取自该作业的 CloudBuild SCM 或构建时生成的 checkout manifest，返回逐仓实际 `repo_id`、短分支及完整提交号。若平台仅有清单仓，则只返回 `repo_id` 为 `MANIFEST` 的一条记录，给出真实提交号，能确认分支时一并返回。Desktop 会显示「未核对业务仓」。禁止照抄请求充当实测。已知分支、提交或变体冲突时阻止登记并报 `CHECKOUT_MISMATCH`。
 
+### 构建和下载分属两个服务时
+
+在构建端照常登记产物。制品端单独交付一份取包 Skill，包含同名目录下的 `SKILL.md`、`pangea.json` 和 `scripts/fetch.py`。可附带自己的 `platform.json` 和 Python 模块。独立技能声明示例为
+
+```json
+{"name":"company-fetch","version":"1.0.0","capability":"fetch","protocol":"pangea-build-v1","actions":{"fetch":"scripts/fetch.py"}}
+```
+
+纯取包技能只声明上面的下载入口。原一体化构建技能继续使用 `capability=build`，其可选下载脚本仍不列入构建动作。独立取包端必须能根据原回执定位制品，不能依赖构建端的进程、私有状态目录或仓库路径。构建端是 MCP 时同样适用。
+
+在「Skills」点击「安装为构建或取包技能」，在「设置 → 流程绑定 → 构建包获取」选择「指定独立取包 Skill」并保存。分别验证主包、附属包、切换到仅人工放包、恢复后续传、同名技能替换后不回退，核对全过程没有重复发起构建。
+
 ### 取包与错误
 
 `fetch.py` 的输入仍是三编号、`package_id`、`package_sha256`、`artifact_ref`、`offset`。不重启构建，不重新选包。目标只从环境变量 `PANGEA_FETCH_TARGET` 获取，须为绝对路径、已预建的普通单链接非符号链接 `.part` 文件，当前长度必须等于偏移，否则报 `INVALID_FETCH_TARGET`。仅追加原对象的字节，回传累计长度、总长度和完成标记，例如 `{"bytes_written":4096,"total_bytes":8192,"complete":false}`。
