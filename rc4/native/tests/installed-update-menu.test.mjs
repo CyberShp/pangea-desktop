@@ -72,10 +72,11 @@ function setup(t,{failView=false}={}) {
     assert.equal(options.credentials,'omit')
     const request=new EventEmitter()
     request.abort=()=>{}
-    request.setHeader=()=>{}
+    const headers=new Headers(options.headers)
+    request.setHeader=(name,value)=>headers.set(name,value)
     request.end=async()=>{
       try {
-        const response=await network.fetch(options.url,options)
+        const response=await network.fetch(options.url,{...options,headers})
         if (response.status===302) {
           request.emit('redirect',302,'GET',response.headers.get('location'))
           return
@@ -153,6 +154,43 @@ test('the Electron request passes a redirect to validation before visiting the n
   await update('check')
   assert.deepEqual(calls,[DEFAULT_UPDATE_SOURCE])
   assert.match(events.dialogs.at(-1).detail,/同源/)
+})
+
+test('Electron sends identity for Setup and reports a wrong full length before installation',async t=>{
+  const {update,network,events,payload,name}=setup(t)
+  const fetch=network.fetch
+  let setupHeaders
+  network.fetch=async(url,options)=>{
+    if (!url.endsWith(name)) return fetch(url,options)
+    setupHeaders=options.headers
+    return new Response('short',{headers:{'Content-Length':'5'}})
+  }
+  events.answers.push(0)
+  await update('check')
+  assert.equal(setupHeaders.get('accept-encoding'),'identity')
+  assert.equal(setupHeaders.has('range'),false)
+  assert.equal(events.dialogs.at(-1).type,'error')
+  const {detail}=events.dialogs.at(-1)
+  assert.match(detail,/HTTP 200/)
+  assert.ok(detail.includes(payload.length+' 字节'))
+  assert.match(detail,/Content-Length 5\b/)
+  assert.equal(events.quit,0)
+})
+
+test('Chromium decoding failures before the response are not reported as certificate errors',async t=>{
+  const {update,network,events,name}=setup(t)
+  const fetch=network.fetch
+  network.fetch=async(url,options)=>{
+    if (url.endsWith(name)) throw new Error('net::ERR_CONTENT_DECODING_FAILED')
+    return fetch(url,options)
+  }
+  events.answers.push(0)
+  await update('check')
+  const {type,detail}=events.dialogs.at(-1)
+  assert.equal(type,'error')
+  assert.match(detail,/解码失败.*ERR_CONTENT_DECODING_FAILED/)
+  assert.doesNotMatch(detail,/证书/)
+  assert.equal(events.quit,0)
 })
 
 test('custom HTTPS source needs native confirmation, signed metadata and can be reset',async t=>{

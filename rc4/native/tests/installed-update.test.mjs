@@ -6,6 +6,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { gzipSync } from 'node:zlib'
 import { UpdateAdmission } from '../../plugins/dsh-pangea-product/update-admission.js'
 import { checkInstaller, checkRelease, DEFAULT_UPDATE_SOURCE, newerVersion, savedSource, stageRelease } from '../../../src/main/installed-update.ts'
 import { requestUpdate, reserveUpdate } from '../installed-update.mjs'
@@ -251,6 +252,43 @@ test('HTTPS: reject insecure destinations, index traversal, bad signatures and m
   assert.equal(await savedSource(home),source)
 })
 
+test('first HTTPS download requests identity through redirects from a gateway that otherwise gzips Setup',async t=>{
+  const {home,target,name,online,packet}=onlineFixture(t)
+  const candidate=await online()
+  const requests=[]
+  await stageRelease(home,candidate,()=>{},async(url,init)=>{
+    const headers=new Headers(init.headers)
+    const encoding=headers.get('accept-encoding')
+    requests.push([encoding,headers.get('range')])
+    if (url===candidate.file) return Response.redirect(new URL('/setup.exe',url),302)
+    if (encoding!=='identity') return new Response(gzipSync(packet),{headers:{
+      'Content-Encoding':'gzip','Transfer-Encoding':'chunked'
+    }})
+    return new Response(packet,{headers:{'Content-Length':String(packet.length)}})
+  })
+  assert.deepEqual(requests,[['identity',null],['identity',null]])
+  assert.deepEqual(readFileSync(join(target,name)),packet)
+})
+
+test('reject gzip before caching any bytes but accept uncompressed chunked Setup without Content-Length',async t=>{
+  const {home,target,name,online,packet}=onlineFixture(t)
+  const candidate=await online()
+  const chunked={'Transfer-Encoding':'chunked'}
+  await assert.rejects(stageRelease(home,candidate,()=>{},async()=>new Response(gzipSync(packet),{
+    headers:{...chunked,'Content-Encoding':'gzip'}
+  })),error=>{
+    assert.match(error.message,/编码/)
+    assert.match(error.message,/gzip/)
+    assert.match(error.message,/HTTP 200/)
+    return true
+  })
+  assert.equal(existsSync(join(target,name)),false)
+  const partial=join(target,'.download-'+candidate.packet.sha256)
+  if (existsSync(partial)) assert.equal(readFileSync(partial).length,0)
+  await stageRelease(home,candidate,()=>{},async()=>new Response(packet,{headers:chunked}))
+  assert.deepEqual(readFileSync(join(target,name)),packet)
+})
+
 test('interrupted HTTPS update resumes from the signed payload offset and verifies the whole file',async t=>{
   const {home,target,name,online,packet}=onlineFixture(t)
   const candidate=await online()
@@ -259,8 +297,9 @@ test('interrupted HTTPS update resumes from the signed payload offset and verifi
   await assert.rejects(stageRelease(home,candidate,()=>{},interrupted),/未完成/)
   assert.equal(existsSync(join(target,name)),false)
   assert.equal(existsSync(join(target,'release.json')),false)
+  let resumeHeaders
   const resume=async(_url,init)=>{
-    assert.equal(new Headers(init.headers).get('range'),'bytes='+start+'-')
+    resumeHeaders=new Headers(init.headers)
     return new Response(packet.subarray(start),{status:206,headers:{
       'Content-Range':'bytes '+start+'-'+(packet.length-1)+'/'+packet.length,
       'Content-Length':String(packet.length-start)
@@ -269,6 +308,8 @@ test('interrupted HTTPS update resumes from the signed payload offset and verifi
   const seen=[]
   const phases=[]
   await stageRelease(home,candidate,(x,phase)=>{seen.push(x);phases.push(phase)},resume)
+  assert.equal(resumeHeaders.get('accept-encoding'),'identity')
+  assert.equal(resumeHeaders.get('range'),'bytes='+start+'-')
   const verifying=phases.indexOf('verify')
   assert.ok(verifying>=2 && phases.slice(0,verifying).every(p=>p==='download'))
   assert.ok(phases.slice(verifying).every(p=>p==='verify'))
@@ -281,6 +322,28 @@ test('interrupted HTTPS update resumes from the signed payload offset and verifi
   assert.deepEqual(readdirSync(target).sort(),[name,'release.json','release.json.sig'].sort())
 })
 
+test('resuming: invalid 206 length or gzip 200 replacing a Range request must preserve the cached prefix',async t=>{
+  const {home,target,online,packet}=onlineFixture(t)
+  const candidate=await online()
+  const partial=join(target,'.download-'+candidate.packet.sha256)
+  const prefix=packet.subarray(0,1000)
+  await assert.rejects(stageRelease(home,candidate,()=>{},async()=>new Response(prefix)),/未完成/)
+  const wrongLength=async()=>new Response(packet.subarray(1000,1300),{status:206,headers:{
+    'Content-Range':'bytes 1000-1499/'+packet.length,'Content-Length':'300'
+  }})
+  await assert.rejects(stageRelease(home,candidate,()=>{},wrongLength),error=>{
+    assert.match(error.message,/长度/)
+    assert.match(error.message,/HTTP 206/)
+    assert.match(error.message,/\b500\b/)
+    assert.match(error.message,/\b300\b/)
+    return true
+  })
+  assert.deepEqual(readFileSync(partial),prefix)
+  const ignoredRange=async()=>new Response(gzipSync(packet),{headers:{'Content-Encoding':'gzip'}})
+  await assert.rejects(stageRelease(home,candidate,()=>{},ignoredRange),/gzip/)
+  assert.deepEqual(readFileSync(partial),prefix)
+})
+
 test('resuming: never append unrelated bytes, retry without Range on 416 and replace on full 200',async t=>{
   for(const fallback of [200,416]) {
     const {home,target,name,online,packet}=onlineFixture(t)
@@ -291,16 +354,18 @@ test('resuming: never append unrelated bytes, retry without Range on 416 and rep
     const cross=async()=>Response.redirect('https://wrong.invalid/setup.exe')
     await assert.rejects(stageRelease(home,candidate,()=>{},cross),/同源/)
     assert.equal(existsSync(join(target,name)),false)
-    const ranges=[],download=[]
+    const requests=[],download=[]
     await stageRelease(home,candidate,(x,phase)=>{ if (phase==='download') download.push(x) },async(_url,init)=>{
-      const range=new Headers(init.headers).get('range')
-      ranges.push(range)
+      const headers=new Headers(init.headers)
+      const range=headers.get('range')
+      requests.push([range,headers.get('accept-encoding')])
       if(range && fallback===416) return new Response(null,{status:416})
       return new Response(packet)
     })
     assert.deepEqual(download.slice(0,2),[7/packet.length,0])
     assert.equal(download.at(-1),1)
-    assert.deepEqual(ranges,fallback===416?['bytes=7-',null]:['bytes=7-'])
+    const ranges=fallback===416?['bytes=7-',null]:['bytes=7-']
+    assert.deepEqual(requests,ranges.map(range=>[range,'identity']))
     assert.deepEqual(readFileSync(join(target,name)),packet)
   }
 })

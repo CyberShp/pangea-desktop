@@ -82,6 +82,8 @@
 | 2 | `stable/<版本>/release.json` 和 `stable/<版本>/release.json.sig` |
 | 3 | 回读并核对文件后，用发布产物 `installed-latest.json` 覆盖 `stable/installed-latest.json` |
 
+请在下载服务和网关对安装包关闭动态压缩，尤其要兼容 5.0.6 和 5.0.7 客户端。验收时使用不带 `Range`、允许 gzip 的 GET 请求，确认首次下载返回未经压缩的 EXE。仅测试续传可能漏掉首次下载被压缩的问题。完整响应若带 `Content-Length`，应等于签名清单中的 `package.size`。续传返回 206 时，长度应与 `Content-Range` 所指的片段一致。
+
 索引只提供版本号，程序根据版本号在同源版本目录查找已签名清单和安装包。保留旧的 `stable/latest.json`，避免影响便携版。共享目录模式可直接选择上述版本目录中的清单。若需共享目录长期自动发现新版本，请为它保留一个固定入口，更新同一目录内的安装包、签名和清单。
 
 ## 诊断

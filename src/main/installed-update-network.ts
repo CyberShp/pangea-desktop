@@ -42,17 +42,24 @@ export function onlineSource(source:string) {
 
 type Consume = (response:Response, read:(write:(chunk:Uint8Array)=>Promise<void>)=>Promise<void>)=>Promise<void>
 
+// Chromium can reject an unexpected content coding before exposing any headers.
+function transferError(error:unknown, fallback:string) {
+  if (error instanceof Error && error.message.includes('ERR_CONTENT_DECODING_FAILED')) {
+    return new UpdateError('内网更新响应解码失败 (ERR_CONTENT_DECODING_FAILED)。请检查下载服务的编码设置，关闭安装包压缩后重试。')
+  }
+  return new UpdateError(fallback)
+}
+
 // Bound *idle* time, not total transfer time. A slowly progressing installer
 // download on the intranet should not hit a fixed request deadline.
-async function request(fetcher:UpdateFetch, url:URL, offset:number, consume:Consume) {
+async function request(fetcher:UpdateFetch, url:URL, extraHeaders:Record<string,string>, consume:Consume) {
   const controller = new AbortController()
   let timer:NodeJS.Timeout
   const touch = () => {
     clearTimeout(timer)
     timer=setTimeout(()=>controller.abort(),60000)
   }
-  const headers:Record<string,string> = {'Cache-Control':'no-cache'}
-  if (offset) headers.Range = 'bytes='+offset+'-'
+  const headers = {'Cache-Control':'no-cache', ...extraHeaders}
   touch()
   try {
     for (let redirects=0; redirects<=5; redirects++) {
@@ -61,8 +68,8 @@ async function request(fetcher:UpdateFetch, url:URL, offset:number, consume:Cons
         response = await fetcher(url.href,{
           redirect:'manual', credentials:'omit', signal:controller.signal, headers
         })
-      } catch {
-        throw new UpdateError('无法连接内网更新源，请检查网络、系统代理和证书。')
+      } catch (error) {
+        throw transferError(error,'无法连接内网更新源，请检查网络、系统代理和证书。')
       }
       try {
         if (response.url) httpsURL(response.url,url)
@@ -78,8 +85,8 @@ async function request(fetcher:UpdateFetch, url:URL, offset:number, consume:Cons
           try {
             for (;;) {
               touch()
-              const {value,done} = await reader.read().catch(()=>{
-                throw new UpdateError('连接中断，请重试。已下载的安装包片段会保留。')
+              const {value,done} = await reader.read().catch(error=>{
+                throw transferError(error,'连接中断，请重试。已下载的安装包片段会保留。')
               })
               if (done) return
               await write(value)
@@ -103,7 +110,7 @@ function statusError(response:Response) {
 export async function readMetadata(fetcher:UpdateFetch, url:URL) {
   const chunks:Uint8Array[] = []
   let size = 0
-  await request(fetcher,url,0,async(response,read)=>{
+  await request(fetcher,url,{},async(response,read)=>{
     if (response.status !== 200) throw statusError(response)
     if (Number(response.headers.get('content-length')) > 65536) throw new UpdateError('内网更新清单过大。')
     await read(async chunk=>{
@@ -135,6 +142,18 @@ async function partialFile(path:string) {
   } catch (error) { await file.close(); throw error }
 }
 
+function checkInstallerHeaders(response:Response, expected:number) {
+  const length=response.headers.get('content-length')
+  const encoding=response.headers.get('content-encoding')
+  const compressed=encoding && encoding.toLowerCase() !== 'identity'
+  if (!compressed && (length === null || Number(length) === expected)) return
+
+  const detail='HTTP '+response.status+'，预期 '+expected+' 字节，Content-Length '+(length?.slice(0,32) ?? '未提供')+
+    '，Content-Encoding '+(encoding?.slice(0,64) || '未提供')+'。'
+  if (compressed) throw new UpdateError('内网安装包编码不支持。'+detail+'请关闭下载服务对安装包的压缩。')
+  throw new UpdateError('内网安装包响应长度不符。'+detail+'请核对更新源中的安装包和签名清单。')
+}
+
 export async function downloadInstaller(fetcher:UpdateFetch, url:URL, path:string, size:number, progress:(fraction:number)=>void) {
   const file = await partialFile(path)
   try {
@@ -147,7 +166,10 @@ export async function downloadInstaller(fetcher:UpdateFetch, url:URL, path:strin
     if (offset > size) await restart()
     else progress(offset/size)
     while (offset < size) {
-      await request(fetcher,url,offset,async(response,read)=>{
+      // Both signed sizes and resume offsets refer to the uncompressed EXE.
+      const headers:Record<string,string> = {'Accept-Encoding':'identity'}
+      if (offset) headers.Range = 'bytes='+offset+'-'
+      await request(fetcher,url,headers,async(response,read)=>{
         // If a proxy strips Range, a 200 response is a full replacement.
         if (response.status === 416 && offset) return restart()
         let end=size
@@ -158,14 +180,12 @@ export async function downloadInstaller(fetcher:UpdateFetch, url:URL, path:strin
             throw new UpdateError('内网更新源返回的续传范围有误。')
           }
           end=Number(match[2])+1
+          checkInstallerHeaders(response,end-offset)
         } else if (response.status === 200) {
+          // Keep a usable prefix if the replacement is compressed or the wrong size.
+          checkInstallerHeaders(response,size)
           if (offset) await restart()
         } else throw statusError(response)
-        const length=response.headers.get('content-length')
-        const encoding=response.headers.get('content-encoding')
-        if ((length !== null && Number(length) !== end-offset) || (encoding && encoding !== 'identity')) {
-          throw new UpdateError('内网安装包长度或编码有误。')
-        }
         await read(async chunk=>{
           if (offset+chunk.byteLength > end) throw new UpdateError('内网安装包超过预期大小。')
           let used=0
