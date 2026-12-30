@@ -125,7 +125,8 @@ for (const adapter of ['GitLab', 'CodeArts']) test('Desktop worker uses private 
       webUrl: '', apiUrl, project: '123' }
     const initial = await knowledge('codehub-configure', { config })
     assert.equal(initial.commit, seed, initial.warning)
-    const doc = { topic: 'NOF', category: '特性知识', title: '账号：qa_demo', body: 'ssh qa_demo@lab.example\n对照各路径在线状态。' }
+    const doc = { topic: 'NOF', category: '特性知识', title: '账号：qa_demo 192.0.2.45', version: '1.2.3.4',
+      body: 'ssh qa_demo@192.0.2.45\n    密码=example token=fixture 2001:db8::1\n对照各路径在线状态。' }
     const draft = await knowledge('save', doc)
     await knowledge('submit', { draftId: draft.id, etag: draft.etag })
     const [proposal] = await knowledge('codehub-list')
@@ -147,6 +148,7 @@ for (const adapter of ['GitLab', 'CodeArts']) test('Desktop worker uses private 
     const overview = await knowledge()
     assert.equal(overview.releases.length, 1, overview.warning)
     assert.equal(overview.releases[0].title, doc.title)
+    assert.equal(overview.releases[0].version, doc.version)
     assert.equal((await knowledge('read', { digest: overview.releases[0].digest })).body, doc.body)
     assert.equal(await readFile(join(home, '.gitconfig'), 'utf8'), configText)
     checkPrivate(git('log', '--all', '-p'))
