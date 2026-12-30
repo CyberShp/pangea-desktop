@@ -8,7 +8,7 @@
   "dshPangea": {
     "repository": "https://github.com/CyberShp/dsh-pangea.git",
     "branch": "langgraph",
-    "commit": "053d8b85174fba44618f51138c6617382df45189"
+    "commit": "4a83ca9ba13e70b9db9fea96f19d55542122716b"
   },
   "pangeaAgent": {
     "repository": "https://github.com/CyberShp/pangea-agent.git",
