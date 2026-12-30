@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
     const exports = {}
     Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' })
     const path = '/api/pangea-product/native-extensions'
+    const wait = (mode='working',kind='inline') => h('pangea-wait',{mode,kind,'aria-hidden':'true'})
     const states = { on: '已开启', off: '已关闭', disabled: '已关闭', connected: '已连接', connecting: '连接中', failed: '连接失败' }
     // Localized display descriptions only. Skill invocation still reads its original source.
     const builtins = new Map([
@@ -337,7 +338,7 @@ window.__ModuleLoader__.load({
         selection.environmentId && !selected ? '原连接已变化，请重新选择。' :
         !list.length ? '请先在「环境管理 → 设备管理」中保存连接。' : '选择后，分析和讨论助手可按需查询该环境。选择“不使用 SSH”即可停用。'
       return h('article',{'aria-label':'SSH MCP',className:'ext-box'},
-        title('SSH MCP',note),
+        title('SSH MCP',choices === null ? h('span', {role:'status'}, wait(), note) : note),
         h('div',{className:'ext-bar',style:{marginTop:14}},
           h('select',{'aria-label':'SSH 环境',className:'ext-action',style:{flex:'1 1 240px',minWidth:0,maxWidth:'100%'},
             value:stale ? '__stale__' : selected?.id || '',disabled:disabled || (!list.length && !stale),
@@ -348,7 +349,7 @@ window.__ModuleLoader__.load({
             stale && h('option',{value:'__stale__',disabled:true},choices === null ? '正在读取…' : '原连接不可用'),
             ...list.map(row=>h('option',{key:row.id,value:row.id},
               row.name+' · '+row.targets.map(kind=>roles[kind]).join('、')))),
-          h('button',{type:'button',className:'ext-action',disabled:disabled || !selected,onClick:test},testing?'测试中…':'测试 SSH 连接')),
+          h('button',{type:'button',className:'ext-action',disabled:disabled || !selected,onClick:test},testing && wait(), testing?'测试中…':'测试 SSH 连接')),
         result && h('p',{role:'status',className:'ext-info'},result))
     }
 
@@ -406,7 +407,7 @@ window.__ModuleLoader__.load({
     `
     const flowButton = (action, label, props) => h('button', {
       type:'button', className:'ext-action', 'data-ext-action':action, ...props
-    }, label)
+    }, props['aria-busy'] && wait(), label)
     const flowKeys = value => value.skill !== undefined ? (value.skill ? [value.skill] : []) : [...value.skills, ...(value.mcp || [])]
     const canUse = (entry, flow) => entry.key && (!mcpOnlyFlows.has(flow) || entry.kind === 'mcp') &&
       (flow === 'coverage-query' ? entry.coverage :
@@ -493,7 +494,7 @@ window.__ModuleLoader__.load({
       }
       const actions = stack(
         flowButton('cancel','取消',{disabled:pending,onClick:close}),
-        flowButton('save',pending?'处理中…':'保存绑定',{disabled:pending || invalid || !!unavailable,onClick:()=>save(draft)}))
+        flowButton('save',pending?'处理中…':'保存绑定',{'aria-busy':pending,disabled:pending || invalid || !!unavailable,onClick:()=>save(draft)}))
       return h('div',{className:'flow-form'},
         flow === 'coverage-query' ? h('div',null,
           h('label',null,'查询 Skill',h('select',{className:'ext-action','aria-label':'查询 Skill',value:draft.skill,disabled:pending,
@@ -599,8 +600,8 @@ window.__ModuleLoader__.load({
         h('style',null,style+bindingStyle),
         bar(title('工具与技能','按流程设置默认工具。已有分析任务保留原选择。'),
           stack(manage('skills','管理 Skills'),manage('mcp','管理 MCP'),
-            flowButton('refresh',pending?'更新中…':'刷新',{disabled:pending,onClick:()=>refresh()}))),
-        !view && !error && h('p',{role:'status',className:'ext-info'},'正在读取流程绑定…'),
+            flowButton('refresh',pending?'更新中…':'刷新',{'aria-busy':pending && !!view && !editing,disabled:pending,onClick:()=>refresh()}))),
+        !view && !error && h('p',{role:'status',className:'ext-info'}, wait(), '正在读取流程绑定…'),
         error && !editing && h('p',{role:'alert',className:'ext-error'},error),
         notice && h('p',{role:'status',className:'ext-status'},notice),
         Object.values(view?.unavailable || {}).map(message=>h('p',{role:'alert',className:'ext-error',key:message},message)),
@@ -729,7 +730,7 @@ window.__ModuleLoader__.load({
       }, [view, skills, pending, refresh])
       const button = (action, label, onClick, disabled = false) => h('button', {
         type: 'button', 'data-ext-action': action, className: 'ext-action', disabled: pending || disabled, onClick
-      }, extensionGlyph(action), label)
+      }, pending && (action === 'refresh' || (action === 'install' && selection)) ? wait() : extensionGlyph(action), label)
       function choose(mode, label) {
         return h('label', {className:'ext-action ext-chooser','data-ext-action':mode}, extensionGlyph(mode), label,
           h('input', {type:'file', disabled:pending, 'aria-label':label,
@@ -782,7 +783,7 @@ window.__ModuleLoader__.load({
         return h('div', { key: id || kind + name, className:'ext-bar ext-item', 'data-ext-item': name },
           h('div', { className:'ext-copy' },
             stack(h('strong', null, name),
-              h('span', { className:'ext-tile', 'data-enabled':!!enabled && !incomplete }, status),
+              h('span', { className:'ext-tile', 'data-enabled':!!enabled && !incomplete }, !skills && state === 'connecting' && wait('queued'), status),
               skills && h('span', { className:'ext-tile' }, source || (managed ? '工作台单文件' : '由提供方管理')),
               !centralized && required && h('span', { className:'ext-tile' }, '分析必需')),
             note && info(note),
@@ -801,7 +802,7 @@ window.__ModuleLoader__.load({
           info('没有匹配的技能。'), button('clear','清除筛选',()=>setQuery(''))),
         skills && !entries.length && !needle && info('还没有安装技能。可在上方选择文件夹、ZIP 或 Markdown 文件。'))
       const servers = server.kind === 'list'
-      const unavailable = h('p', { role:'status' }, '正在连接 MCP 管理服务…')
+      const unavailable = h('p', { role:'status' }, wait('queued'), '正在连接 MCP 管理服务…')
       const failure = view.unavailable?.[kind]
       const ready = view.revision !== undefined && !failure
       const connector = !skills && ready && card(
@@ -819,7 +820,7 @@ window.__ModuleLoader__.load({
           button('retry', '重试', () => refresh())),
         !ready && !error && !failure && h('section', { className:'ext-box ext-pending', role:'status' },
           skills ? '正在读取已安装的技能…' : '正在读取 MCP 服务器…',
-          h('i', { 'aria-hidden':true }), h('i', { 'aria-hidden':true })),
+          wait('working','skeleton')),
         skills && ready ? card(
           extensionArt(true),
           title('安装技能', '选择文件夹或 ZIP 安装完整技能。选择上级目录可批量安装，单独选择 Markdown 只导入说明。'),

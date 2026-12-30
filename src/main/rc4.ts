@@ -48,6 +48,12 @@ function motionPage(launch: boolean, reduced = false) {
   return splashHtml.replace('__MOTION__', reduced ? 'quiet' : 'full').replace('__CITY__', city).replace('__POSTER__', launch ? chip : city)
     .replace('__CLIP__', launch ? launchClip : updateClip)
 }
+// A launch message is sent only after native recovery and host readiness.
+let hostReady = false
+function showWorkbenchWait() {
+  if (!hostReady || !splash || splash.isDestroyed()) return
+  void splash.webContents.executeJavaScript('window.showWorkbenchWait?.()').catch(() => {})
+}
 let step='ready'
 const suite = check && process.argv.find(arg=>arg.startsWith('--suite='))?.slice(8)
 const warnings: string[] = []
@@ -64,6 +70,7 @@ async function showSplash() {
   const current = splash
   // Keep the host handshake and the hidden workbench loading in parallel.
   opening = playOpening(current, motionPage(true, (await savedDisplay)?.reduced), () => {
+    showWorkbenchWait()
     if (splash === current) raiseWindowWithoutStealingFocus(current, process.platform, () => app.isActive())
   })
 }
@@ -72,6 +79,8 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
   await app.whenReady()
   const {origin} = new URL(entry)
   if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw Error()
+  hostReady = true
+  showWorkbenchWait()
   step='window'
   const display = product ? await savedDisplay : null
   win = new BrowserWindow({title:'PANGEA · 测试工作台',show:false,width:1320,height:900,backgroundColor:'#f1f6fc',webPreferences:{

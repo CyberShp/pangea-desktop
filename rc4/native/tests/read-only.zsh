@@ -27,6 +27,7 @@ for dir in "$fixture/plugins/dsh-pangea-acp" "$app"; do
   (cd "$dir" && npm ci --offline --ignore-scripts --no-audit --no-fund)
 done
 node "$root/../scripts/install-tool-sidebar.mjs" "$app"
+node "$root/../scripts/install-wait-feedback.mjs" "$app"
 for src in dsh-pangea dsh-pangea-asset-catalog dsh-pangea-companion; do
   (cd "$fixture/plugins/$src" && node scripts/build-client.mjs)
   if [[ "$src" == dsh-pangea ]]; then

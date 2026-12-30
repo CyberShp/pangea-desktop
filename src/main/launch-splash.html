@@ -26,7 +26,16 @@
  @keyframes scan{from{transform:translateX(-100%)}to{transform:translateX(278%)}}
  #waiting{display:none;position:absolute;bottom:12px;left:50%;transform:translateX(-50%);border-radius:16px;
    padding:5px 13px;color:#103566;background:#f5f8fcf2;font-size:12px}
- body[data-mode="launch"].waiting #waiting{display:block}
+ body[data-mode="launch"].waiting #waiting{display:flex;align-items:center;gap:6px}
+ .petals{width:20px;height:20px;flex:none;animation:turn 7s linear infinite}
+ .petals path{fill:none;stroke:#8fc0ff;stroke-width:3.1;stroke-linecap:round}
+ .petals path+path{stroke:#0675ee;stroke-dasharray:23 77;animation:trace 2.4s linear infinite}
+ #status{display:flex;justify-content:center;align-items:center;gap:7px}
+ body[data-motion="quiet"] .petals,body[data-motion="quiet"] .petals path{animation:none}
+ @media(prefers-reduced-motion:reduce){.petals,.petals path{animation:none!important}}
+ body[data-host-ready="true"] .petals path+path{animation-duration:1.65s}
+ @keyframes turn {to{transform:rotate(360deg)}}
+ @keyframes trace {to{stroke-dashoffset:-100}}
  body[data-motion="quiet"] video { display:none }
  body[data-motion="quiet"] #track.pending #bar { animation:none; margin:auto }
  @media(prefers-reduced-motion:reduce){video{display:none} #track.pending #bar{animation:none;margin:auto}}
@@ -37,7 +46,7 @@
   <div id="art" role="img" aria-label="PANGEA · 万家灯火">
     <video aria-hidden="true" muted playsinline preload="auto" tabindex="-1" disablepictureinpicture disableremoteplayback poster="__POSTER__" src="__CLIP__"></video>
   </div>
-  <div id="waiting" role="status">正在准备工作台…</div>
+  <div id="waiting" role="status"><svg class="petals" aria-hidden="true" viewBox="-22 -22 44 44"></svg><span id="launch-state">正在准备工作台…</span></div>
   <div id="details">
     <h1>PANGEA</h1>
     <div id="status" role="status">正在检查更新</div>
@@ -51,6 +60,21 @@ const byId = id => document.getElementById(id)
 const clip = document.querySelector('video')
 const reduce = matchMedia('(prefers-reduced-motion: reduce)')
 const launch = document.body.dataset.mode === 'launch'
+// The splash runs before React, in a separate window with no host bridge.
+const badge = document.querySelector('.petals')
+let path = ''
+for (let i=0;i<=240;i++) {
+  const a = i * Math.PI * 2 / 240
+  const r = 19 * Math.cos(launch ? a*3 : a*5)
+  path += (i ? 'L' : 'M') + (r*Math.sin(a)).toFixed(2) + ' ' + (-r*Math.cos(a)).toFixed(2)
+}
+for (let i=0;i<2;i++) {
+  const line = document.createElementNS(badge.namespaceURI,'path')
+  line.setAttribute('d',path)
+  line.setAttribute('pathLength','100')
+  badge.append(line)
+}
+if (!launch) byId('status').prepend(badge)
 function play() {
   return new Promise(resolve => {
     function finish() {
@@ -66,6 +90,10 @@ function play() {
   })
 }
 if (launch) {
+  window.showWorkbenchWait = () => {
+    byId('launch-state').textContent = '正在载入工作台…'
+    document.body.dataset.hostReady = 'true'
+  }
   // The main process starts playback only once this window is on screen.
   window.playLaunch = () => {
     setTimeout(() => document.body.classList.add('waiting'), 8400)
@@ -76,7 +104,7 @@ if (launch) {
   void play()
 }
 window.paintUpdate = ({label, amount, fraction}) => {
-  byId('status').textContent = label
+  byId('status').replaceChildren(badge,label)
   byId('amount').textContent = amount
   const track = byId('track')
   track.classList.toggle('pending', fraction === null)

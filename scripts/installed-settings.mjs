@@ -20,6 +20,8 @@ export function installSettings(plugin, version, versions = {}) {
   let client = readFileSync(file, 'utf8')
   // Keep the pinned client and the reviewed build-form CSS revision compatible.
   const reviewed = [
+    // State-driven feedback and the local style control.
+    '347732f30bcf03c4aa8c7fc1d887783293af031eb85628f40a043bd91d811f11',
     // Open session tools alongside the active PANGEA page.
     'fe7f4042f4d43c462dd18939ec5e743c7f414d02feb60292edf93a458ee46986',
     // Workbench navigation, motion and business panel presentation.
@@ -125,7 +127,8 @@ export function installSettings(plugin, version, versions = {}) {
       const versionCard = card('版本与升级', 'PANGEA Desktop '+current, 'PackageCheck', badge(installed ? 'Windows x64' : '本地运行'),
         null, installed ? '通过内网检查更新或导入本地安装包。' : '查看当前组件与安装版升级说明。', button('管理版本',()=>setSection('update')))
       const help = node('aside','panel settings-help',h('h2',{className:'panel-title'},'设置作用范围'),
-        h('p',null,'分析执行器和讨论助手各自使用独立的模型配置。更换讨论模型不会影响分析任务。'))
+        h('p',null,'分析执行器和讨论助手各自使用独立的模型配置。更换讨论模型不会影响分析任务。'),
+        typeof WaitStylePicker === 'function' ? h(WaitStylePicker) : null)
 `)
   writeFileSync(file,client)
 }

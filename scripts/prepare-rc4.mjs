@@ -1,3 +1,4 @@
+import { installWaitFeedback } from './install-wait-feedback.mjs'
 import { installSettings } from './installed-settings.mjs'
 import { installToolSidebar } from './install-tool-sidebar.mjs'
 import { stageAgent } from './rc4-stage.mjs'
@@ -105,6 +106,7 @@ if (!cross) {
   install(join(pluginRepo, 'plugins/dsh-pangea-acp'))
   install(host)
   installToolSidebar(host)
+  installWaitFeedback(host)
   const modules = join(host, 'node_modules')
   for (const dir of [stage, root]) safeLink(modules, join(dir, 'node_modules'))
   for (const name of [...clients, 'dsh-pangea-acp', 'dsh-pangea-product']) {
