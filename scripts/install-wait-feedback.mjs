@@ -15,7 +15,51 @@ const lead = 'QueueDock_module_css_default.lead,"aria-hidden":true,children:'
 const queueIcon = `${jsx}(${ui}IconQueueOutlineRegular,{})`
 const trigger = `${jsx}(${ui}IconDataOutlineRegular,{className:ModelSelect_module_css_default.triggerIcon,size:16})`
 const title = 'className:ModelsSection_module_css_default[`intro`],children:t(`intro`)})]});return'
-const version = '/* pangea-wait:rc5:2 */'
+const previous = '/* pangea-wait:rc5:2 */'
+const version = '/* pangea-wait:rc5:3 */'
+// Register the existing Markdown root only while the assistant is streaming.
+// The ref stays stable across tokens and React releases it on stop or unmount.
+const markdown = 'const AssistantMarkdown=(0,react.memo)(function AssistantMarkdown('
+const proseRoot = 'className:AssistantMarkdown_module_css_default.root,"data-streaming":streaming||void 0,children:'
+const proseRef = `function pangeaLiveProse(element){
+  const win=element?.ownerDocument?.defaultView
+  if(!win?.AbortController||!win.CustomEvent)return
+  const controller=new win.AbortController()
+  element.dispatchEvent(new win.CustomEvent("pangea:live-prose",{bubbles:true,detail:controller.signal}))
+  return ()=>controller.abort()
+}`
+const live = 'streaming&&!interrupted&&groupPart!=="reasoning"'
+// Hand off to the existing scroll owner when a turn starts. An explicit
+// return to the latest message must keep working for the rest of that turn.
+function bindReadingPreference(win,reading,viewport) {
+  let manual=false
+  const update=()=>{
+    const next=win.document.documentElement.dataset.pangeaFollow==='manual'
+    if (next && !manual && reading.followingTail && !reading.pending) {
+      viewport.motion.cancelInput()
+      reading.interruptFollow()
+      reading.pauseFollowing()
+    }
+    manual=next
+  }
+  update()
+  win.addEventListener('pangea:motion-change',update)
+  return ()=>win.removeEventListener('pangea:motion-change',update)
+}
+const viewAnchor='const previousView=(0,react.useRef)(transcriptView);'
+const readingEffect=`(0,react.useLayoutEffect)(()=>{
+  if(isOpen&&running)return (${bindReadingPreference.toString()})(window,reading,viewport)
+},[isOpen,running,reading,viewport]);`
+const systemQuiet='typeof matchMedia===`function`&&matchMedia(`(prefers-reduced-motion: reduce)`).matches'
+const systemFull='typeof matchMedia!==`function`||!matchMedia(`(prefers-reduced-motion: reduce)`).matches'
+const quiet='globalThis.document?.documentElement?.dataset?.pangeaMotion==="quiet"'
+const chatEdits = [
+  [markdown,proseRef+markdown],
+  [proseRoot,`ref:${live}?pangeaLiveProse:null,"data-pangea-live-prose":${live}||void 0,${proseRoot}`],
+  [viewAnchor,readingEffect+viewAnchor],
+  [systemQuiet,`(${quiet}||(${systemQuiet}))`,4],
+  [systemFull,`(!(${quiet})&&(${systemFull}))`],
+]
 const byBundle = {
   'model-selection': [
     ['"aria-busy":busy,"data-selection-focus":','"aria-busy":state.status==="loading"||busy,"data-selection-focus":'],
@@ -90,7 +134,10 @@ const byBundle = {
 const waitBundles = Object.keys(byBundle)
 function adaptWaitFeedback(name,source) {
   if (source.startsWith(version)) return source
-  for (const [before,after,count=1] of byBundle[name]) {
+  const upgraded = source.startsWith(previous)
+  if (upgraded) source=source.slice(previous.length)
+  const edits = upgraded ? [] : byBundle[name]
+  for (const [before,after,count=1] of name==='chat' ? [...edits,...chatEdits] : edits) {
     const found = source.split(before).length-1
     if (found !== count) throw new Error(`Review ${name} wait marker: ${before.slice(0,64)} (${found}/${count})`)
     source=source.replaceAll(before,()=>after)

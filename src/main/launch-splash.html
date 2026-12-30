@@ -22,26 +22,31 @@
  #amount{font-size:12px;color:#476286;font-variant-numeric:tabular-nums}
  #track{margin:8px auto 11px;width:68.333%;height:4px;border-radius:4px;background:#d8e3f3;overflow:hidden}
  #bar{height:100%;border-radius:inherit;background:#1478ee;transform-origin:left}
- #track.pending #bar{width:36%;background:linear-gradient(90deg,transparent,#1478ee,transparent);animation:scan 1.6s ease-in-out infinite}
+ body{--tempo:1}
+ body[data-speed="brisk"]{--tempo:.758}
+ body[data-speed="relaxed"]{--tempo:1.25}
+ #track.pending #bar{width:36%;background:linear-gradient(90deg,transparent,#1478ee,transparent);animation:scan calc(1.6s * var(--tempo)) ease-in-out infinite}
  @keyframes scan{from{transform:translateX(-100%)}to{transform:translateX(278%)}}
  #waiting{display:none;position:absolute;bottom:12px;left:50%;transform:translateX(-50%);border-radius:16px;
    padding:5px 13px;color:#103566;background:#f5f8fcf2;font-size:12px}
- body[data-mode="launch"].waiting #waiting{display:flex;align-items:center;gap:6px}
- .petals{width:20px;height:20px;flex:none;animation:turn 7s linear infinite}
+ body[data-mode="launch"]:is(.waiting,.still) #waiting{display:flex;align-items:center;gap:6px}
+ .petals{width:20px;height:20px;flex:none;animation:turn calc(7s * var(--tempo)) linear infinite}
  .petals path{fill:none;stroke:#8fc0ff;stroke-width:3.1;stroke-linecap:round}
- .petals path+path{stroke:#0675ee;stroke-dasharray:23 77;animation:trace 2.4s linear infinite}
+ .petals path+path{stroke:#0675ee;stroke-dasharray:23 77;animation:trace calc(2.4s * var(--tempo)) linear infinite}
  #status{display:flex;justify-content:center;align-items:center;gap:7px}
  body[data-motion="quiet"] .petals,body[data-motion="quiet"] .petals path{animation:none}
  @media(prefers-reduced-motion:reduce){.petals,.petals path{animation:none!important}}
- body[data-host-ready="true"] .petals path+path{animation-duration:1.65s}
+ body[data-host-ready="true"] .petals path+path{animation-duration:calc(1.65s * var(--tempo))}
  @keyframes turn {to{transform:rotate(360deg)}}
  @keyframes trace {to{stroke-dashoffset:-100}}
- body[data-motion="quiet"] video { display:none }
+ body[data-motion="quiet"] video,body[data-background="off"] video { display:none }
+ body[data-background="subtle"] video{opacity:.5}
+ body[data-background="rich"] video{filter:saturate(1.12)}
  body[data-motion="quiet"] #track.pending #bar { animation:none; margin:auto }
  @media(prefers-reduced-motion:reduce){video{display:none} #track.pending #bar{animation:none;margin:auto}}
 </style>
 </head>
-<body data-mode="__MODE__" data-motion="__MOTION__">
+<body data-mode="__MODE__" data-motion="__MOTION__" data-shape="__SHAPE__" data-speed="__SPEED__" data-background="__BACKGROUND__">
 <main>
   <div id="art" role="img" aria-label="PANGEA · 万家灯火">
     <video aria-hidden="true" muted playsinline preload="auto" tabindex="-1" disablepictureinpicture disableremoteplayback poster="__POSTER__" src="__CLIP__"></video>
@@ -62,12 +67,16 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)')
 const launch = document.body.dataset.mode === 'launch'
 // The splash runs before React, in a separate window with no host bridge.
 const badge = document.querySelector('.petals')
+const {shape,motion,background}=document.body.dataset
 let path = ''
 for (let i=0;i<=240;i++) {
   const a = i * Math.PI * 2 / 240
-  const r = 19 * Math.cos(launch ? a*3 : a*5)
-  path += (i ? 'L' : 'M') + (r*Math.sin(a)).toFixed(2) + ' ' + (-r*Math.cos(a)).toFixed(2)
+  const r = shape==='ripple' ? 15+2.6*Math.sin(8*a) : 19 * Math.cos(launch ? a*3 : a*5)
+  const x = shape==='moon' ? Math.sin(a)*(i<=120?17:6) : shape==='orbit' ? 19*Math.sin(a) : r*Math.sin(a)
+  const y = shape==='moon' ? -17*Math.cos(a) : shape==='orbit' ? -10*Math.cos(a) : -r*Math.cos(a)
+  path += (i ? 'L' : 'M') + x.toFixed(2) + ' ' + y.toFixed(2)
 }
+if(shape==='orbit')path+=' M-3 0 A3 3 0 1 1 3 0 A3 3 0 1 1 -3 0'
 for (let i=0;i<2;i++) {
   const line = document.createElementNS(badge.namespaceURI,'path')
   line.setAttribute('d',path)
@@ -78,11 +87,14 @@ if (!launch) byId('status').prepend(badge)
 function play() {
   return new Promise(resolve => {
     function finish() {
+      reduce.removeEventListener?.('change',onChange)
       clip.hidden = true
       clip.pause()
       resolve()
     }
-    if (document.body.dataset.motion === 'quiet' || reduce.matches || clip.error) return finish()
+    function onChange(){ if (reduce.matches) finish() }
+    if (motion==='quiet' || background==='off' || reduce.matches || clip.error) return finish()
+    reduce.addEventListener?.('change',onChange)
     clip.addEventListener('error', finish, {once:true})
     clip.addEventListener('ended', finish, {once:true})
     clip.muted = true
@@ -96,8 +108,9 @@ if (launch) {
   }
   // The main process starts playback only once this window is on screen.
   window.playLaunch = () => {
+    if(motion==='quiet' || background==='off' || reduce.matches) document.body.classList.add('still')
     setTimeout(() => document.body.classList.add('waiting'), 8400)
-    return play()
+    return play().then(()=>{if(clip.hidden)document.body.classList.add('still')})
   }
 } else {
   clip.loop = true

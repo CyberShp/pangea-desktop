@@ -20,6 +20,8 @@ export function installSettings(plugin, version, versions = {}) {
   let client = readFileSync(file, 'utf8')
   // Keep the pinned client and the reviewed build-form CSS revision compatible.
   const reviewed = [
+    // Global appearance, live prose, task inbox and keyboard navigation.
+    '19b1d4d617a30e3bb2128aefe38d0ec150e2e2811f34799a636144fc8f72e071',
     // State-driven feedback and the local style control.
     '347732f30bcf03c4aa8c7fc1d887783293af031eb85628f40a043bd91d811f11',
     // Open session tools alongside the active PANGEA page.

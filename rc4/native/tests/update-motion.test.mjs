@@ -236,3 +236,35 @@ test('application motion preference suppresses launch and update films on a stan
     } finally { window.happyDOM.close() }
   }
 })
+
+test('launch and update share the saved wait symbol and can keep a still backdrop independently',async()=>{
+  const shapes = new Set()
+  for(const mode of ['launch','update']) for(const shape of ['moon','ripple','rose','orbit']) {
+    const view=new Window({settings:{disableJavaScriptEvaluation:true}})
+    try {
+      const {document}=view
+      document.write(html.replace('__MODE__',mode).replace('__BACKGROUND__','off').replace('__SHAPE__',shape)
+        .replace('__SPEED__','brisk').replace('__MOTION__','full'))
+      const clip=document.querySelector('video')
+      let plays=0
+      clip.play=async()=>{plays++}
+      runInNewContext(document.querySelector('script').textContent,{
+        document,window:view,matchMedia:()=>({matches:false}),setTimeout(){},
+      })
+      if(mode==='launch') {
+        await view.playLaunch()
+        assert.equal(document.body.classList.contains('still'),true)
+        view.showWorkbenchWait()
+        assert.match(document.querySelector('#waiting').textContent,/正在载入/)
+      }
+      assert.equal(document.body.dataset.speed,'brisk')
+      assert.equal(plays,0)
+      assert.equal(clip.hidden,true)
+      assert.equal(document.querySelectorAll('.petals path').length,2)
+      const d=document.querySelector('.petals path').getAttribute('d')
+      assert.ok(d.startsWith('M')&&!d.includes('NaN'))
+      if(mode==='launch')shapes.add(d)
+    } finally {view.happyDOM.close()}
+  }
+  assert.equal(shapes.size,4)
+})

@@ -63,3 +63,47 @@ test('does not follow a preference file symlink', {skip:process.platform==='win3
   assert.equal(display.reduced,false)
   assert.equal(await display.setReduced(true),false)
 })
+
+const look = {shape:'moon',speed:'normal',background:'rich',text:'sentence',hover:'light',transition:'fade',follow:'manual'}
+test('motion is whitelisted, isolated from favorites and restored in tap order',async t=>{
+  const root=await directory(t)
+  const display=await displayPreferences(root)
+  assert.equal(display.motion,null)
+  for(const invalid of [null, [], {...look,shape:'toString'}, {...look,follow:'false'}, {...look,text:'raw'},
+    {...look,background:'url()'}, {...look,cwd:'./private'}, {...look,hover:['light']}, Object.create(look)]) {
+    assert.equal(await display.setMotion(invalid),false)
+  }
+  assert.deepEqual(await readdir(root),[])
+  const writes=[display.setMotion(look),display.setReduced(true),display.setFavorites('one',['task-secret']),
+    display.setMotion({...look,speed:'relaxed'}),display.setMotion({...look,shape:'orbit'})]
+  assert.ok((await Promise.all(writes)).every(Boolean))
+  display.motion.shape='rose'
+  const again=await displayPreferences(root)
+  assert.deepEqual(again.motion,{...look,shape:'orbit'})
+  assert.deepEqual(display.motion,again.motion)
+  assert.deepEqual(await again.favorites('one'),['task-secret'])
+  assert.equal(again.reduced,true)
+  assert.deepEqual(JSON.parse(await readFile(join(root,'pangea-motion-v1.json'),'utf8')),again.motion)
+  assert.deepEqual((await readdir(root)).sort(),['pangea-display-v1.json','pangea-motion-v1.json'])
+})
+test('unsupported appearance preferences are preserved without disabling other settings',async t=>{
+  const root=await directory(t), file=join(root,'pangea-motion-v1.json')
+  for(const original of ['{','[]',JSON.stringify({...look,version:2}), ' '.repeat(2050)+JSON.stringify(look)]) {
+    await writeFile(file,original)
+    const display=await displayPreferences(root)
+    assert.equal(display.motion,null)
+    assert.equal(await display.setMotion(look),false)
+    assert.equal(await display.setReduced(true),true)
+    assert.equal(await readFile(file,'utf8'),original)
+  }
+})
+test('appearance preferences never follow links', {skip:process.platform==='win32'},async t=>{
+  const root=await directory(t), file=join(root,'pangea-motion-v1.json')
+  const original=JSON.stringify({...look,shape:'rose'})
+  await writeFile(join(root,'external'),original)
+  await symlink(join(root,'external'),file)
+  const display=await displayPreferences(root)
+  assert.equal(display.motion,null)
+  assert.equal(await display.setMotion(look),false)
+  assert.equal(await readFile(file,'utf8'),original)
+})

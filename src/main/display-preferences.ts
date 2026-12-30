@@ -6,6 +6,66 @@ import { join } from 'node:path'
 // every launch. Persist only visual preferences, outside the task database.
 type DisplayState = { version: 1, reduced: boolean, favorites: Record<string, string[]> }
 const MAX_BYTES = 256 * 1024
+// Keep the v1 favorites file usable by earlier installers. No workspace,
+// task, message, asset or arbitrary CSS value may enter the motion profile.
+const motionOptions = {
+  shape: ['rose', 'moon', 'ripple', 'orbit'],
+  speed: ['relaxed', 'normal', 'brisk'],
+  background: ['off', 'subtle', 'normal', 'rich'],
+  text: ['fade', 'sentence', 'direct'],
+  hover: ['off', 'soft', 'light'],
+  transition: ['shared', 'fade', 'off'],
+  follow: ['auto', 'manual'],
+} as const
+type MotionProfile = { [K in keyof typeof motionOptions]: typeof motionOptions[K][number] }
+function motionProfile(input: unknown): MotionProfile | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  const entries = Object.entries(motionOptions)
+  if (Object.keys(input).length !== entries.length) return null
+  const values: Record<string, string> = {}
+  for (const [key, options] of entries) {
+    if (!Object.hasOwn(input, key)) return null
+    const value = (input as Record<string, unknown>)[key]
+    if (typeof value !== 'string' || !(options as readonly string[]).includes(value)) return null
+    values[key] = value
+  }
+  return values as MotionProfile
+}
+
+async function visualProfile(directory: string) {
+  const file = join(directory, 'pangea-motion-v1.json')
+  let value: MotionProfile | null = null
+  let writable = true
+  try {
+    const stat = await lstat(file)
+    if (!stat.isFile() || stat.size > 2048) throw Error('Unknown motion preferences')
+    value = motionProfile(JSON.parse(await readFile(file, 'utf8')))
+    writable = !!value
+  } catch (e) {
+    writable = (e as NodeJS.ErrnoException)?.code === 'ENOENT'
+  }
+  let pending = Promise.resolve(true)
+  return {
+    read: () => value && { ...value },
+    save(input: unknown) {
+      const next = motionProfile(input)
+      if (!next || !writable) return Promise.resolve(false)
+      pending = pending.then(async () => {
+        const temp = file + '.' + randomUUID()
+        try {
+          await writeFile(temp, JSON.stringify(next), { flag: 'wx', mode: 0o600 })
+          await rename(temp, file)
+          value = next
+          return true
+        } catch {
+          await unlink(temp).catch(() => {})
+          return false
+        }
+      })
+      return pending
+    },
+  }
+}
 const taskIds = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.length <= 2048 &&
   Array.from(ids).every(id => typeof id === 'string' && /^task-[a-zA-Z0-9_-]{1,128}$/.test(id))
 function scopeId(workspace: unknown): string | null {
@@ -22,6 +82,7 @@ function valid(data: unknown): data is DisplayState {
 }
 
 export async function displayPreferences(directory: string) {
+  const motion = await visualProfile(directory)
   const file = join(directory, 'pangea-display-v1.json')
   let saved: DisplayState = { version: 1, reduced: false, favorites: {} }
   let writable = true
@@ -60,6 +121,8 @@ export async function displayPreferences(directory: string) {
     return pending
   }
   return {
+    get motion() { return motion.read() },
+    setMotion: motion.save,
     get reduced() { return saved.reduced },
     setReduced(value: unknown) {
       if (typeof value !== 'boolean') return Promise.resolve(false)

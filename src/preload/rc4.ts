@@ -8,8 +8,16 @@ if (process.isMainFrame && window.location.origin === expected && /^http:\/\/127
   // prefix and localize just the title in this isolated product window.
   if (process.argv.includes('--pangea-product')) {
     const display = process.argv.find(arg=>arg.startsWith('--pangea-motion='))
+    const profile = process.argv.find(arg=>arg.startsWith('--pangea-appearance='))?.split('=')[1]
+    let motion: unknown = null
+    if (profile) {
+      try { motion = JSON.parse(decodeURIComponent(profile)) } catch { /* Use the standard palette. */ }
+    }
     if (display) contextBridge.exposeInMainWorld('__PANGEA_DISPLAY__', {
       reduced: display === '--pangea-motion=quiet',
+      motion,
+      saveMotion: (value: unknown) => navigator.userActivation.isActive
+        ? ipcRenderer.invoke('pangea:save-motion', value) : Promise.resolve(false),
       favorites: (scope: string) => ipcRenderer.invoke('pangea:read-favorites',scope),
       saveFavorites: (scope: string, ids: string[]) => navigator.userActivation.isActive
         ? ipcRenderer.invoke('pangea:save-favorites',scope,ids) : Promise.resolve(false),

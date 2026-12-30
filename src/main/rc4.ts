@@ -44,8 +44,12 @@ let opening: Promise<void> | undefined
 const savedDisplay = check ? null : displayPreferences(app.getPath('userData'))
 
 // Inline only the active film. The Windows distribution ships a single main bundle.
-function motionPage(launch: boolean, reduced = false) {
-  return splashHtml.replace('__MOTION__', reduced ? 'quiet' : 'full').replace('__CITY__', city).replace('__POSTER__', launch ? chip : city)
+function motionPage(launch: boolean, preferences: Awaited<ReturnType<typeof displayPreferences>> | null) {
+  const visual = preferences?.motion
+  return splashHtml.replace('__MOTION__', preferences?.reduced ? 'quiet' : 'full')
+    .replace('__SHAPE__', visual?.shape ?? 'rose').replace('__SPEED__', visual?.speed ?? 'normal')
+    .replace('__BACKGROUND__', visual?.background ?? 'normal')
+    .replace('__CITY__', city).replace('__POSTER__', launch ? chip : city)
     .replace('__CLIP__', launch ? launchClip : updateClip)
 }
 // A launch message is sent only after native recovery and host readiness.
@@ -69,7 +73,7 @@ async function showSplash() {
   splash = motionWindow()
   const current = splash
   // Keep the host handshake and the hidden workbench loading in parallel.
-  opening = playOpening(current, motionPage(true, (await savedDisplay)?.reduced), () => {
+  opening = playOpening(current, motionPage(true, await savedDisplay), () => {
     showWorkbenchWait()
     if (splash === current) raiseWindowWithoutStealingFocus(current, process.platform, () => app.isActive())
   })
@@ -87,6 +91,7 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
     preload:join(nativeRoot,'out','preload','index.cjs'), contextIsolation:true, nodeIntegration:false,sandbox:true,
     partition:'pangea-isolated',backgroundThrottling:false,additionalArguments:[
       ...(display ? [display.reduced ? '--pangea-motion=quiet' : '--pangea-motion=full'] : []),
+      ...(display?.motion ? ['--pangea-appearance='+encodeURIComponent(JSON.stringify(display.motion))] : []),
       '--pangea-origin='+origin, ...(picker==='native'?['--pangea-native-picker']:[]), ...(product?['--pangea-product',
         '--pangea-workbench='+encodeURIComponent(join(home,'work'))]:[]),
     ],
@@ -106,6 +111,8 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
       trusted(event) && display.setFavorites(scope, ids))
     ipcMain.handle('pangea:reduce-motion', (event, value: unknown) =>
       trusted(event) && display.setReduced(value))
+    ipcMain.handle('pangea:save-motion', (event, value: unknown) =>
+      trusted(event) && display.setMotion(value))
   }
   let chatPending = !!chat && product
   ipcMain.handle('pangea:initial-chat', event=>{
@@ -269,7 +276,7 @@ async function start({chat,entry,picker,product,inlineScripts}: Launch) {
       selecting = true
       try { await queueImport(win,home) } finally { selecting = false }
     })
-    const update = installUpdateController(win,nativeRoot,home,()=>updateView(win,motionPage(false, display?.reduced)))
+    const update = installUpdateController(win,nativeRoot,home,()=>updateView(win,motionPage(false, display)))
     if (update) ipcMain.handle('pangea:check-installed', (event,action,url) => {
       if (event.sender!==web || event.senderFrame!==web.mainFrame ||
           new URL(web.mainFrame.url).origin!==origin || !validUpdateAction(action,url)) return
