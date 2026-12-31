@@ -151,7 +151,11 @@ try {
   assert.deepEqual(peer?.tools, ['build_artifacts', 'build_cancel', 'build_start', 'build_status'])
   assert.doesNotMatch(JSON.stringify(all), /server\.py|state-dir|SKILL\.md|scripts|command|headers/)
   const acp = ctx.pangeaAcpPolicy
-  const handle = await acp.prepareAnalysisExtensions()
+  const serversUrl = origin + ROUTE + '?view=mcp'
+  const beforeBinding = await (await fetch(serversUrl, {headers:{cookie}})).json()
+  const serviceId = beforeBinding.entries.find(row => row.kind === 'mcp' && row.name === draft.name).id
+  const restore = () => acp.prepareAnalysisExtensions([serviceId])
+  const handle = await restore()
   assert.equal(acp.analysisMcpServers(handle).length, 1)
   const agent = ctx.agents.list()[0]
   const direct = 'mcp__build_demo__build_start'
@@ -159,7 +163,6 @@ try {
   await exercise(peer)
   assert.equal(ctx.tools.get(direct, agent), undefined)
   assert.ok(ctx.tools.get(direct))
-  const serversUrl = origin + ROUTE + '?view=mcp'
   const catalog = await (await fetch(serversUrl, {headers:{cookie}})).json()
   const boundRow = catalog.entries.find(row => row.kind === 'mcp' && row.name === draft.name)
   assert.equal(boundRow.deletable, true)
@@ -183,7 +186,7 @@ try {
   const extras = await snapshot()
   await ctx.connectors.removeServer(extras.servers.find(row => row.name === other.name).id, extras.revision)
   assert.deepEqual(acp.analysisMcpServers(handle), [])
-  assert.deepEqual(acp.analysisMcpServers(await acp.prepareAnalysisExtensions()), [])
+  assert.deepEqual(acp.analysisMcpServers(await restore()), [])
   const execute = () => ctx.tools.execute({ calls: [{ id: 'call-1', name: 'mcp__build_demo__build_start',
     arguments: JSON.stringify(input) }], signal: AbortSignal.timeout(5000) })
   const denied = (await execute()).results[0].result
@@ -194,7 +197,7 @@ try {
   assert.ok(ctx.tools.get(direct, agent))
   await assert.rejects(ctx.serial('pangea/build-invoke', call))
   assert.equal((await execute()).results[0].result.value.structuredContent.state, 'queued')
-  assert.equal(acp.analysisMcpServers(await acp.prepareAnalysisExtensions()).length, 1)
+  assert.equal(acp.analysisMcpServers(await restore()).length, 1)
   await bind(peer)
   const before = await snapshot()
   const changed = { ...draft, env: [{ key: 'DEMO_VALUE', value: 'PRIVATE_SETTING', secret: false }] }

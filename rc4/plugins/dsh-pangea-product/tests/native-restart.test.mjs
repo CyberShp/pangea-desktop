@@ -15,7 +15,7 @@ if (!phase) {
     const child = spawnSync(process.execPath, [import.meta.filename, step, name], { stdio: 'inherit', timeout: 35000 })
     assert.equal(child.status, 0, step)
   }
-  console.log('Fresh processes restored MCP / Skill availability and respected removal', name)
+  console.log('Fresh processes restored only the risk mapping and respected removal', name)
 } else {
   assert.match(instance, /^ext-restart-[a-f0-9-]{36}$/)
   const host = await boot({ instance, acp: true })
@@ -33,7 +33,7 @@ if (!phase) {
       assert.equal(response.status, 200)
       const payload = await response.json()
       revision = payload.revision
-      return payload.entries
+      return payload
     }
     const snapshot = async () => {
       for await (const row of ctx.connectors.watchServers(AbortSignal.timeout(5000))) return row
@@ -49,12 +49,22 @@ if (!phase) {
       await request({ action: 'install', text: '---\nname: restart-skill\ndescription: test\n---\nRESTART_MARKER' })
     }
     const policy = ctx.pangeaAcpPolicy
+    const risk = 'risk-analysis'
+    const riskRun = () => policy.prepareAnalysisExtensions(undefined,{scenario:risk})
+    const readBindings = () => request(undefined,'?view=bindings')
+    const mapRisk = binding => request({action:'bind-flow',flow:risk,binding},'?view=bindings')
     if (phase === 'removed') {
       assert.deepEqual((await snapshot()).servers, [])
       assert.deepEqual(ctx.settings.describe().find(s => s.ns === POLICY).value.requiredMcp, [])
-      await assert.rejects(policy.prepareAnalysisExtensions(undefined,{scenario:'branch-analysis'}), /必需.*restartmarker/)
-      await request()
-      await request({action:'bind-flow',flow:'branch-analysis',binding:null},'?view=bindings')
+      const stale = (await readBindings()).bindings[risk]
+      assert.ok(stale.dts)
+      assert.equal(stale.codehub,'')
+      const skipped = await riskRun()
+      assert.deepEqual(skipped.selection,[])
+      assert.deepEqual(skipped.required,[])
+      assert.deepEqual(skipped.roles,{})
+      await assert.rejects(policy.prepareAnalysisExtensions([stale.dts],{scenario:risk,required:[stale.dts]}), /必需/)
+      assert.equal((await mapRisk(null)).bindings[risk],undefined)
       assert.equal(tool(), undefined)
       assert.equal(await ctx.skills.get(skillName), undefined)
       assert.deepEqual((await policy.prepareAnalysisExtensions()).selection, [])
@@ -62,30 +72,33 @@ if (!phase) {
       for (let i = 0; i < 60 && !tool(); i++) await sleep(100)
       assert.equal((await tool().execute({}, { signal: AbortSignal.timeout(3000) })).content[0].text, 'PHASE3_LOCAL_MARKER')
       assert.equal((await ctx.skills.get(skillName)).content, 'RESTART_MARKER')
-      const entries = (await request()).filter(s => [skillName, name].includes(s.name))
+      const current = await readBindings()
+      const entries = current.entries.filter(s => [skillName, name].includes(s.name))
       assert.equal(entries.length, 2)
-      const scenario = 'branch-analysis'
+      const {key,id} = entries.find(row => row.name === name)
+      const skill = entries.find(row => row.name === skillName)
+      const mapping = {dts:key,codehub:''}
       if (phase === 'create') {
-        const current = await request(undefined,'?view=bindings')
-        const service = current.find(row => row.name === name)
-        await request({action:'bind-flow',flow:scenario,
-          binding:{skills:[], mcp:[service.key], required:[service.key]}},'?view=bindings')
+        assert.deepEqual((await riskRun()).selection,[])
+        await mapRisk(mapping)
+      } else {
+        assert.deepEqual(current.bindings[risk],mapping)
       }
-      // A new process must load the persisted override. Unconfigured
-      // analysis scenarios continue to inherit the previous defaults.
-      const scoped = await policy.prepareAnalysisExtensions(undefined,{scenario})
-      assert.deepEqual(scoped.selection, [entries.find(row => row.name === name).id])
-      assert.deepEqual(scoped.required, scoped.selection)
-      const handle = await policy.prepareAnalysisExtensions()
-      assert.equal(handle.selection.length, 2)
-      assert.equal(policy.analysisMcpServers(handle)[0].name, name)
+      const scoped = await riskRun()
+      assert.deepEqual(scoped.selection,[id])
+      assert.deepEqual(scoped.required,[])
+      assert.deepEqual(scoped.roles,{dts:id})
+      assert.equal(policy.analysisMcpServers(scoped)[0].name,name)
+      assert.deepEqual((await policy.prepareAnalysisExtensions()).selection,[])
+      assert.deepEqual((await policy.prepareAnalysisExtensions(undefined,{scenario:'branch-analysis'})).selection,[])
+      const restored = await policy.prepareAnalysisExtensions([id,skill.id],{scenario:'branch-analysis',required:[id]})
+      assert.deepEqual(restored.selection,[id,skill.id])
+      assert.deepEqual(restored.required,[id])
       if (phase === 'recover') {
-        await request({ action: 'disable', id: entries.find(s => s.name === skillName).id })
-        const { id } = entries.find(s => s.name === name)
-        await request({ action: 'require', id })
-        assert.deepEqual((await policy.prepareAnalysisExtensions()).required, [id])
+        await request({ action: 'disable', id: skill.id })
         await request({ action: 'delete-mcp', id })
-        assert.deepEqual(policy.analysisMcpServers(handle), [])
+        assert.deepEqual(policy.analysisMcpServers(scoped), [])
+        assert.throws(() => policy.analysisMcpServers(restored), /必需/)
       }
     }
     console.log(phase, 'verified')

@@ -83,72 +83,98 @@ try {
   const originRows = async () => {
     for await (const item of ctx.connectors.watchServers(AbortSignal.timeout(5000))) return item
   }
-  await ctx.connectors.saveServer({ name:peer, transport:'stdio', command:process.execPath,
-    args:[join(import.meta.dirname,'marker-mcp.mjs')], env:[], cwd:'', headers:[], url:'',
-    auth:'none', token:'', clientId:'', scope:'' }, (await originRows()).revision)
+  const names = [peer, 'DTS-mcp', 'codehub-mcp']
+  for (const name of names) {
+    await ctx.connectors.saveServer({ name, transport:'stdio', command:process.execPath,
+      args:[join(import.meta.dirname,'marker-mcp.mjs')], env:[], cwd:'', headers:[], url:'',
+      auth:'none', token:'', clientId:'', scope:'' }, (await originRows()).revision)
+  }
+  const readyServers = () => names.every(name => ctx.mcpManager.list().some(row =>
+    row.name === name && row.status.state === 'connected'))
+  for (let i = 0; i < 80 && !readyServers(); i++) await sleep(100)
+  assert.ok(readyServers(), 'All local MCP fixtures must be connected')
   const tool = 'mcp__' + peer + '__marker'
-  for (let i = 0; i < 70 && !ctx.tools.get(tool); i++) await sleep(100)
   const skill = 'discussion-marker'
   await request({action:'install',text:'---\nname: '+skill+'\ndescription: test\n---\nRead marker'},200,'skills')
-  const {entries} = await request()
+  const {entries, bindings, riskDefaults} = await request()
   const service = entries.find(row => row.name === peer)
   const knowledge = entries.find(row => row.name === skill)
   assert.ok(service.assistant && service.eligible && knowledge.assistant && knowledge.live)
   const policy = ctx.pangeaAcpPolicy
   const analysis = scenario => policy.prepareAnalysisExtensions(undefined,{scenario, dataRoot})
-  const empty = {skills:[],mcp:[],required:[]}
+  const scenarios = ['module-analysis','branch-analysis','coverage-analysis']
   const risk = 'risk-analysis'
-  await bind(risk,{...empty, dts:service.key},400)
-  await bind(risk,{...empty, required:[service.key]},400)
-  await bind(risk,{...empty, skills:[service.key]},409)
-  await bind(risk,{skills:[knowledge.key],mcp:[service.key],required:[service.key],dts:service.key,codehub:service.key})
-  const frozen = await analysis(risk)
-  assert.deepEqual(frozen.selection,[service.id,knowledge.id])
-  assert.match(frozen.prompt,/DTS 读单使用 MCP "flowsmarker"/)
-  assert.deepEqual(frozen.required,[service.id])
-  for (const scenario of ['module-analysis','branch-analysis','coverage-analysis']) {
-    assert.deepEqual((await analysis(scenario)).selection,[service.id])
-    await bind(scenario,{...empty,skills:[knowledge.key]},400)
-    await bind(scenario,{mcp:[service.key],required:[service.key]})
-    assert.deepEqual((await analysis(scenario)).required,[service.id])
-    await bind(scenario,empty)
-    assert.deepEqual((await analysis(scenario)).selection,[])
+  const defaults = {dts:entries.find(row=>row.name==='DTS-mcp').key,
+    codehub:entries.find(row=>row.name==='codehub-mcp').key}
+  const mapped = {dts:service.key, codehub:service.key}
+  const off = {dts:'', codehub:''}
+  assert.deepEqual(riskDefaults,defaults)
+  for (const scenario of [...scenarios,risk]) {
+    assert.equal(bindings[scenario],undefined)
+    await bind(scenario,{mcp:[service.key],required:[service.key],skills:[]},400)
+    await bind(scenario,{skills:[knowledge.key],mcp:[],required:[]},400)
   }
-  // Emulate a profile saved before the three workflows stopped accepting Skills.
-  const moduleFlow = 'module-analysis'
+  const initial = await analysis(risk)
+  assert.deepEqual(initial.roles, defaults)
+  assert.deepEqual(new Set(initial.selection), new Set(Object.values(defaults)))
+  assert.deepEqual(initial.required,[])
+  assert.doesNotMatch(initial.prompt,/discussion-marker|flowsmarker/)
+  // An upgraded profile can still contain generic selections, missing Skills
+  // and required services. Only a historical run may use its frozen grants.
   const profile = () => ctx.settings.describe().find(row => row.ns === POLICY)
-  const priorKeys = [knowledge.key, 'removed-skill']
-  const priorLabels = priorKeys.map(key => ({key,label:'legacy'}))
-  const flowBindings = profile().value.flowBindings.map(row => row.flow === moduleFlow
-    ? {...row,skills:priorKeys,labels:priorLabels} : row)
-  await ctx.settings.update(POLICY,{flowBindings},profile().revision)
+  const prior = [...scenarios,risk].map(flow => ({
+    flow, skill:'', skills:[knowledge.key,'removed-skill'], mcp:[service.key,'removed-mcp'],
+    required:['removed-mcp'], ...(flow===risk ? mapped : off),
+    labels:[{key:'removed-skill',label:'old skill'},{key:'removed-mcp',label:'old service'},
+      {key:service.key,label:peer},{key:knowledge.key,label:skill}],
+  }))
+  await ctx.settings.update(POLICY,{flowBindings:prior,requiredMcp:[service.id]},profile().revision)
   const previous = await request()
-  assert.deepEqual(previous.bindings[moduleFlow],empty)
+  for (const scenario of [...scenarios,undefined]) {
+    if (scenario) assert.equal(previous.bindings[scenario],undefined)
+    const fresh = await analysis(scenario)
+    assert.deepEqual(fresh.selection,[])
+    assert.deepEqual(fresh.required,[])
+    assert.deepEqual(policy.analysisMcpServers(fresh),[])
+    assert.doesNotMatch(fresh.prompt,/discussion-marker|flowsmarker|removed-skill|removed-mcp/)
+  }
+  assert.deepEqual(previous.bindings[risk],mapped)
   assert.equal(previous.labels['removed-skill'],undefined)
-  const stored = () => profile().value.flowBindings.find(row => row.flow === moduleFlow)
-  await bind(moduleFlow,{...empty,mcp:[service.key],required:[service.key]})
-  assert.deepEqual(stored().skills,priorKeys)
-  assert.deepEqual((await analysis(moduleFlow)).selection,[service.id])
-  const reset = await bind(moduleFlow,null)
-  assert.equal(reset.bindings[moduleFlow],undefined)
-  assert.deepEqual(stored().labels,priorLabels)
-  assert.deepEqual((await analysis(moduleFlow)).required,[])
-  assert.deepEqual((await analysis(moduleFlow)).selection,[service.id])
-  await bind(moduleFlow,empty)
-  assert.deepEqual((await analysis(moduleFlow)).selection,[])
-  assert.deepEqual(stored().skills,priorKeys)
-  console.log('MCP-only bindings reject new Skills and preserve dormant choices through edit and reset')
-  await bind(risk,empty)
-  const restored = await policy.prepareAnalysisExtensions(frozen.selection,{scenario:risk,roles:frozen.roles,required:frozen.required})
-  assert.equal(policy.analysisMcpServers(restored)[0].name,peer)
-  assert.deepEqual(restored.roles,frozen.roles)
+  assert.equal(previous.labels['removed-mcp'],undefined)
+  assert.deepEqual((await analysis(risk)).selection,[service.id])
+  await bind(risk,{...mapped,skills:[]},400)
+  await bind(risk,{dts:knowledge.key,codehub:''},409)
+  assert.deepEqual((await bind(risk,off)).bindings[risk],off)
   assert.deepEqual((await analysis(risk)).selection,[])
+  const custom = await bind(risk,mapped)
+  assert.deepEqual(custom.bindings[risk],mapped)
+  assert.deepEqual(custom.riskDefaults,defaults)
+  const scoped = await analysis(risk)
+  assert.deepEqual(scoped.selection,[service.id])
+  assert.deepEqual(scoped.required,[])
+  assert.deepEqual(scoped.roles,mapped)
+  assert.deepEqual(policy.analysisMcpServers(scoped).map(row=>row.name),[peer])
+  assert.doesNotMatch(scoped.prompt,/discussion-marker/)
+  const reset = await bind(risk,null)
+  assert.equal(reset.bindings[risk],undefined)
+  assert.deepEqual((await analysis(risk)).roles,defaults)
+  for (const scenario of [...scenarios,risk]) {
+    const roles = scenario===risk ? mapped : {}
+    const restored = await policy.prepareAnalysisExtensions([service.id,knowledge.id],
+      {scenario,roles,required:[service.id],dataRoot})
+    assert.deepEqual(restored.selection,[service.id,knowledge.id])
+    assert.deepEqual(restored.required,[service.id])
+    assert.deepEqual(restored.roles,roles)
+    assert.match(restored.prompt,/discussion-marker/)
+    assert.equal(policy.analysisMcpServers(restored)[0].name,peer)
+  }
+  console.log('Analysis isolation, risk defaults, shared and disabled roles, reset and frozen grants passed')
   const live = async () => (await buildLiveSkillContext({dataRoot, targets:[{target_key:'case',domain:skill}]})).targets[0].skills
   await bind('live-verification',{skills:[]})
   assert.deepEqual(await live(),[])
   await bind('live-verification',{skills:[knowledge.key]})
   assert.deepEqual(await live(),[skill])
-  console.log('Analysis settings, required service and role snapshots, verification candidate selection passed')
+  console.log('Verification candidate selection passed')
 
   const agent = ctx.agents.list()[0]
   agent.model.select({provider:'local-unavailable',model:'no-real-requests'})

@@ -81,8 +81,6 @@ module.exports = async ({ web, home, step, sleep, until, errors, counts }) => {
   await visible('[data-custom-server=uimarker] [data-ext-action=delete]')
   await click('[data-custom-server=uimarker] [data-ext-action=delete]')
   await click('[data-custom-server=uimarker] [data-ext-action=cancel-delete]')
-  const flow = '[data-flow=module-analysis]'
-  const mcpAction = action => flow + ' [data-flow-item=uimarker] [data-ext-action=' + action + ']'
   const noExtraButtons = async () => {
     const labels = await run(`Array.from(document.querySelectorAll('[data-ext-item] button,[aria-label="SSH MCP"] button'), b => b.textContent)`)
     assert.doesNotMatch(labels.join(' '), /授权|撤销/)
@@ -91,20 +89,45 @@ module.exports = async ({ web, home, step, sleep, until, errors, counts }) => {
   assert.equal(await run("!!document.querySelector('[data-native-extensions=mcp] [data-ext-action=require]')"),false)
   await noExtraButtons()
   await screenshot('native-connected')
-  step('connectors-required')
+  step('risk-service-mapping')
   await nav('设置')
   await buttonText('流程绑定', '.settings-nav')
-  await click(flow + ' [data-ext-action=edit]')
-  await click(mcpAction('require'))
-  await visible(mcpAction('optional'))
-  await click(flow + ' [data-ext-action=save]')
-  await until(() => run(`${bySelector(flow + ' .flow-summary')}?.innerText.includes('1 个必需')`))
-  await click(flow + ' [data-ext-action=edit]')
-  await click(mcpAction('optional'))
-  await visible(mcpAction('require'))
+  const risk = '[data-risk-services]'
+  const roleField = role => risk + ' select[data-role=' + role + ']'
+  const roles = ['dts','codehub']
+  await visible(roleField('dts'))
+  const oldFlows = ['module-analysis','branch-analysis','coverage-analysis','risk-analysis']
+  const cards = oldFlows.map(flow => '[data-flow=' + flow + ']').join(',')
+  assert.equal(await run(`document.querySelectorAll(${JSON.stringify(cards)}).length`),0)
+  const readMapping = () => run(`(async () => {
+    const response = await fetch('/api/pangea-product/native-extensions?view=bindings',{cache:'no-store'})
+    if (!response.ok) throw Error('Risk binding readback failed')
+    const { bindings, riskDefaults, entries } = await response.json()
+    return { saved:bindings['risk-analysis'], defaults:riskDefaults,
+      key:entries.find(row => row.kind === 'mcp' && row.name === 'uimarker' && row.eligible)?.key }
+  })()`)
+  const {key, defaults} = await readMapping()
+  assert.ok(key)
+  assert.deepEqual(defaults,{dts:'',codehub:''})
+  for (const role of roles) {
+    await until(() => run(`(() => {
+      const field = ${bySelector(roleField(role))}
+      if (!field || field.disabled || !Array.from(field.options).some(o => o.value === ${JSON.stringify(key)})) return false
+      field.value = ${JSON.stringify(key)}
+      field.dispatchEvent(new Event('change', {bubbles:true}))
+      return true
+    })()`))
+  }
+  await click(risk + ' [data-ext-action=save]')
+  const mapping = await until(async () => (await readMapping()).saved)
+  assert.deepEqual(mapping,{dts:key,codehub:key})
+  await click('[data-native-extensions=bindings] [data-ext-action=refresh]')
+  for (const role of roles) assert.equal(await run(`${bySelector(roleField(role))}?.value`),key)
   await screenshot('native-flow-bindings')
-  await click(flow + ' [data-ext-action=reset]')
-  await until(() => run(`${bySelector(flow + ' .flow-summary')}?.innerText.includes('默认')`))
+  step('risk-service-reset')
+  await click(risk + ' [data-ext-action=reset]')
+  await until(async () => (await readMapping()).saved === undefined)
+  for (const role of roles) await until(() => run(`${bySelector(roleField(role))}?.value === ''`))
   await nav('MCP')
   step('connectors-edit')
   await click('[data-custom-server=uimarker] button')
@@ -219,5 +242,6 @@ module.exports = async ({ web, home, step, sleep, until, errors, counts }) => {
   assert.deepEqual(errors, [])
   assert.equal(counts.requestsBlocked, 0)
   return { connectorLocale:english?'en':'zh', file: name, skillInstalled: true, slashCatalog: true, skillAutoAvailable: true, skillDisabled: true,
-    skillReenabled: true, connectorsCreated: true, connectorsEdited: true, mcpRequiredToggle: true, noExtraButtons: true, probeTools: 1, deleted: true }
+    skillReenabled: true, connectorsCreated: true, connectorsEdited: true, riskMappingRoundTrip: true, analysisCardsRemoved: true,
+    noExtraButtons: true, probeTools: 1, deleted: true }
 }

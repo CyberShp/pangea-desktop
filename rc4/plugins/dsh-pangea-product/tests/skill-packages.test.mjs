@@ -70,7 +70,7 @@ test('folder import keeps all resources and distinguishes missing references fro
   assert.equal(row.updatable,true)
   assert.deepEqual(await readFile(join(personal,'demo','assets','logo.bin')),data)
   await absent(join(personal,'README.md'))
-  const selection = (await prepareAnalysisExtensions(undefined, ctx)).selection
+  const selection = (await prepareAnalysisExtensions([row.id,second.id], ctx)).selection
   assert.ok(selection.includes(row.id))
   await writeFile(join(personal,'demo','scripts','main.py'),'new content')
   const [current] = await list()
@@ -149,7 +149,8 @@ test('examples only warn while a missing built-in coverage entry still prevents 
   const entries = [coverage, demo]
   catalogKeys(entries)
   assert.deepEqual(liveGrants({entries, policy:{value:{}}}), [demo.liveKey])
-  assert.deepEqual((await prepareAnalysisExtensions(undefined, ctx, {scenario:'risk-analysis'})).selection, [demo.id])
+  assert.deepEqual((await prepareAnalysisExtensions([coverage.id,demo.id], ctx)).selection, [demo.id])
+  assert.deepEqual((await prepareAnalysisExtensions(undefined, ctx, {scenario:'risk-analysis'})).selection, [])
   assert.deepEqual((await prepareAnalysisExtensions(undefined, ctx, {scenario:'module-analysis'})).selection, [])
   for (const [name,script] of [['coverage-query','coverage_query.py'],['demo','missing.py']]) {
     await mkdir(join(personal,name,'scripts'))

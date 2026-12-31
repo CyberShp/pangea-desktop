@@ -1,4 +1,4 @@
-import { analysisFlows, flowBinding, fingerprint, mcpOnlyFlows } from './flow-bindings.js'
+import { flowBinding, fingerprint, riskDefaults } from './flow-bindings.js'
 import { bindSsh, sshSelection } from './ssh-extension.js'
 
 // Only the Host mints a binding. A Run saves opaque fingerprints, never a
@@ -9,27 +9,26 @@ export { fingerprint }
 export async function prepareAnalysisExtensions(savedSelection = undefined, ctx, {
   required, onOmit, scenario, dataRoot, roles: savedRoles,
 } = {}, buildGuard) {
-  const { readCatalog } = await import('./native-extensions.js')
+  const { extensionPolicy, readCatalog } = await import('./native-extensions.js')
   const restoring = savedSelection !== undefined
-  // Only existing runs may still need the Skill versions in their snapshot.
-  const view = !restoring && mcpOnlyFlows.has(scenario) ? 'mcp' : undefined
-  const { entries, policy, unavailable } = await readCatalog(ctx, {view, buildGuard, dataRoot})
-  const setting = !restoring && analysisFlows.has(scenario) ? flowBinding(policy.value, scenario) : undefined
-  const needed = restoring ? required : setting ? setting.required : policy.value.requiredMcp
-  if (unavailable.mcp && needed?.length) {
+  const risk = !restoring && scenario === 'risk-analysis'
+  // New analyses never inherit the general extension catalog. Only risk
+  // mappings need MCP discovery. Restores still resolve exact version IDs.
+  const { entries, policy, unavailable } = restoring || risk
+    ? await readCatalog(ctx, {view:risk ? 'mcp' : undefined, buildGuard, dataRoot})
+    : {entries:[], policy:extensionPolicy(ctx), unavailable:{}}
+  const mapping = risk ? flowBinding(policy.value, scenario) ?? riskDefaults(entries) : undefined
+  const mandatory = restoring ? required ?? [] : []
+  if (unavailable.mcp && mandatory.length) {
     throw new Error('无法确认分析必需的 MCP 服务，请在 MCP 页面重试。')
   }
   for (const reason of Object.values(unavailable)) onOmit?.(reason + '本次分析跳过该扩展，请注明缺失的实测证据。')
-  // New runs resolve stable locations to the current versions. Restores
-  // only accept original version IDs and never remap through current settings.
   const allowed = restoring ? new Set(Array.isArray(savedSelection) ? savedSelection : [])
-    : setting ? new Set([...setting.skills, ...setting.mcp]) : null
-  const accepts = row => !allowed || allowed.has(restoring ? row.id : row.key)
-  const selected = entries.filter(row => row.eligible && accepts(row))
-  if (setting) {
-    const usable = new Set(selected.map(row => row.key))
-    for (const {key, label} of setting.labels) {
-      if (!usable.has(key) && !needed.includes(key)) onOmit?.('流程绑定的可选扩展「' + label + '」不可用，本次已跳过。')
+    : new Set([mapping?.dts, mapping?.codehub].filter(Boolean))
+  const selected = entries.filter(row => row.eligible && allowed.has(row.id))
+  if (mapping?.labels) {
+    for (const {key, label} of mapping.labels) {
+      if (!selected.some(row => row.id === key)) onOmit?.('风险分析映射的服务「' + label + '」不可用，本次已跳过。')
     }
   }
   const ssh = sshSelection(policy.value)
@@ -39,16 +38,15 @@ export async function prepareAnalysisExtensions(savedSelection = undefined, ctx,
   const rows = selected.some(row => row.kind === 'mcp') ? currentRows(ctx) : new Map()
   const servers = selected.filter(row => row.kind === 'mcp' && rows.has(row.id)).map(row => ({ ...row, generation: rows.get(row.id) }))
   // Restores retain the original selection and mandatory services.
-  const mandatory = restoring || setting ? (needed ?? []) : entries.filter(row => row.required).map(row => row.id)
   for (const id of mandatory) {
     if (!servers.some(server => server.id === id)) {
       const service = entries.find(row => row.id === id)
-      const name = service?.name ?? setting?.labels.find(row => row.key === id)?.label ?? '原任务指定的服务'
+      const name = service?.name ?? '原任务指定的服务'
       throw new Error('分析必需的 MCP ' + name + ' 无法加载，' + (service?.reason || '未连接或配置已更改') + '。')
     }
   }
   for (const row of entries) {
-    if (row.kind !== 'mcp' || !row.configuredOn || !accepts(row) || (setting && !row.eligible)) continue
+    if (row.kind !== 'mcp' || !row.configuredOn || !allowed.has(row.id) || (mapping && !row.eligible)) continue
     if (!row.eligible || !rows.has(row.id)) {
       onOmit?.('跳过可选 MCP ' + row.name + '，' + (row.reason || '连接或配置未生效') + '。请注明缺失的实测证据。')
     }
@@ -56,7 +54,7 @@ export async function prepareAnalysisExtensions(savedSelection = undefined, ctx,
   const roles = {}
   const roleHints = []
   for (const [role, label] of [['dts','DTS 读单'], ['codehub','CodeHub 读取 MR 差异']]) {
-    const id = restoring ? savedRoles?.[role] : setting?.[role]
+    const id = restoring ? savedRoles?.[role] : mapping?.[role]
     if (!id) continue
     const server = servers.find(row => row.id === id)
     if (server) roles[role] = id
@@ -78,9 +76,8 @@ export async function prepareAnalysisExtensions(savedSelection = undefined, ctx,
   return handle
 }
 
-// Enabling all installed skills must not turn a large directory into a
-// startup error. Prefer a complete index with shorter descriptions, and
-// snapshot only complete entries that the worker actually receives.
+// Prefer shorter descriptions when restoring large historical Skill snapshots.
+// Keep only complete entries that the worker actually receives.
 function skillPrompt(services, skills) {
   const limit = 32768
   const prefix = (services ? services + '\n' : '') +

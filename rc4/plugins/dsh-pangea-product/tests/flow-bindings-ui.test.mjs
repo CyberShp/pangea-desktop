@@ -31,7 +31,7 @@ async function mount(t) {
       {kind:'mcp',key:'assistant-only',name:'assistant-chat',assistant:true,eligible:false,state:'connected'},
       {kind:'mcp',key:'mcp-3',name:'build',eligible:false,enabled:true,state:'connected'},
     ],
-    revision:1,bindings:{},unavailable:{},coverageDefault:'skill-1',labels:{'skill-2':'whitebox-v2 · 项目目录包'},
+    revision:1,bindings:{},unavailable:{},riskDefaults:{dts:'mcp-1',codehub:'mcp-2'},coverageDefault:'skill-1',labels:{'skill-2':'whitebox-v2 · 项目目录包'},
     ssh:{environmentId:'',environmentUpdatedAt:''},
   }
   const calls = []
@@ -85,7 +85,7 @@ async function mount(t) {
 test('platform query only lists compatible packages, handles a lost binding and allows an explicit disable or reset',async t=>{
   const {win,doc,fixture,act,events,el,action,choose,updates} = await mount(t)
   const flow = 'coverage-query'
-  assert.equal(doc.querySelectorAll('[data-flow]').length,7)
+  assert.deepEqual(Array.from(doc.querySelectorAll('[data-flow]'),row=>row.dataset.flow),['coverage-query','live-verification','assistant'])
   assert.equal(el('.flow-form'),null)
   assert.match(el('[data-flow=coverage-query]').textContent,/coverage-query/)
   await action(flow,'edit')
@@ -112,43 +112,45 @@ test('platform query only lists compatible packages, handles a lost binding and 
   assert.match(el('[data-flow=coverage-query]').textContent,/coverage-query/)
 })
 
-test('per-scenario MCP membership, required state, risk roles and live candidates never cross over',async t=>{
-  const {doc,el,action,choose,click,updates,fixture} = await mount(t)
+test('risk service mapping only offers eligible MCPs and saves just the two roles',async t=>{
+  const {doc,el,action,choose,click,updates,fixture,events} = await mount(t)
   const flow = 'risk-analysis'
-  await action(flow,'edit')
-  assert.equal(el('[data-flow-item="build"]'),null)
-  assert.equal(el('[data-flow-item="disabled"]'),null)
-  await click('[aria-label="清空Skills"]')
-  await click('[data-flow-item="network"] input')
-  await click('[aria-label="清空MCP"]')
-  await choose('DTS 读单','mcp-1')
-  await choose('CodeHub 读取 MR 差异','mcp-2')
-  assert.equal(el('[data-flow-item="tickets"] input').checked,true)
-  await click('[data-flow-item="tickets"] [data-ext-action=require]')
-  await action(flow,'save')
-  assert.deepEqual(updates[0],{action:'bind-flow',flow,binding:{
-    skills:['skill-3'],mcp:['mcp-1','mcp-2'],required:['mcp-1'],dts:'mcp-1',codehub:'mcp-2'
-  },revision:1})
-  assert.match(el('[data-flow=risk-analysis]').textContent,/DTS · tickets/)
-  assert.match(el('[data-flow=risk-analysis]').textContent,/1 个 Skill/)
-  await action(flow,'edit')
-  await click('[data-flow-item="tickets"] input')
-  assert.equal(el('[aria-label="DTS 读单"]').value,'')
-  await action(flow,'save')
-  assert.deepEqual(fixture.bindings[flow].required,[])
-  assert.deepEqual(fixture.bindings[flow].mcp,['mcp-2'])
-  for (const scene of ['branch-analysis','module-analysis','coverage-analysis']) {
-    const row = el('[data-flow="'+scene+'"]')
-    assert.match(row.textContent,/默认.*2 个 MCP（1 个必需）/)
-    await action(scene,'edit')
-    assert.doesNotMatch(row.textContent,/Skill|技能/i)
-    assert.equal(el('[aria-label="Skills"]'),null)
-    assert.equal(el('[data-flow-item="network"]'),null)
-    assert.equal(el('[aria-label="DTS 读单"]'),null)
-    await click('[data-flow-item="tickets"] [data-ext-action=optional]')
-    await action(scene,'save')
-    assert.deepEqual(fixture.bindings[scene],{skills:[],mcp:['mcp-1','mcp-2'],required:[]})
+  const panel = '[data-risk-services]'
+  const role = name=>el(panel+' select[data-role="'+name+'"]')
+  const save = ()=>click(panel+' [data-ext-action=save]')
+  const reset = ()=>click(panel+' [data-ext-action=reset]')
+  assert.match(el(panel).textContent,/风险分析服务映射/)
+  assert.equal(el(panel).querySelectorAll('select').length,2)
+  assert.equal(el(panel+' input'),null)
+  assert.doesNotMatch(el(panel).textContent,/Skill|技能|必需/i)
+  for (const scene of ['module-analysis','branch-analysis','coverage-analysis',flow]) {
+    assert.equal(el('[data-flow="'+scene+'"]'),null)
   }
+  for (const name of ['dts','codehub']) {
+    assert.deepEqual(Array.from(role(name).options,o=>o.value),['','mcp-1','mcp-2'])
+    assert.equal(role(name).options[0].textContent,'不使用')
+  }
+  assert.equal(role('dts').value,'mcp-1')
+  assert.equal(role('codehub').value,'mcp-2')
+  assert.equal(updates.length,0)
+  await choose('DTS 读单','mcp-2')
+  await save()
+  assert.deepEqual(updates,[{action:'bind-flow',flow,binding:{dts:'mcp-2',codehub:'mcp-2'},revision:1}])
+  assert.match(el('.ext-status').textContent,/风险分析服务映射已保存/)
+  assert.equal(role('dts').value,'mcp-2')
+  await choose('DTS 读单','')
+  await choose('CodeHub 读取 MR 差异','')
+  await save()
+  assert.deepEqual(fixture.bindings[flow],{dts:'',codehub:''})
+  await click('[data-ext-action=refresh]')
+  assert.equal(role('dts').value,'')
+  assert.equal(role('codehub').value,'')
+  await reset()
+  assert.deepEqual(updates.at(-1),{action:'bind-flow',flow,binding:null,revision:3})
+  assert.equal(role('dts').value,'mcp-1')
+  assert.equal(role('codehub').value,'mcp-2')
+  assert.match(el('.ext-status').textContent,/风险分析服务映射已恢复默认/)
+  assert.deepEqual(events,['extensions','extensions','extensions'])
   await action('live-verification','edit')
   assert.match(doc.body.textContent,/内置 liveverify/)
   assert.equal(el('.flow-form [aria-label=MCP]'),null)
@@ -157,32 +159,40 @@ test('per-scenario MCP membership, required state, risk roles and live candidate
   assert.deepEqual(fixture.bindings['live-verification'],{skills:[]})
 })
 
-test('old Skill selections and an unavailable Skill catalog leave MCP-only settings editable',async t=>{
-  const {fixture,el,click,action,updates} = await mount(t)
-  const scenes = ['module-analysis','branch-analysis','coverage-analysis']
-  for (const scene of scenes) {
-    fixture.bindings[scene] = {skills:['skill-1','skill-4','missing'],mcp:['mcp-1'],required:['mcp-1']}
-  }
+test('stale role labels can be cleared and unrelated settings never enter the risk payload',async t=>{
+  const {fixture,el,click,choose,updates} = await mount(t)
+  const save = '[data-risk-services] [data-ext-action=save]'
+  const refresh = ()=>click('[data-ext-action=refresh]')
+  fixture.riskDefaults = {dts:'',codehub:''}
+  await refresh()
+  assert.equal(el('[data-role=dts]').value,'')
+  assert.equal(el('[data-role=codehub]').value,'')
+  fixture.bindings['risk-analysis'] = {dts:'missing',codehub:'mcp-3',mcp:['mcp-1'],required:['mcp-1'],skills:['skill-3']}
+  fixture.labels.missing = '历史读单服务'
   fixture.unavailable.skill = '技能读取失败'
-  await click('[data-ext-action=refresh]')
-  for (const scene of scenes) {
-    const row = el('[data-flow="'+scene+'"]')
-    assert.match(row.textContent,/已指定.*1 个 MCP（1 个必需）/)
-    await action(scene,'edit')
-    assert.doesNotMatch(row.textContent,/Skill|技能|停用|需调整/i)
-    assert.equal(el('[data-ext-action=save]').disabled,false)
-    await click('[data-flow-item="source"] input')
-    await action(scene,'save')
-    assert.deepEqual(updates.at(-1).binding,{skills:[],mcp:['mcp-1','mcp-2'],required:['mcp-1']})
-    await action(scene,'edit')
-    await action(scene,'reset')
-    assert.match(row.textContent,/默认.*2 个 MCP/)
-    assert.doesNotMatch(row.textContent,/Skill/i)
-  }
+  await refresh()
+  assert.match(el('[data-role=dts]').textContent,/历史读单服务.*不可用/)
+  assert.match(el('[data-role=codehub]').textContent,/build.*不可用/)
+  assert.equal(el(save).disabled,true)
+  await choose('DTS 读单','')
+  assert.equal(el(save).disabled,true)
+  await choose('CodeHub 读取 MR 差异','mcp-2')
+  assert.equal(el(save).disabled,false)
+  fixture.revision++
+  await click(save)
+  assert.match(el('.ext-error').textContent,/设置已更改/)
+  assert.equal(el('[data-role=codehub]').value,'mcp-2')
+  await refresh()
+  await choose('DTS 读单','')
+  await choose('CodeHub 读取 MR 差异','mcp-2')
+  await click(save)
+  assert.deepEqual(updates.at(-1).binding,{dts:'',codehub:'mcp-2'})
+  assert.doesNotMatch(el('[data-risk-services]').textContent,/不可用/)
   fixture.unavailable = {mcp:'服务读取失败'}
-  await click('[data-ext-action=refresh]')
-  await action('branch-analysis','edit')
-  assert.equal(el('[data-ext-action=save]').disabled,true)
+  await refresh()
+  assert.equal(el(save).disabled,true)
+  assert.equal(el('[data-role=dts]').disabled,true)
+  assert.equal(el('[data-role=codehub]').disabled,true)
 })
 
 test('failed save retains user edits, stale views reload and discussion links go to management only',async t=>{
@@ -215,17 +225,17 @@ test('failed save retains user edits, stale views reload and discussion links go
   await show('mcp')
   assert.equal(el('[aria-label="SSH 环境"]'),null)
   assert.equal(el('[data-ext-action=optional]'),null)
-  assert.doesNotMatch(doc.body.textContent,/设为分析必需|改为可选/)
+  assert.doesNotMatch(doc.body.textContent,/分析必需|改为可选|各分析场景|新分析自动使用/)
   await show('extensions',false)
   fixture.unavailable.skill='技能读取失败'
   await show()
   assert.match(el('[role=alert]').textContent,/技能读取失败/)
-  await action('risk-analysis','edit')
+  await action('live-verification','edit')
   assert.equal(el('[data-ext-action=save]').disabled,true)
   fixture.unavailable = {}
   await act(()=>win.dispatchEvent(new win.Event('pangea-bindings-changed')))
   assert.equal(el('[data-ext-action=save]').disabled,false)
-  await action('risk-analysis','cancel')
+  await action('live-verification','cancel')
   fixture.ssh.environmentId = 'removed'
   await click('[data-ext-action=refresh]')
   assert.match(el('[aria-label="SSH MCP"]').textContent,/原连接已变化/)
@@ -236,6 +246,7 @@ test('failed save retains user edits, stale views reload and discussion links go
 test('build installation is explicit for archives and never offered on a standalone skill page',async t=>{
   const {win,act,show,el,click,events,updates} = await mount(t)
   await show('skills')
+  assert.doesNotMatch(win.document.body.textContent,/风险分析/)
   const select = (mode,name)=>act(()=>{
     const input = el('[data-ext-action="'+mode+'"] input')
     Object.defineProperty(input,'files',{value:[new win.File(['sample'],name)]})

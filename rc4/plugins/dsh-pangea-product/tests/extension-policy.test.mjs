@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { analysisMcpServers, fingerprint, prepareAnalysisExtensions } from '../analysis-extensions.js'
 import { installBuildProviders } from '../build-providers.js'
 import { forwardingReason, POLICY, readCatalog, readExtensionBody } from '../native-extensions.js'
-import { bindingPatch } from '../flow-bindings.js'
+import { bindingPatch, bindingView, riskDefaults } from '../flow-bindings.js'
 
 test('forwarding evaluates option boundaries and reserved names without echoing credential values', () => {
   const reason = (args, more = {}, name = 'sshelper') => forwardingReason({
@@ -57,9 +57,11 @@ test('only Python interpreter -u can be forwarded through a connected analysis b
   const { ctx, value, id } = await fixture(t, server)
   const {entries} = await readCatalog(ctx)
   assert.equal(entries.find(row => row.id === id).eligible, true)
-  const scenario = 'branch-analysis'
-  Object.assign(value, bindingPatch({flow:scenario, binding:{mcp:[id], required:[id]}}, entries, value))
+  const scenario = 'risk-analysis'
+  Object.assign(value, bindingPatch({flow:scenario, binding:{dts:id, codehub:id}}, entries, value))
   const selected = await prepareAnalysisExtensions(undefined, ctx, {scenario})
+  assert.deepEqual(selected.roles, {dts:id, codehub:id})
+  assert.deepEqual(selected.required, [])
   assert.deepEqual(analysisMcpServers(selected), [{name:'sshelper', command:'python', args:server.args, env:[]}])
   const reason = (command, args) => forwardingReason({ name:'demo', state:'on',
     raw:{ serverName:'demo', transport:'stdio', command, args } })
@@ -74,22 +76,22 @@ test('only Python interpreter -u can be forwarded through a connected analysis b
   assert.match(reason('curl', ['-u','user']), /认证/)
 })
 
-test('connected MCPs need no separate flag, negotiate HTTP per worker and drop stale connections', async t => {
+test('restored MCPs negotiate HTTP per worker and drop stale connections', async t => {
   const { ctx, id, value } = await fixture(t)
   const warnings = []
   const disconnected = { ...ctx, mcpManager: { list: () => [] } }
-  const offline = await prepareAnalysisExtensions(undefined, disconnected, { onOmit: message => warnings.push(message) })
+  const offline = await prepareAnalysisExtensions([id], disconnected, { onOmit: message => warnings.push(message) })
   assert.deepEqual(offline.selection, [])
   assert.match(warnings.pop(), /可选 MCP sshelper.*连接/)
-  const optional = await prepareAnalysisExtensions(undefined, ctx, { onOmit: message => warnings.push(message) })
+  const optional = await prepareAnalysisExtensions([id], ctx, { onOmit: message => warnings.push(message) })
   assert.deepEqual(optional.required, [])
   assert.equal(analysisMcpServers(optional, {http:true})[0].type, 'http')
   for (const caps of [undefined, {}, {http:false}]) assert.deepEqual(analysisMcpServers(optional, caps), [])
   assert.equal(warnings.length, 3)
   assert.match(warnings[0], /可选 MCP sshelper.*HTTP MCP.*实测证据/)
   value.requiredMcp = [id]
-  await assert.rejects(prepareAnalysisExtensions(undefined, disconnected), /必需.*未连接/)
-  const required = await prepareAnalysisExtensions(undefined, ctx)
+  await assert.rejects(prepareAnalysisExtensions([id], disconnected, {required:[id]}), /必需.*未连接/)
+  const required = await prepareAnalysisExtensions([id], ctx, {required:[id]})
   assert.deepEqual(required.required, [id])
   assert.throws(() => analysisMcpServers(required, {}), /分析必需的 MCP sshelper.*HTTP/)
   assert.equal(analysisMcpServers(required, {http:true}).length, 1)
@@ -104,37 +106,106 @@ test('connected MCPs need no separate flag, negotiate HTTP per worker and drop s
   await assert.rejects(prepareAnalysisExtensions(required.selection, ctx, { required:required.required }), /分析必需.*未连接/)
 })
 
-test('new module, branch and coverage runs skip Skills but retain MCP and historical selections', async t => {
+test('only the two risk roles survive older analysis settings, including missing services', async t => {
+  const { ctx, id, value } = await fixture(t)
+  const flow = 'risk-analysis'
+  const legacy = { flow, skills:['old-skill'], mcp:[id,'stale','unrelated'], required:['unrelated'],
+    dts:id, codehub:'stale', labels:[{key:id,label:'sshelper'}, {key:'stale',label:'old hub'},
+      {key:'old-skill',label:'custom'}, {key:'unrelated',label:'unrelated'}] }
+  value.flowBindings = [legacy]
+  value.requiredMcp = ['unrelated']
+  const { entries } = await readCatalog(ctx)
+  const {bindings,labels} = bindingView(entries, value)
+  assert.deepEqual(bindings, {[flow]:{dts:id,codehub:'stale'}})
+  assert.deepEqual(labels, {[id]:'sshelper',stale:'old hub'})
+  const notices = []
+  const run = await prepareAnalysisExtensions(undefined,ctx,{scenario:flow,onOmit:m=>notices.push(m)})
+  assert.deepEqual(run.selection, [id])
+  assert.deepEqual(run.required, [])
+  assert.deepEqual(run.roles, {dts:id})
+  assert.match(run.prompt,/DTS 读单使用 MCP "sshelper"/)
+  assert.match(run.prompt,/CodeHub.*不可用/)
+  assert.deepEqual(notices.length,1)
+  assert.match(notices[0], /old hub/)
+  for (const binding of [{dts:id,codehub:'',skills:[]}, {mcp:[id]}, {required:[]}, {}, {dts:0,codehub:''}]) {
+    assert.throws(()=>bindingPatch({flow,binding},entries,value),{status:400})
+  }
+  assert.throws(()=>bindingPatch({flow,binding:{dts:'stale',codehub:''}},entries,value),{status:409})
+})
+
+test('risk defaults require unique, eligible exact names and explicit choices never remap', async t => {
+  const {ctx, id, value} = await fixture(t, {transport:'stdio',command:'node'})
+  const entries = [
+    {kind:'mcp',name:'DTS-mcp',eligible:true,key:'a'},
+    {kind:'mcp',name:'codehub-mcp',eligible:true,key:'b'},
+    {kind:'skill',name:'DTS-mcp',eligible:true,key:'c'},
+    {kind:'mcp',name:'codehub-mcp-extra',eligible:true,key:'d'},
+  ]
+  assert.deepEqual(riskDefaults(entries), {dts:'a',codehub:'b'})
+  entries.push({...entries[0],key:'other'})
+  entries[1].eligible = false
+  assert.deepEqual(riskDefaults(entries), {dts:'',codehub:''})
+  const flow = 'risk-analysis'
+  const original = (await readCatalog(ctx)).entries
+  Object.assign(value, bindingPatch({flow,binding:{dts:id,codehub:''}},original,value))
+  const raw = {serverName:'DTS-mcp', transport:'stdio',command:'node'}
+  ctx.get('connectors').watchServers = async function* () {
+    yield {available:true,servers:[{name:raw.serverName,raw,id:'new-row',state:'on'}]}
+  }
+  ctx.mcpManager.list = () => [{name:raw.serverName,status:{state:'connected',connectedAt:2}}]
+  ctx.get('configEditor').configuration = () => [{inserted:true,entry:{
+    options:{name:'@deepseek-ai/dsh-mcp-manager/server',id:'new-row',config:raw},fiber:{uid:'new'}}}]
+  const run = () => prepareAnalysisExtensions(undefined,ctx,{scenario:flow})
+  assert.deepEqual((await run()).selection, [])
+  Object.assign(value,bindingPatch({flow,binding:{dts:'',codehub:''}},[],value))
+  assert.deepEqual((await run()).selection, [])
+  Object.assign(value,bindingPatch({flow,binding:null},[],value))
+  const newId = fingerprint(['mcp','new-row',raw])
+  assert.deepEqual((await run()).roles,{dts:newId})
+})
+
+test('new analysis runs ignore generic settings and never scan Skills, historical runs keep their IDs', async t => {
   const { root, value, ctx, id } = await fixture(t)
   const folder = join(root, 'personal', 'analysis-marker')
   await mkdir(folder, {recursive:true})
   await writeFile(join(folder, 'SKILL.md'), 'Skill page')
-  const skill = (await readCatalog(ctx)).entries.find(row => row.kind === 'skill')
-  const risk = await prepareAnalysisExtensions(undefined, ctx, {scenario:'risk-analysis'})
-  assert.deepEqual(risk.selection, [id, skill.id])
-  assert.match(risk.prompt, /analysis-marker/)
-
-  const scenarios = ['module-analysis', 'branch-analysis', 'coverage-analysis']
-  let scans = 0
+  const {entries} = await readCatalog(ctx)
+  const skill = entries.find(row => row.kind === 'skill')
+  const scenarios = ['module-analysis','branch-analysis','coverage-analysis','risk-analysis',undefined]
+  let scans = 0, mcpScans = 0
   ctx.skills.list = async () => { scans++; return [] }
+  const list = ctx.mcpManager.list
+  ctx.mcpManager.list = () => {mcpScans++; return list()}
   for (const scenario of scenarios) {
-    const legacy = { flow:scenario, skills:[skill.key, 'deleted'], mcp:[id], required:[id],
-      labels:[{key:skill.key, label:skill.name}, {key:'deleted', label:'removed-skill'}, {key:id, label:'sshelper'}] }
+    const legacy = { flow:scenario, skills:[skill.key], mcp:[id], required:[id], dts:'',codehub:'',
+      labels:[{key:skill.key, label:skill.name},{key:id, label:'sshelper'}] }
+    value.requiredMcp = [id,'missing']
     for (const bindings of [undefined, [legacy]]) {
       value.flowBindings = bindings
       const warnings = []
+      mcpScans = 0
       const run = await prepareAnalysisExtensions(undefined, ctx, {scenario, onOmit:m=>warnings.push(m)})
       assert.equal(scans, 0, scenario)
+      if (scenario !== 'risk-analysis') assert.equal(mcpScans,0)
       assert.deepEqual(warnings, [])
-      assert.deepEqual(run.selection, [id])
-      assert.deepEqual(run.required, bindings ? [id] : [])
-      assert.doesNotMatch(run.prompt, /技能目录|SKILL\.md|analysis-marker|removed-skill/)
-      assert.equal(analysisMcpServers(run, {http:true})[0].name, 'sshelper')
+      assert.deepEqual(run.selection, [])
+      assert.deepEqual(run.required, [])
+      assert.equal(run.prompt, '')
+      assert.deepEqual(analysisMcpServers(run, {http:true}), [])
+      const view = bindingView(entries,value)
+      assert.deepEqual(view.labels,{})
+      if (scenario !== 'risk-analysis') {
+        assert.deepEqual(view.bindings,{})
+        for (const binding of [null, {skills:[],mcp:[id],required:[]}]) {
+          assert.throws(()=>bindingPatch({flow:scenario,binding},entries,value), {status:400})
+        }
+      }
     }
   }
   for (const scenario of scenarios) {
-    const restored = await prepareAnalysisExtensions([skill.id], ctx, {scenario})
-    assert.deepEqual(restored.selection, [skill.id])
+    const restored = await prepareAnalysisExtensions([id,skill.id], ctx, {scenario,required:[id]})
+    assert.deepEqual(restored.selection, [id,skill.id])
+    assert.deepEqual(restored.required, [id])
     assert.match(restored.prompt, /analysis-marker/)
   }
 })
@@ -154,12 +225,12 @@ test('updated directory packages are available immediately, restored runs retain
   const rows = await catalog()
   assert.deepEqual(rows.map(row => row.source), ['项目目录包','本地目录包'])
   assert.ok(rows.every(row => row.eligible && row.liveKey))
-  const first = await prepareAnalysisExtensions(undefined, ctx)
+  const first = await prepareAnalysisExtensions(rows.map(row=>row.id), ctx)
   assert.match(first.prompt, /coverage-query/)
   await writeFile(rows[1].path, 'Edited page')
   const current = (await catalog())[1]
   assert.notEqual(current.liveKey, rows[1].liveKey)
-  assert.ok((await prepareAnalysisExtensions(undefined, ctx)).selection.includes(current.id))
+  assert.ok((await prepareAnalysisExtensions([current.id], ctx)).selection.includes(current.id))
   assert.doesNotMatch((await prepareAnalysisExtensions(first.selection, ctx)).prompt, /coverage-query/)
 })
 
@@ -169,9 +240,9 @@ test('build-only servers are identified consistently in the page and in worker s
   const {entries} = await readCatalog(ctx, {buildGuard})
   assert.equal(entries[0].eligible, false)
   assert.match(entries[0].reason, /绑定自动化构建/)
-  assert.deepEqual((await prepareAnalysisExtensions(undefined, ctx, {}, buildGuard)).selection, [])
+  assert.deepEqual((await prepareAnalysisExtensions([id], ctx, {}, buildGuard)).selection, [])
   value.requiredMcp = [id]
-  await assert.rejects(prepareAnalysisExtensions(undefined, ctx, {}, buildGuard), /绑定自动化构建/)
+  await assert.rejects(prepareAnalysisExtensions([id], ctx, {required:[id]}, buildGuard), /绑定自动化构建/)
 })
 
 test('a transient build-store outage preserves known reservations without blocking unrelated MCPs', async t => {
@@ -182,7 +253,7 @@ test('a transient build-store outage preserves known reservations without blocki
     serial:async()=>{throw Error('store unavailable')},
   })
   const dispatch = name => handlers.get('tools/execute')({name}, ()=>'ok')
-  const analysis = () => prepareAnalysisExtensions(undefined,ctx,{},guard)
+  const analysis = () => prepareAnalysisExtensions([id],ctx,{},guard)
   assert.ok((await dispatch('mcp__sshelper__lookup')).isError)
   assert.deepEqual((await analysis()).selection, [])
   const bind = provider => handlers.get('pangea/build-guard-changed')([{kind:'mcp',provider,tools:{start:'start'}}])
@@ -199,7 +270,7 @@ test('a transient build-store outage preserves known reservations without blocki
   assert.deepEqual((await analysis()).selection,[id])
 })
 
-test('large automatic catalogs shorten descriptions before omitting whole entries without blocking analysis', async t => {
+test('large historical catalogs shorten descriptions before omitting whole entries without blocking analysis', async t => {
   const { ctx, root, id } = await fixture(t)
   const install = async (start, stop) => {
     for (let i = start; i < stop; i++) {
@@ -209,7 +280,10 @@ test('large automatic catalogs shorten descriptions before omitting whole entrie
     }
   }
   const notices = []
-  const prepare = () => prepareAnalysisExtensions(undefined, ctx, {onOmit:m=>notices.push(m)})
+  const prepare = async () => {
+    const {entries} = await readCatalog(ctx)
+    return prepareAnalysisExtensions(entries.map(row=>row.id), ctx, {onOmit:m=>notices.push(m)})
+  }
   await install(0, 50)
   const small = await prepare()
   assert.equal(small.selection.length, 51)
@@ -252,9 +326,9 @@ test('malformed MCP data disables optional forwarding but preserves mandatory ch
   const { ctx, id, value } = await fixture(t)
   const healthy = ctx.mcpManager.list
   const notices = []
-  const binding = await prepareAnalysisExtensions(undefined,ctx,{onOmit:text=>notices.push(text)})
+  const binding = await prepareAnalysisExtensions([id],ctx,{onOmit:text=>notices.push(text)})
   value.requiredMcp = [id]
-  const mandatory = await prepareAnalysisExtensions(undefined,ctx)
+  const mandatory = await prepareAnalysisExtensions([id],ctx,{required:[id]})
   ctx.mcpManager.list = () => ({unexpected:'sensitive provider details'})
   ctx.skills.list = async () => [{ name:'sample', description:'available' }]
   const {unavailable,entries} = await readCatalog(ctx)
@@ -263,15 +337,15 @@ test('malformed MCP data disables optional forwarding but preserves mandatory ch
   assert.deepEqual(analysisMcpServers(binding,{http:true}), [])
   assert.match(notices[0],/MCP.*缺失/)
   assert.throws(() => analysisMcpServers(mandatory,{http:true}), /必需.*重试/)
-  await assert.rejects(prepareAnalysisExtensions(undefined,ctx), /必需.*重试/)
+  await assert.rejects(prepareAnalysisExtensions([id],ctx,{required:[id]}), /必需.*重试/)
   assert.deepEqual((await prepareAnalysisExtensions([],ctx)).selection, [])
   value.requiredMcp = []
-  const optional = await prepareAnalysisExtensions(undefined,ctx,{onOmit:text=>notices.push(text)})
+  const optional = await prepareAnalysisExtensions([id],ctx,{onOmit:text=>notices.push(text)})
   assert.deepEqual(optional.selection, [])
   assert.doesNotMatch(JSON.stringify(notices), /sensitive/)
   ctx.mcpManager.list = healthy
   assert.deepEqual((await readCatalog(ctx)).unavailable,{})
-  assert.deepEqual((await prepareAnalysisExtensions(undefined,ctx)).selection,[id])
+  assert.deepEqual((await prepareAnalysisExtensions([id],ctx)).selection,[id])
 })
 
 test('构建目录与普通技能目录共享上传上限，其他操作仍限制为 512 KiB', async () => {

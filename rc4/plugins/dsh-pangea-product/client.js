@@ -355,14 +355,11 @@ window.__ModuleLoader__.load({
 
     const flows = [
       ['coverage-query', '平台查询覆盖率'],
-      ['module-analysis', '模块分析'],
-      ['branch-analysis', '分支分析'],
-      ['risk-analysis', '风险分析'],
-      ['coverage-analysis', '覆盖率分析'],
       ['live-verification', '真机核验'],
       ['assistant', '讨论助手'],
     ]
-    const mcpOnlyFlows = new Set(['module-analysis','branch-analysis','coverage-analysis'])
+    const riskFlow = 'risk-analysis'
+    const riskTitle = '风险分析服务映射'
     const bindingStyle = `
       [data-native-extensions=bindings] { padding:20px 24px; margin:0; min-width:0; max-width:none; background:white; border:1px solid var(--pangea-hairline); border-radius:16px; container:bindings / inline-size }
       [data-flow] { border-top:1px solid var(--pangea-hairline) }
@@ -382,12 +379,15 @@ window.__ModuleLoader__.load({
       [data-flow] .flow-list small { display:block; font-size:12px; color:var(--pangea-muted) }
       [data-flow] .flow-list .ext-action { padding:3px 9px; font-size:12px; min-height:30px; white-space:nowrap }
       [data-flow] .flow-list .ext-info { padding:14px }
-      [data-flow] .flow-list [data-ext-action=optional] { color:#0c55b5; background:#eaf2ff; border-color:#b7d5ff }
+      [data-risk-services] .ext-bar { align-items:flex-end; margin-top:12px }
+      [data-risk-services] label { flex:1 1 210px; min-width:0; font-size:13px }
+      [data-risk-services] select { display:block; width:100%; margin-top:5px; text-overflow:ellipsis }
+      [data-risk-services] button { min-height:42px }
       [data-flow] .flow-form select { display:block; width:100%; margin-top:6px; background:white }
       [data-flow] .flow-form .ext-search { flex:1 1 235px; max-width:360px; font-size:13px }
-      [data-flow] .ext-action[data-ext-action=save] { color:white; border-color:var(--pangea-blue); background:var(--pangea-blue) }
-      [data-flow] .ext-action[data-ext-action=save]:enabled:hover { color:white; background:var(--pangea-blue-hover) }
-      [data-flow] .ext-action[data-ext-action=save]:disabled { opacity:.6 }
+      [data-native-extensions=bindings] .ext-action[data-ext-action=save] { color:white; border-color:var(--pangea-blue); background:var(--pangea-blue) }
+      [data-native-extensions=bindings] .ext-action[data-ext-action=save]:enabled:hover { color:white; background:var(--pangea-blue-hover) }
+      [data-native-extensions=bindings] .ext-action[data-ext-action=save]:disabled { opacity:.6 }
       [data-flow] .ext-action[data-ext-action=edit] { color:var(--pangea-link); border-color:#c7ddf8; min-width:72px }
       [data-flow] .flow-link { padding:2px 0; font-size:13px; border:0; background:none; color:var(--pangea-link) }
       [data-flow] .flow-link:hover { text-decoration:underline }
@@ -409,30 +409,44 @@ window.__ModuleLoader__.load({
       type:'button', className:'ext-action', 'data-ext-action':action, ...props
     }, props['aria-busy'] && wait(), label)
     const flowKeys = value => value.skill !== undefined ? (value.skill ? [value.skill] : []) : [...value.skills, ...(value.mcp || [])]
-    const canUse = (entry, flow) => entry.key && (!mcpOnlyFlows.has(flow) || entry.kind === 'mcp') &&
-      (flow === 'coverage-query' ? entry.coverage :
-      flow === 'live-verification' ? entry.live : flow === 'assistant' ? entry.assistant : entry.eligible)
+    const canUse = (entry, flow) => entry.key && (flow === 'coverage-query' ? entry.coverage :
+      flow === 'live-verification' ? entry.live : entry.assistant)
     function flowChoice(flow, view) {
-      const saved = view.bindings[flow]
-      // Previous versions could save Skills here. Keep those keys out of validation and MCP updates.
-      if (saved) return mcpOnlyFlows.has(flow) ? {skills:[],mcp:saved.mcp,required:saved.required} : saved
+      if (view.bindings[flow]) return view.bindings[flow]
       if (flow === 'coverage-query') return { skill:view.coverageDefault || '' }
       const keys = kind => view.entries.filter(e=>e.kind === kind && canUse(e, flow)).map(e=>e.key)
       const skills = keys('skill')
-      if (flow === 'live-verification') return { skills }
-      if (flow === 'assistant') return { skills, mcp:keys('mcp') }
-      const required = view.entries.filter(e=>e.kind === 'mcp' && e.required && e.key).map(e=>e.key)
-      return { skills, mcp:[...new Set([...keys('mcp'), ...required])], required }
+      return flow === 'assistant' ? {skills, mcp:keys('mcp')} : {skills}
     }
     function choiceSummary(flow, choice, label) {
       if (flow === 'coverage-query') return choice.skill ? label(choice.skill) : '未选择查询技能'
-      const parts = mcpOnlyFlows.has(flow) ? [] : [choice.skills.length + ' 个 Skill']
-      if (choice.mcp) {
-        parts.push(choice.mcp.length + ' 个 MCP' + (choice.required?.length ? '（' + choice.required.length + ' 个必需）' : ''))
-        if (choice.dts) parts.push('DTS · ' + label(choice.dts))
-        if (choice.codehub) parts.push('CodeHub · ' + label(choice.codehub))
-      } else parts.push('内置 liveverify 通道')
-      return parts.join('　')
+      return choice.skills.length + ' 个 Skill　' + (choice.mcp ? choice.mcp.length + ' 个 MCP' : '内置 liveverify 通道')
+    }
+
+    function RiskServices({view, label, pending, save}) {
+      const saved = view.bindings[riskFlow]
+      const [draft,setDraft] = useState(null)
+      // Clearing a role is an explicit opt-out. Only resetting the mapping restores the defaults.
+      const {dts = '', codehub = ''} = draft ?? saved ?? view.riskDefaults ?? {}
+      const choice = {dts,codehub}
+      const servers = view.entries.filter(entry=>entry.kind === 'mcp' && entry.key && entry.eligible)
+      const missing = key => !!key && !servers.some(entry=>entry.key === key)
+      const invalid = missing(dts) || missing(codehub)
+      const disabled = pending || !!view.unavailable?.mcp
+      function roleSelect(role, name) {
+        const key = choice[role]
+        return h('label',null,name,h('select',{className:'ext-action','data-role':role,'aria-label':name,
+          value:key,disabled,onChange:e=>setDraft({...choice,[role]:e.target.value})},
+          h('option',{value:''},'不使用'),
+          missing(key) && h('option',{value:key,disabled:true},label(key)+' · 不可用'),
+          servers.map(entry=>h('option',{key:entry.key,value:entry.key},entry.name))))
+      }
+      return h('article',{'data-risk-services':true,'aria-label':riskTitle,className:'ext-box'},
+        title(riskTitle,'默认匹配 DTS-mcp 和 codehub-mcp。选择「不使用」可停用对应服务。'),
+        bar(roleSelect('dts','DTS 读单'),roleSelect('codehub','CodeHub 读取 MR 差异'),
+          stack(flowButton('reset','恢复默认',{disabled:disabled || (!saved && !draft),onClick:()=>saved ? save(null) : setDraft(null)}),
+            flowButton('save','保存映射',{disabled:disabled || invalid,onClick:()=>save(choice)}))),
+        invalid && !view.unavailable?.mcp && h('p',{className:'ext-warn'},'原服务已不可用，请重新选择或改为「不使用」。'))
     }
 
     function FlowEditor({ flow, choice, custom, view, catalog, label, unavailable, pending, error, save, close }) {
@@ -442,18 +456,10 @@ window.__ModuleLoader__.load({
       const invalid = flowKeys(draft).some(key=>!eligible(key))
       const update = patch => setDraft({...draft, ...patch})
       const candidates = view.entries.filter(e=>canUse(e, flow))
-      const servers = candidates.filter(e=>e.kind === 'mcp')
       const term = search.trim().toLowerCase()
       const matching = key => !term || [label(key), catalog.get(key)?.description].some(s=>s?.toLowerCase().includes(term))
       const toggle = (values, key) => values.includes(key) ? values.filter(k=>k!==key) : [...values, key]
-      function select(group, keys) {
-        const patch = { [group]:keys }
-        if (group === 'mcp') {
-          if (draft.required) patch.required = draft.required.filter(k=>keys.includes(k))
-          for (const role of ['dts','codehub']) if (draft[role] && !keys.includes(draft[role])) patch[role] = ''
-        }
-        update(patch)
-      }
+      const select = (group, keys) => update({[group]:keys})
       function list(group, kind, name) {
         const selected = draft[group]
         // Keep rows stationary while checking a long list. Missing saved entries
@@ -468,29 +474,14 @@ window.__ModuleLoader__.load({
             options.map(key=>{
               const entry = catalog.get(key)
               const selectedNow = selected.includes(key)
-              const mandatory = draft.required?.includes(key)
               const detail = !eligible(key) ? (entry?.reason || (entry?.state && states[entry.state]) || '已停用或移除') :
                 kind === 'skill' ? entry.source || (entry.managed ? '工作台单文件' : '由提供方管理') : entry.toolCount != null ? entry.toolCount + ' 个工具' : ''
               return h('div', {key,className:'ext-bar','data-flow-item':entry?.name},
                 h('label',{title:entry?.description},
                   h('input',{type:'checkbox',checked:selectedNow,disabled:pending,'aria-label':label(key),
                     onChange:()=>select(group,toggle(selected,key))}),
-                  h('span',null, entry?.name || label(key), detail && h('small',{style:eligible(key) ? null : {color:'var(--pangea-warning)'}},detail))),
-                kind === 'mcp' && draft.required && selectedNow && flowButton(mandatory?'optional':'require',mandatory?'必需':'可选',{
-                  'aria-label':label(key)+(mandatory?'改为可选':'设为必需'),title:mandatory?'改为可选':'设为必需',disabled:pending,
-                  onClick:()=>update({required:toggle(draft.required,key)}),
-                }))
+                  h('span',null, entry?.name || label(key), detail && h('small',{style:eligible(key) ? null : {color:'var(--pangea-warning)'}},detail))))
             })))
-      }
-      function roleSelect(role, name) {
-        return h('label',null,name,h('select',{className:'ext-action','aria-label':name,value:draft[role] || '',disabled:pending,
-          onChange:e=>{
-            const key = e.target.value
-            update({[role]:key,mcp:key && !draft.mcp.includes(key) ? [...draft.mcp,key] : draft.mcp})
-          }},
-          h('option',{value:''},'不指定'),
-          draft[role] && !eligible(draft[role]) && h('option',{value:draft[role],disabled:true},label(draft[role])+' · 不可用'),
-          servers.map(e=>h('option',{key:e.key,value:e.key},e.name))))
       }
       const actions = stack(
         flowButton('cancel','取消',{disabled:pending,onClick:close}),
@@ -506,13 +497,11 @@ window.__ModuleLoader__.load({
             '暂无兼容技能。请在 Skills 中安装包含 SKILL.md 和 scripts/coverage_query.py 的目录包。'))
         : h('div',null,
           bar(info(flow === 'assistant' ? '控制助手自动调用的会话技能和 MCP。手动 / 命令仍可使用，SSH 在下方配置。' :
-            draft.mcp ? '勾选对当前分析开放的工具。必需的 MCP 不可用时，该分析无法启动。' :
             '单条和批量核验将从已选技能中按用例匹配。设备由任务指定。'),
             h('input',{type:'search',className:'ext-search',value:search,'aria-label':'筛选工具',placeholder:'搜索名称、来源或说明',
               onChange:e=>setSearch(e.target.value)}))),
         flow !== 'coverage-query' && h('div',{className:'flow-fields'},
-          !mcpOnlyFlows.has(flow) && list('skills','skill','Skills'), draft.mcp && list('mcp','mcp','MCP')),
-        flow === 'risk-analysis' && h('div',{className:'flow-fields'},roleSelect('dts','DTS 读单'),roleSelect('codehub','CodeHub 读取 MR 差异')),
+          list('skills','skill','Skills'), draft.mcp && list('mcp','mcp','MCP')),
         invalid && !unavailable && h('p',{className:'ext-warn'},'原绑定中有不可用的工具，请重新启用或调整选择。'),
         error && h('p',{role:'alert',className:'ext-error'},error),
         bar(custom ? flowButton('reset','恢复默认',{disabled:pending,onClick:()=>save(null)}) :
@@ -549,7 +538,7 @@ window.__ModuleLoader__.load({
           if (input) {
             edit('')
             setNotice(input.action === 'select-ssh' ? '已更新 SSH 环境' :
-              flows.find(([flow])=>flow===input.flow)[1] + (input.binding ? '已保存' : '已恢复默认'))
+              (input.flow === riskFlow ? riskTitle : flows.find(([flow])=>flow===input.flow)[1]) + (input.binding ? '已保存' : '已恢复默认'))
             window.dispatchEvent(new window.CustomEvent('pangea-bindings-changed',{detail:{source:'extensions'}}))
           }
         } catch (e) {
@@ -580,7 +569,7 @@ window.__ModuleLoader__.load({
       function row([flow, name]) {
         const custom = !!view.bindings[flow]
         const choice = flowChoice(flow,view)
-        const unavailable = (!mcpOnlyFlows.has(flow) && view.unavailable?.skill) || (choice.mcp && view.unavailable?.mcp)
+        const unavailable = view.unavailable?.skill || (choice.mcp && view.unavailable?.mcp)
         const invalid = flowKeys(choice).some(key=>!canUse(catalog.get(key) || {},flow))
         const warn = unavailable || invalid || (!custom && flow==='coverage-query' && !choice.skill)
         const status = unavailable ? '待刷新' : invalid ? '需调整' : warn ? '未配置' :
@@ -606,6 +595,8 @@ window.__ModuleLoader__.load({
         notice && h('p',{role:'status',className:'ext-status'},notice),
         Object.values(view?.unavailable || {}).map(message=>h('p',{role:'alert',className:'ext-error',key:message},message)),
         view && h('div',{style:{marginTop:16}},flows.map(row),
+          h(RiskServices,{key:JSON.stringify([scope?.cwd,view.bindings[riskFlow]]),view,label,pending,
+            save:binding=>refresh({action:'bind-flow',flow:riskFlow,binding})}),
           view.ssh && h(SshPanel,{selection:view.ssh,refresh,pending,revision:view})))
     }
 
@@ -755,7 +746,7 @@ window.__ModuleLoader__.load({
       function removeAction(item) {
         if (!item.id || !(skills ? item.removable : item.deletable)) return null
         const message = item.unregisterOnly ? '仅取消注册，保留源文件。' :
-          skills ? '保留备份。' : centralized ? '相关流程可能需要重新绑定。' : item.required ? '同时取消分析必需。' : ''
+          skills ? '保留备份。' : '相关流程可能需要重新绑定。'
         const control = removing !== item.id ? button('delete','删除',()=>setRemoving(item.id)) :
           h('div',{className:'ext-confirm',role:'group','aria-label':'删除 ' + item.name},
             h('span',null,'删除「' + item.name + '」？' + message),
@@ -773,7 +764,7 @@ window.__ModuleLoader__.load({
           warnings.map((warning,i)=>h('div',{key:i,className:'ext-warn'},warning)))
       }
       const row = item => {
-        const { name, enabled, eligible, managed, state, description, id, toolCount, source, required, reason } = item
+        const { name, enabled, eligible, managed, state, description, id, toolCount, source, reason } = item
         const summary = managed || source ? description : builtins.get(name) ?? description
         const incomplete = enabled && item.missingScript
         const status = skills ? (incomplete ? '缺少脚本' : enabled ? '已启用' : '已停用') : (states[state] || state)
@@ -784,13 +775,10 @@ window.__ModuleLoader__.load({
           h('div', { className:'ext-copy' },
             stack(h('strong', null, name),
               h('span', { className:'ext-tile', 'data-enabled':!!enabled && !incomplete }, !skills && state === 'connecting' && wait('queued'), status),
-              skills && h('span', { className:'ext-tile' }, source || (managed ? '工作台单文件' : '由提供方管理')),
-              !centralized && required && h('span', { className:'ext-tile' }, '分析必需')),
+              skills && h('span', { className:'ext-tile' }, source || (managed ? '工作台单文件' : '由提供方管理'))),
             note && info(note),
             (item.package || !!item.warnings?.length) && packageInfo(item)),
           stack(canUpdate && button('update', item.package ? '更新整包' : '用所选文件更新', () => install(id)),
-            !centralized && !skills && (eligible || required) && button(required ? 'optional' : 'require', required ? '改为可选' : '设为分析必需',
-              () => refresh({ action:required ? 'optional' : 'require', id })),
             managed && button(enabled ? 'disable' : 'enable', enabled ? '停用' : '启用', () => refresh({ action: enabled ? 'disable' : 'enable', id })),
             removeAction(item)))
       }
@@ -845,12 +833,12 @@ window.__ModuleLoader__.load({
           view.canRestorePackages && button('restore-packages','恢复已移除的外部目录注册',()=>refresh({action:'restore-packages'}))),
         !centralized && !skills && servers && view.ssh && h(SshPanel,{selection:view.ssh,pending,refresh,revision:view}),
         skills && ready ? card(bar(
-          title('已安装技能', '启用的单文件技能和已注册的目录包可供风险分析和真机核验按需使用。会话中输入 / 可调用单文件技能。'),
+          title('已安装技能', '可在「设置 → 流程绑定」为真机核验和讨论助手选择可用技能。会话中输入 / 可调用单文件技能。'),
           h('div', { className:'ext-skill-filter' },
             h('span', { role:'status' },needle ? matching.length+' / '+entries.length+' 项' : '共 '+entries.length+' 项'),
             h('input', { type:'search', className:'ext-search', 'aria-label':'搜索技能', placeholder:'搜索技能名称或说明',
             value:query, onChange:event=>setQuery(event.target.value) }))), catalogRows) :
-          servers && entries.length > 0 && card(title(centralized ? '服务状态' : '分析服务', centralized ? '可在设置中的「流程绑定」为各分析场景选择服务。' : '新分析自动使用已连接且支持转发的服务。默认可选，设为必需后，服务不可用会阻止分析启动。已有任务保留原选择。'), catalogRows))
+          servers && entries.length > 0 && card(title('服务状态', centralized && '可在「设置 → 流程绑定」中选择讨论助手的工具和风险分析的读单、读 MR 服务。'), catalogRows))
     }
     exports.inject = ['slots', 'pangea']
     exports.apply = ctx => {

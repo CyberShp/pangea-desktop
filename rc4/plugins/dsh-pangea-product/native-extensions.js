@@ -7,8 +7,8 @@ import { sshPatch, sshSelection } from './ssh-extension.js'
 import { packageRows } from './skill-packages.js'
 import { bindingPatch, bindingSchema, bindingView, catalogKeys, coverageFilter, liveGrants, resolveCoverage } from './flow-bindings.js'
 
-// Absent flow overrides inherit the original policy. An explicit empty
-// selection means none and must not turn into auto-selection on restart.
+// Keep legacy requiredMcp readable for profile compatibility. New analyses
+// never inherit it, and only a restored Run can require a service.
 export const Config = z.object({
   flowBindings: bindingSchema,
   requiredMcp: z.array(String).default([]).volatile(),
@@ -152,6 +152,12 @@ async function deleteMcp(ctx, item, buildGuard, connectorRevision) {
   if (partial) throw new ExtensionError('MCP 配置已删除，但未能确认关联凭据已清理。', 502)
 }
 
+export function extensionPolicy(ctx) {
+  const policy = ctx.settings.describe().find(s => s.ns === POLICY)
+  if (!policy) throw new Error('DSH extension policy unavailable')
+  return policy
+}
+
 export async function readCatalog(ctx, {view, timeoutMs = 5000, dataRoot, buildGuard} = {}) {
   const [servers, skills] = await Promise.all([
     view === 'skills' ? [] : optionalList(signal => mcpRows(ctx, signal), timeoutMs),
@@ -161,8 +167,7 @@ export async function readCatalog(ctx, {view, timeoutMs = 5000, dataRoot, buildG
       return skillRows(ctx, list, signal, dataRoot)
     }, timeoutMs)
   ])
-  const policy = ctx.settings.describe().find(s => s.ns === POLICY)
-  if (!policy) throw new Error('DSH extension policy unavailable')
+  const policy = extensionPolicy(ctx)
   const unavailable = {}
   if (!servers) unavailable.mcp = 'MCP 服务列表暂时无法读取，请重试。'
   if (!skills) unavailable.skill = '技能列表暂时无法读取，请重试。'
@@ -179,7 +184,6 @@ export async function readCatalog(ctx, {view, timeoutMs = 5000, dataRoot, buildG
       }
     }
   }
-  for (const row of servers ?? []) row.required = policy.value.requiredMcp?.includes(row.id)
   const entries = [...(servers ?? []), ...(skills ?? [])]
   catalogKeys(entries)
   return { entries, policy, unavailable,
@@ -199,14 +203,6 @@ async function change(ctx, input, view, buildGuard) {
     return deleteMcp(ctx, item, buildGuard, input.connectorRevision)
   }
   if (action === 'select-ssh') return ctx.settings.update(POLICY, sshPatch(input), revision)
-  if (action === 'require' || action === 'optional') {
-    const item = entries.find(s => s.id && s.id === id)
-    const required = new Set(policy.value.requiredMcp)
-    if (item?.kind !== 'mcp' || (action === 'require' && !item.eligible)) throw new ExtensionError('请先连接支持分析的服务。',409)
-    if (action === 'require') required.add(id)
-    else required.delete(id)
-    return ctx.settings.update(POLICY, { requiredMcp:[...required] }, revision)
-  }
   if (['install', 'update', 'enable', 'disable', 'install-package', 'install-build', 'restore-packages', 'delete'].includes(action)) {
     if (view === 'mcp' || unavailable.skill) throw new ExtensionError('请先重新读取技能列表。', 503)
     const skill = entries.find(s => s.kind === 'skill' && s.id && s.id === id)
@@ -281,10 +277,10 @@ export function apply(ctx, buildGuard) {
       } else if (req.method !== 'GET') throw new ExtensionError('不支持此方法。', 405)
       const { entries, policy, unavailable, canRestorePackages } = await readCatalog(ctx, {view, buildGuard})
       // Deliberate allowlist. No raw server rows, file paths or credential references.
-      const safe = entries.map(({ kind, id, key, coverage, live, assistant, name, description, enabled, eligible, state, toolCount, managed, source, required, reason,
+      const safe = entries.map(({ kind, id, key, coverage, live, assistant, name, description, enabled, eligible, state, toolCount, managed, source, reason,
         deletable, package: bundle, fileCount, scripts, dependencies, warnings, missingScript, removable, updatable, unregisterOnly }) => ({
-        kind, id: eligible || managed || required || deletable || removable ? id : undefined, name, description,
-        enabled, eligible, state, toolCount, managed, source, required, reason, deletable,
+        kind, id: eligible || managed || deletable || removable ? id : undefined, name, description,
+        enabled, eligible, state, toolCount, managed, source, reason, deletable,
         ...(view === 'bindings' && { key, coverage, live, assistant }),
         ...(view === 'skills' && { package: bundle, fileCount, scripts, dependencies, warnings, missingScript, removable, updatable, unregisterOnly }),
       }))

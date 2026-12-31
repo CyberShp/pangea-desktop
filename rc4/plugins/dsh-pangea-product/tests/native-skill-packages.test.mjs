@@ -44,7 +44,7 @@ try {
   const live = async () => (await buildLiveSkillContext({
     dataRoot: process.env.PANGEA_DATA_ROOT, targets:[{target_key:'case',domain:'demo-query'}]
   })).prompt
-  const selection = async () => (await host.ctx.pangeaAcpPolicy.prepareAnalysisExtensions()).selection
+  const restore = async id => (await host.ctx.pangeaAcpPolicy.prepareAnalysisExtensions([id])).selection
   const buildProvider = async () => (await host.ctx.serial('pangea/build-providers')).find(row => row.kind === 'skill' && row.name === 'company-build')
   const buildBefore = await buildProvider()
   assert.ok(buildBefore)
@@ -62,7 +62,7 @@ try {
   assert.ok(!single.missingScript)
   assert.ok(single.warnings.includes('缺少引用文件 scripts/check.py'))
   assert.equal(single.eligible, true)
-  assert.ok((await selection()).includes(single.id))
+  assert.ok((await restore(single.id)).includes(single.id))
   assert.match(await live(), /scripts\/check\.py/)
   const original = {action:'install-package', files:[
     {path:'demo/SKILL.md',data:b64(text('demo-query'))},
@@ -75,7 +75,7 @@ try {
   assert.equal(installed.fileCount,3)
   assert.deepEqual(installed.scripts, ['scripts/check.py'])
   assert.equal(installed.path,undefined)
-  assert.ok((await selection()).includes(installed.id))
+  assert.ok((await restore(installed.id)).includes(installed.id))
   assert.match(await live(),/CHECK_SCRIPT_V1/)
   const zip = b64(zipSync({'SKILL.md':Buffer.from(text('demo-query')), 'scripts/check.py':Buffer.from('# CHECK_SCRIPT_V2')}))
   const replaced = row(await request({action:'install-package',id:installed.id,zip}))
@@ -85,10 +85,10 @@ try {
   await request({action:'delete',id:installed.id},409)
   const off = row(await request({action:'disable',id:replaced.id}))
   assert.equal(off.eligible,false)
-  assert.ok(!(await selection()).includes(replaced.id))
+  assert.ok(!(await restore(replaced.id)).includes(replaced.id))
   assert.doesNotMatch(await live(),/CHECK_SCRIPT_V2/)
   const on = row(await request({action:'enable',id:off.id}))
-  assert.ok((await selection()).includes(on.id))
+  assert.ok((await restore(on.id)).includes(on.id))
   assert.equal(row(await request({action:'delete',id:on.id})),undefined)
   assert.doesNotMatch(await live(),/CHECK_SCRIPT_V2/)
   const existing = join(process.env.PANGEA_DATA_ROOT,'skills','demo-query')

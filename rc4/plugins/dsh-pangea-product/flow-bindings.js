@@ -9,8 +9,9 @@ const coverage = 'coverage-query'
 const live = 'live-verification'
 const assistant = 'assistant'
 const risk = 'risk-analysis'
-export const mcpOnlyFlows = new Set(['module-analysis', 'branch-analysis', 'coverage-analysis'])
-export const analysisFlows = new Set([...mcpOnlyFlows, risk])
+const fields = new Map([
+  [coverage, ['skill']], [live, ['skills']], [assistant, ['skills','mcp']], [risk, ['dts','codehub']],
+])
 
 // Only stable catalog references and display labels go in the profile.
 // The per-Run snapshot continues to use version-specific fingerprints.
@@ -21,15 +22,24 @@ export const bindingSchema = z.array(z.object({
   labels: z.array(z.object({ key:z.string(), label:z.string() })),
 })).default([]).volatile()
 
-// Keep prior Skill choices in the profile, out of both the editor and new runs.
-function activeBinding(item) {
-  if (!item || !mcpOnlyFlows.has(item.flow)) return item
-  if (item.inheritMcp) return undefined
-  return {...item, skills:[], labels:item.labels.filter(row => item.mcp.includes(row.key))}
+// Older profiles may still contain generic analysis bindings. Only expose
+// the two service references and their display names from an old risk row.
+export function flowBinding(value, flow) {
+  if (!fields.has(flow)) return
+  const item = value.flowBindings?.find(row => row.flow === flow)
+  if (!item || flow !== risk) return item
+  const {dts = '', codehub = '', labels = []} = item
+  return {dts, codehub, labels:labels.filter(row => row.key && (row.key === dts || row.key === codehub))}
 }
 
-export function flowBinding(value, flow) {
-  return activeBinding(value.flowBindings?.find(item => item.flow === flow))
+// Resolve the same two conventional names in the editor and the worker.
+// A saved choice (including an empty or stale reference) always wins.
+export function riskDefaults(entries) {
+  const find = name => {
+    const matches = entries.filter(row => row.kind === 'mcp' && row.eligible && row.name === name)
+    return matches.length === 1 ? matches[0].key : ''
+  }
+  return {dts:find('DTS-mcp'), codehub:find('codehub-mcp')}
 }
 
 export function catalogKeys(entries) {
@@ -85,36 +95,24 @@ export function liveGrants({ entries, policy }) {
 export function bindingView(entries, value) {
   const bindings = {}
   const labels = {}
-  for (const saved of value.flowBindings || []) {
-    const item = activeBinding(saved)
+  for (const [flow, keys] of fields) {
+    const item = flowBinding(value, flow)
     if (!item) continue
-    const {flow, skill, skills, mcp, required, dts, codehub, labels: names} = item
-    if (flow === coverage) bindings[flow] = {skill}
-    else if (flow === live) bindings[flow] = {skills}
-    else if (flow === assistant) bindings[flow] = {skills, mcp}
-    else if (analysisFlows.has(flow)) bindings[flow] = {skills, mcp, required, ...(flow === risk && {dts, codehub})}
-    for (const {key, label} of names) labels[key] = label
+    bindings[flow] = Object.fromEntries(keys.map(key => [key, item[key]]))
+    for (const {key, label} of item.labels) labels[key] = label
   }
-  return {bindings, labels, coverageDefault:legacySkill(entries)?.key || ''}
+  return {bindings, labels, riskDefaults:riskDefaults(entries), coverageDefault:legacySkill(entries)?.key || ''}
 }
 
 export function bindingPatch({flow, binding}, entries, value) {
   const invalid = () => { throw new ExtensionError('流程或绑定选项无效，请刷新后重试。') }
-  if (flow !== coverage && flow !== live && flow !== assistant && !analysisFlows.has(flow)) invalid()
+  const allowed = fields.get(flow)
+  if (!allowed) invalid()
   const flowBindings = (value.flowBindings || []).filter(item => item.flow !== flow)
-  const mcpOnly = mcpOnlyFlows.has(flow)
-  const previous = mcpOnly && value.flowBindings?.find(item => item.flow === flow)
-  const savedSkills = previous?.skills || []
-  const labels = previous ? previous.labels.filter(row => savedSkills.includes(row.key)) : []
-  if (binding === null) {
-    // Reset only the editable MCP selection, including inheritance of future services.
-    if (savedSkills.length) flowBindings.push({...previous, mcp:[], required:[], inheritMcp:true, labels})
-    return {flowBindings}
-  }
+  if (binding === null) return {flowBindings}
   if (!binding || typeof binding !== 'object' || Array.isArray(binding)) invalid()
-  const allowed = flow === coverage ? ['skill'] : flow === live ? ['skills'] : flow === assistant ? ['skills','mcp'] :
-    ['skills','mcp','required',...(flow === risk ? ['dts','codehub'] : [])]
   if (Object.keys(binding).some(key => !allowed.includes(key))) invalid()
+  const labels = []
   const rows = new Map(entries.filter(row => row.key).map(row => [row.key, row]))
   const select = (key, kind, flag) => {
     if (typeof key !== 'string' || !key) invalid()
@@ -135,25 +133,12 @@ export function bindingPatch({flow, binding}, entries, value) {
   } else if (flow === assistant) {
     result.skills = list(binding.skills, 'skill', 'assistant')
     result.mcp = list(binding.mcp, 'mcp', 'assistant')
+  } else if (flow === live) {
+    result.skills = list(binding.skills, 'skill', 'live')
   } else {
-    if (mcpOnly) {
-      if (binding.skills !== undefined && (!Array.isArray(binding.skills) || binding.skills.length)) {
-        throw new ExtensionError('当前分析只支持配置 MCP，请刷新后重试。')
-      }
-      result.skills = savedSkills
-    } else {
-      result.skills = list(binding.skills, 'skill', flow === live ? 'live' : 'eligible')
-    }
-    if (flow !== live) {
-      result.mcp = list(binding.mcp, 'mcp', 'eligible')
-      if (!Array.isArray(binding.required) || binding.required.some(key => !result.mcp.includes(key))) invalid()
-      result.required = [...new Set(binding.required)]
-      for (const role of ['dts','codehub']) {
-        const key = binding[role] ?? ''
-        if (key !== '' && !result.mcp.includes(key)) invalid()
-        result[role] = key
-      }
-    }
+    const {dts, codehub} = binding
+    if (dts !== '') result.dts = select(dts, 'mcp', 'eligible')
+    if (codehub !== '') result.codehub = codehub === dts ? result.dts : select(codehub, 'mcp', 'eligible')
   }
   return {flowBindings: [...flowBindings, result]}
 }
