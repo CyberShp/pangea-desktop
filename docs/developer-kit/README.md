@@ -1,6 +1,8 @@
 # PANGEA 内网开发与扩展接入手册
 
-**Windows 安装版 5.0.9 · langgraph · 2026-12-30**
+**langgraph 开发分支 · 2026-12-31**
+
+本文以 Windows 安装版 5.0.10 为基线，包含尚未发布的[流程绑定变更](manual/EXT.md#ext-07)。已发布的 5.0.10 仍显示四项分析配置。
 
 团队开发者拿到完整目录后，先从下表找到工作目标，再复制对应模板。内网 Agent 从 [AGENTS.md](AGENTS.md) 进入。人工查阅可以直接打开 [离线手册](PANGEA-Developer-Manual.html)，按编号、中文、文件名或报错搜索。无需联网或安装应用即可阅读。
 

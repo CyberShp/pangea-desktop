@@ -63,7 +63,7 @@ for (const path of ['templates/extensions/triage-note', 'examples/extensions/lin
     assert.ok(row.coverage)
     const value = bindingPatch({flow:'coverage-query', binding:{skill:row.key}}, [row], {})
     assert.equal(resolveCoverage({entries:[row], policy:{value}, unavailable:{}}).root, folder)
-    for (const flow of ['module-analysis', 'branch-analysis', 'coverage-analysis']) {
+    for (const flow of ['module-analysis', 'branch-analysis', 'coverage-analysis', 'risk-analysis']) {
       assert.throws(() => bindingPatch({flow, binding:{skills:[row.key], mcp:[], required:[]}}, [row], {}))
     }
   }
@@ -72,5 +72,13 @@ for (const path of ['templates/extensions/triage-note', 'examples/extensions/lin
 const raw = {serverName:'ticket-demo', command:'python', args:['-I', '-B', join(kit,'templates/extensions/mcp_stdio.py')], transport:'stdio'}
 const row = {name:raw.serverName, state:'on', raw}
 assert.equal(forwardingReason(row), '')
+const service = {kind:'mcp',name:row.name,id:'demo-id',eligible:true,enabled:true}
+catalogKeys([service])
+const flow = 'risk-analysis'
+const binding = {dts:service.key, codehub:''}
+const saved = bindingPatch({flow,binding},[service],{}).flowBindings[0]
+assert.equal(saved.dts, service.id)
+assert.equal(saved.codehub, '')
+assert.throws(() => bindingPatch({flow, binding:{...binding,mcp:[service.key]}},[service],{}))
 assert.ok(forwardingReason({...row, raw:{...raw, cwd:kit}}))
 console.log('Source checks passed. No platform or device calls.')

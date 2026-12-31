@@ -8,7 +8,7 @@
 
 **接入级别** 开放扩展
 
-**目标和入口**　用单文件提供文字指引。在「Skills → 单文件技能」选 [triage-note/SKILL.md](../templates/extensions/triage-note/SKILL.md)，安装、启用。使用「设置 → 流程绑定 → 讨论助手」检查自动调用候选，或在会话中输入 `/triage-note`。风险分析、真机核验须检查各自候选列表。
+**目标和入口**　用单文件提供文字指引。在「Skills → 单文件技能」选 [triage-note/SKILL.md](../templates/extensions/triage-note/SKILL.md)，安装、启用。使用「设置 → 流程绑定 → 讨论助手」检查自动调用候选，或在会话中输入 `/triage-note`。真机核验有独立的候选列表。
 
 **字段**　UTF-8、单文件不超过 256 KiB。首行 `---`，随后是 YAML，另一行 `---` 后接非空正文。`name`、`description` 必填，名称建议用小写英文、数字和中间短横线，长度不超过 100 个字符，最终受 DSH 技能名校验。正文写明触发条件、事实来源、操作、输出、资料不足时的处理。涉及 `disable-model-invocation` 或 `user-invocable` 时分别验证模型自动调用和用户调用权限。单文件安装会按宿主逻辑处理元数据，务必回读实际调用入口。
 
@@ -42,7 +42,7 @@ UP、DOWN 和 UNKNOWN 各为 1。重复端口应失败。再到 Skills 详情确
 
 1. 在 PowerShell 运行下方命令。每行一个 UTF-8 JSON-RPC 消息。初始化、工具列表、两次调用应有 4 条响应，初始化完成通知无响应。标准输出只写协议消息并及时 flush，诊断写 stderr。
 2. 在 MCP 页面添加本地服务。服务名 `ticket-demo`，命令为当前用户可用的 Python 绝对路径。参数依次为 `-I`、`-B`、脚本绝对路径，分别作为独立参数传入。不要依赖启动目录。启用后查看工具数。
-3. 在风险分析中选择该服务并映射到 DTS 读单。用演示单号新建测试任务，核对工具实际调用和引用证据。模型未选工具时，保留请求日志，不能仅凭已连接判成功。
+3. 在「风险分析服务映射」的「DTS 读单」中选择该服务。用演示单号新建测试任务，核对工具实际调用和引用证据。模型未选工具时，保留请求日志，不能仅凭已连接判成功。
 
 ```powershell
 Get-Content examples/extensions/requests.jsonl | python -I -B templates/extensions/mcp_stdio.py
@@ -62,7 +62,7 @@ Get-Content examples/extensions/requests.jsonl | python -I -B templates/extensio
 
 **工作台与外部分析分开验**　启用且已连接才有机会转发。分析转发会检查配置来源、服务名、OAuth、自定义 env 或 headers、变量占位符、固定 cwd 和地址。含上述认证配置、继承配置、带账号或查询串的 URL、保留的 `ssh`、`liveverify`、`pangea-` 或 `pangea_` 名称均可能使服务仅限工作台。执行器还需声明 HTTP MCP 能力。保留服务原有认证要求，无法转发时记录能力缺口和工作台可用范围。
 
-**验收**　工具清单能读，已授权样本返回结构化数据，未授权请求提示访问失败。再验证断线时必需/可选两种策略。交付脱敏端点、认证方式、协议版本、工具 schema、正反例及适用执行器。来源 `native-extensions.js`、`analysis-extensions.js` 的 `capabilities.http` 分支。
+**验收**　工具清单能读，已授权样本返回结构化数据，未授权请求提示访问失败。断线时检查风险分析是否记录缺失证据。交付脱敏端点、认证方式、协议版本、工具 schema、正反例及适用执行器。来源 `native-extensions.js`、`analysis-extensions.js` 的 `capabilities.http` 分支。
 
 <a id="ext-05"></a>
 
@@ -103,10 +103,7 @@ Get-Content examples/extensions/requests.jsonl | python -I -B templates/extensio
 | 流程 | 允许选择 | 验证重点 |
 |---|---|---|
 | `coverage-query` | 一个已启用、带指定 Python 入口的个人或项目目录 Skill | 新查询产生资产 |
-| `module-analysis` | MCP | 检查模块任务记录 |
-| `branch-analysis` | MCP | 检查分支任务记录 |
-| `coverage-analysis` | MCP | 与平台查询独立 |
-| `risk-analysis` | Skill、MCP，可指定 DTS 和 CodeHub 角色 | 追踪单号、差异证据 |
+| 风险分析服务映射 | DTS 读单、CodeHub 读取 MR 差异，可复用同一服务 | 追踪单号、差异证据 |
 | `live-verification` | 多个适用 Skill | 按实际目标匹配，设备由任务指定 |
 | `assistant` | Skill、MCP | 自动调用范围和手工 / 调用分开测 |
 | 打桩自动构建 | 协议 Skill、MCP、普通 Skill + 外部 Agent | 工作区构建绑定 |
@@ -114,9 +111,11 @@ Get-Content examples/extensions/requests.jsonl | python -I -B templates/extensio
 
 下方 SSH MCP 单独选择已保存环境。分析和讨论场景使用内置通道，不能把它当作任意第三方 MCP 配置。见 [LIVE-03](LIVE.md#live-03)。
 
-**规则**　未配置通常继承默认选择，明确清空代表停用该项，恢复默认重新使用默认发现策略。平台查询未绑定时才尝试旧目录。必需 MCP 不可用会阻止分析启动，可选 MCP 不可用会跳过并留下缺失证据。自动构建占用的 MCP 不可再按普通分析服务转交。新任务采用当前选择，恢复任务核对原快照。
+**分析规则**　模块、分支、风险和覆盖率分析不开放通用 Skill、MCP 或必需项选择。新任务忽略旧通用绑定，恢复任务仍核对原快照。平台查询覆盖率单独配置，未绑定时才尝试旧目录。
 
-**示例与交付**　把 `ticket-demo` 仅绑定到风险分析，依次验证已连接、停用且可选、停用且必需、恢复。保留绑定矩阵、新旧任务号、实际调用和缺失提示。来源 `flow-bindings.js`、`analysis-extensions.js` 以及 companion 的 `intranet-build-view.js`。
+**风险服务**　未保存映射或恢复默认时，分别查找唯一可用的 `DTS-mcp` 和 `codehub-mcp`。选择「不使用」并保存后停用对应角色。已选服务不可用时，记录缺失证据，不自动替换。自动化构建占用的 MCP 不可映射。
+
+**示例与交付**　把 `ticket-demo` 映射到「DTS 读单」，依次验证已连接、服务停用、手动关闭映射和恢复默认。保留绑定矩阵、新旧任务号、实际调用和缺失提示。来源 `flow-bindings.js`、`analysis-extensions.js` 以及 companion 的 `intranet-build-view.js`。
 
 <a id="ext-08"></a>
 

@@ -44,7 +44,7 @@ th,td{text-align:left;padding:10px 13px;vertical-align:top}td{border-top:1px sol
 @media print{header,aside,footer,.actions{display:none}main{margin:0;padding:0}pre{color:black;background:#eee}table{display:table}tr{break-inside:avoid}}
 </style></head>
 <body>
-<header><button id="menu" aria-label="打开目录和搜索">目录</button><a href="#home"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 28 28"><path fill="#7ee1c4" d="M3 2h13L9 14H3zM18 2l7 12-7 12h-8l7-12-3-5zM3 16h6v10H3z"/></svg>PANGEA</a><span>内网开发与扩展接入手册</span><small>v5.0.9　/　离线版</small></header>
+<header><button id="menu" aria-label="打开目录和搜索">目录</button><a href="#home"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 28 28"><path fill="#7ee1c4" d="M3 2h13L9 14H3zM18 2l7 12-7 12h-8l7-12-3-5zM3 16h6v10H3z"/></svg>PANGEA</a><span>内网开发与扩展接入手册</span><small>v5.0.10　/　离线版</small></header>
 <div id="shade"></div>
 <aside><div class="find"><input aria-label="搜索手册" type="search" id="q" placeholder="搜索编号、字段或关键词　/" autocomplete="off">
 <div id="status" role="status"></div></div>
@@ -145,7 +145,8 @@ th,td{text-align:left;padding:10px 13px;vertical-align:top}td{border-top:1px sol
 <div class="actions"><span id="place">开发者手册</span><button id="copy">复制本节</button><button id="print">打印</button></div>
 <noscript>浏览器已禁用脚本，以下为完整手册，可用浏览器查找。</noscript>
 <article><section id="home" data-group="guide" data-title="快速开始"><div class="eyebrow">PANGEA &nbsp; / &nbsp; 快速开始</div><h1 id="pangea-内网开发与扩展接入手册">PANGEA 内网开发与扩展接入手册</h1>
-<p><strong>Windows 安装版 5.0.9 · langgraph · 2026-12-30</strong></p>
+<p><strong>langgraph 开发分支 · 2026-12-31</strong></p>
+<p>本文以 Windows 安装版 5.0.10 为基线，包含尚未发布的<a href="#ext-07">流程绑定变更</a>。已发布的 5.0.10 仍显示四项分析配置。</p>
 <p>团队开发者拿到完整目录后，先从下表找到工作目标，再复制对应模板。内网 Agent 从 <a href="#agents">AGENTS.md</a> 进入。人工查阅可以直接打开 <a href="#home">离线手册</a>，按编号、中文、文件名或报错搜索。无需联网或安装应用即可阅读。</p>
 <h2 id="用一句话交给-agent">用一句话交给 Agent</h2>
 <blockquote>
@@ -761,8 +762,8 @@ python -I -B tests/run.py</code></pre>
 <td>原因消失，能绑定并读回请求号</td>
 </tr>
 <tr class="odd">
-<td>MCP 已连，分析中没有</td>
-<td>可转发原因、HTTP 能力、是否已绑定构建</td>
+<td>MCP 已连，风险分析中没有</td>
+<td>DTS 和 CodeHub 映射、HTTP 能力、是否已绑定构建</td>
 <td>查 <a href="#ext-04">EXT-04</a>，保留认证约束，核对本次任务工具列表</td>
 <td>一次有真实工具结果的请求</td>
 </tr>
@@ -773,9 +774,9 @@ python -I -B tests/run.py</code></pre>
 <td>新旧任务分别符合各自配置</td>
 </tr>
 <tr class="odd">
-<td>模块分析不能选择自定义 Skill</td>
-<td>流程名</td>
-<td>该流程只支持自定义 MCP。查 <a href="#ana-03">ANA-03</a></td>
+<td>流程绑定中找不到四项分析配置</td>
+<td>设置 → 流程绑定</td>
+<td>四项分析由平台管理，仅风险分析保留 DTS 和 CodeHub 服务映射。查 <a href="#ext-07">EXT-07</a></td>
 <td>不因预期限制误报故障</td>
 </tr>
 <tr class="even">
@@ -851,7 +852,8 @@ python -I -B tests/run.py</code></pre>
 范围        演练格式，以上并非现场缺陷记录</code></pre>
 </section>
 <section id="verify" data-group="guide" data-title="验证范围"><div class="eyebrow">PANGEA &nbsp; / &nbsp; 验证范围</div><h1 id="交付范围与复验方法">交付范围与复验方法</h1>
-<p>基准为 <a href="#file-baseline-json">Desktop 及组件提交</a>。以下测试使用合成数据。源码联检与平台实测是不同层级。</p>
+<p>本次<a href="#file-baseline-json">开发分支</a>的风险服务映射已用本地 MCP 服务验证。Electron 实测四项分析配置移除、保存、读回和恢复默认。宿主测试另覆盖同一服务承担两个角色、重启、停用、删除和历史任务恢复。生产 DTS、CodeHub 的权限和数据需在内网核验。</p>
+<p>以下为 5.0.9 首次整理时的合成数据验证记录。</p>
 <table>
 <thead>
 <tr class="header">
@@ -944,6 +946,12 @@ node tools/check_reader.mjs</code></pre>
 </ul>
 </section>
 <section id="changes" data-group="guide" data-title="变更记录"><div class="eyebrow">PANGEA &nbsp; / &nbsp; 变更记录</div><h1 id="接口资料变更记录">接口资料变更记录</h1>
+<h2 id="2026-12-31--分析服务映射langgraph未发布">2026-12-31 · 分析服务映射（langgraph，未发布）</h2>
+<ul>
+<li>EXT-01、03、04、07 和 ANA-03～08 同步 5.0.10 之后的开发分支。移除模块、分支、风险和覆盖率分析的通用扩展配置。风险分析保留 DTS 与 CodeHub 服务映射，平台查询覆盖率独立配置。</li>
+<li>已保存的角色映射继续生效，无需重新勾选 MCP。旧通用绑定和全局必需项不影响新任务，历史任务仍沿用原快照。</li>
+<li>用真实本地连接器、独立重启和 Electron 页面验证映射保存、清空、恢复默认及旧入口移除。未连接生产 DTS 或 CodeHub。</li>
+</ul>
 <h2 id="2026-12-30--首次整理">2026-12-30 · 首次整理</h2>
 <p>适用范围为 Desktop 5.0.9，源文件基准见 <a href="#file-baseline-json">baseline.json</a>。本次调整文档及验证工具，产品版本、组件指针、安装包和发布通道保持原样。</p>
 <ul>
@@ -958,7 +966,7 @@ node tools/check_reader.mjs</code></pre>
 <div class="directory"><a href="#ext-01"><span>EXT-01</span>普通 Skill</a><a href="#ext-02"><span>EXT-02</span>脚本型 Skill</a><a href="#ext-03"><span>EXT-03</span>MCP 本地服务</a><a href="#ext-04"><span>EXT-04</span>MCP 远程服务</a><a href="#ext-05"><span>EXT-05</span>外部 Agent</a><a href="#ext-06"><span>EXT-06</span>讨论助手模型</a><a href="#ext-07"><span>EXT-07</span>流程绑定</a><a href="#ext-08"><span>EXT-08</span>扩展生命周期</a></div></section>
 <section id="ext-01" data-group="ext" data-code="EXT-01" data-title="EXT-01 普通 Skill"><div class="eyebrow"><a href="#ext">通用扩展</a> / EXT-01</div><h1>普通 Skill</h1><div class="access open">开放扩展</div><details><summary>本章共用规则与源码位置</summary><h1>通用扩展与执行环境</h1>
 <p>从交付物选择入口。教 Agent 一种工作方法用 Skill，需要可重复调用的工具用 MCP。流水线需要真实的任务号、轮询和产物登记时优先查 <a href="#build">BUILD</a>。本章源码路径默认相对 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，涉及其他仓库时另标。</p>
-</details><p><strong>目标和入口</strong>　用单文件提供文字指引。在「Skills → 单文件技能」选 <a href="#file-templates-extensions-triage-note-SKILL-md">triage-note/SKILL.md</a>，安装、启用。使用「设置 → 流程绑定 → 讨论助手」检查自动调用候选，或在会话中输入 <code>/triage-note</code>。风险分析、真机核验须检查各自候选列表。</p>
+</details><p><strong>目标和入口</strong>　用单文件提供文字指引。在「Skills → 单文件技能」选 <a href="#file-templates-extensions-triage-note-SKILL-md">triage-note/SKILL.md</a>，安装、启用。使用「设置 → 流程绑定 → 讨论助手」检查自动调用候选，或在会话中输入 <code>/triage-note</code>。真机核验有独立的候选列表。</p>
 <p><strong>字段</strong>　UTF-8、单文件不超过 256 KiB。首行 <code>---</code>，随后是 YAML，另一行 <code>---</code> 后接非空正文。<code>name</code>、<code>description</code> 必填，名称建议用小写英文、数字和中间短横线，长度不超过 100 个字符，最终受 DSH 技能名校验。正文写明触发条件、事实来源、操作、输出、资料不足时的处理。涉及 <code>disable-model-invocation</code> 或 <code>user-invocable</code> 时分别验证模型自动调用和用户调用权限。单文件安装会按宿主逻辑处理元数据，务必回读实际调用入口。</p>
 <p><strong>验证与交付</strong>　提交上述文件和一条输入“P1 DOWN”。预期摘要报告观测状态和待核实原因。输入空白应只提示证据缺口。只安装单个 MD 不会带入同名目录。缺脚本时按 EXT-02 重装。来源 <code>native-skills.js</code> 的 <code>parseSkill</code>、<code>writeSkill</code>，<code>discussion-bindings.js</code>。</p>
 </section>
@@ -976,7 +984,7 @@ node tools/check_reader.mjs</code></pre>
 <ol type="1">
 <li>在 PowerShell 运行下方命令。每行一个 UTF-8 JSON-RPC 消息。初始化、工具列表、两次调用应有 4 条响应，初始化完成通知无响应。标准输出只写协议消息并及时 flush，诊断写 stderr。</li>
 <li>在 MCP 页面添加本地服务。服务名 <code>ticket-demo</code>，命令为当前用户可用的 Python 绝对路径。参数依次为 <code>-I</code>、<code>-B</code>、脚本绝对路径，分别作为独立参数传入。不要依赖启动目录。启用后查看工具数。</li>
-<li>在风险分析中选择该服务并映射到 DTS 读单。用演示单号新建测试任务，核对工具实际调用和引用证据。模型未选工具时，保留请求日志，不能仅凭已连接判成功。</li>
+<li>在「风险分析服务映射」的「DTS 读单」中选择该服务。用演示单号新建测试任务，核对工具实际调用和引用证据。模型未选工具时，保留请求日志，不能仅凭已连接判成功。</li>
 </ol>
 <pre class="powershell"><code>Get-Content examples/extensions/requests.jsonl | python -I -B templates/extensions/mcp_stdio.py</code></pre>
 <p><strong>收发格式</strong>　先 <code>initialize</code> 协商协议，收到 <code>notifications/initialized</code> 后允许 <code>tools/list</code> 和 <code>tools/call</code>。响应 id 原样回传。脚本同时返回 <code>content</code> 文本和 <code>structuredContent</code>，声明 <code>outputSchema</code>。参数无效返回 -32602，未知方法 -32601，后端失败用 isError 并给出可分享的原因。给生产请求设置超时，区分“接口失败”和“未命中”。<a href="#file-examples-extensions-requests-jsonl">逐帧样本</a> 与 <a href="#file-tests-test_extensions_ops-py">自测</a> 可复用。</p>
@@ -986,7 +994,7 @@ node tools/check_reader.mjs</code></pre>
 <p>从交付物选择入口。教 Agent 一种工作方法用 Skill，需要可重复调用的工具用 MCP。流水线需要真实的任务号、轮询和产物登记时优先查 <a href="#build">BUILD</a>。本章源码路径默认相对 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，涉及其他仓库时另标。</p>
 </details><p>在 MCP 页选 Streamable HTTP，例如 <code>https://tools.example.invalid/mcp</code>。用实际服务 URL 替换，按服务要求配置认证。先用 <a href="#file-examples-extensions-requests-jsonl">EXT-03 请求序列</a> 联调服务端的初始化、工具列表和调用。每次 POST 发送单条消息，Content-Type 为 application/json，Accept 同时允许 application/json 和 text/event-stream。按服务协商版本处理会话头和通知。JSONL 文件是测试向量，不能整份作为一个 HTTP 请求。</p>
 <p><strong>工作台与外部分析分开验</strong>　启用且已连接才有机会转发。分析转发会检查配置来源、服务名、OAuth、自定义 env 或 headers、变量占位符、固定 cwd 和地址。含上述认证配置、继承配置、带账号或查询串的 URL、保留的 <code>ssh</code>、<code>liveverify</code>、<code>pangea-</code> 或 <code>pangea_</code> 名称均可能使服务仅限工作台。执行器还需声明 HTTP MCP 能力。保留服务原有认证要求，无法转发时记录能力缺口和工作台可用范围。</p>
-<p><strong>验收</strong>　工具清单能读，已授权样本返回结构化数据，未授权请求提示访问失败。再验证断线时必需/可选两种策略。交付脱敏端点、认证方式、协议版本、工具 schema、正反例及适用执行器。来源 <code>native-extensions.js</code>、<code>analysis-extensions.js</code> 的 <code>capabilities.http</code> 分支。</p>
+<p><strong>验收</strong>　工具清单能读，已授权样本返回结构化数据，未授权请求提示访问失败。断线时检查风险分析是否记录缺失证据。交付脱敏端点、认证方式、协议版本、工具 schema、正反例及适用执行器。来源 <code>native-extensions.js</code>、<code>analysis-extensions.js</code> 的 <code>capabilities.http</code> 分支。</p>
 </section>
 <section id="ext-05" data-group="ext" data-code="EXT-05" data-title="EXT-05 外部 Agent"><div class="eyebrow"><a href="#ext">通用扩展</a> / EXT-05</div><h1>外部 Agent</h1><div class="access config">配置支持</div><details><summary>本章共用规则与源码位置</summary><h1>通用扩展与执行环境</h1>
 <p>从交付物选择入口。教 Agent 一种工作方法用 Skill，需要可重复调用的工具用 MCP。流水线需要真实的任务号、轮询和产物登记时优先查 <a href="#build">BUILD</a>。本章源码路径默认相对 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，涉及其他仓库时另标。</p>
@@ -1043,41 +1051,26 @@ node tools/check_reader.mjs</code></pre>
 <td>新查询产生资产</td>
 </tr>
 <tr class="even">
-<td><code>module-analysis</code></td>
-<td>MCP</td>
-<td>检查模块任务记录</td>
-</tr>
-<tr class="odd">
-<td><code>branch-analysis</code></td>
-<td>MCP</td>
-<td>检查分支任务记录</td>
-</tr>
-<tr class="even">
-<td><code>coverage-analysis</code></td>
-<td>MCP</td>
-<td>与平台查询独立</td>
-</tr>
-<tr class="odd">
-<td><code>risk-analysis</code></td>
-<td>Skill、MCP，可指定 DTS 和 CodeHub 角色</td>
+<td>风险分析服务映射</td>
+<td>DTS 读单、CodeHub 读取 MR 差异，可复用同一服务</td>
 <td>追踪单号、差异证据</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>live-verification</code></td>
 <td>多个适用 Skill</td>
 <td>按实际目标匹配，设备由任务指定</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>assistant</code></td>
 <td>Skill、MCP</td>
 <td>自动调用范围和手工 / 调用分开测</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>打桩自动构建</td>
 <td>协议 Skill、MCP、普通 Skill + 外部 Agent</td>
 <td>工作区构建绑定</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>构建包获取</td>
 <td>跟随构建、独立 Skill、人工放包</td>
 <td>自动下载开关及目录另配</td>
@@ -1085,8 +1078,9 @@ node tools/check_reader.mjs</code></pre>
 </tbody>
 </table>
 <p>下方 SSH MCP 单独选择已保存环境。分析和讨论场景使用内置通道，不能把它当作任意第三方 MCP 配置。见 <a href="#live-03">LIVE-03</a>。</p>
-<p><strong>规则</strong>　未配置通常继承默认选择，明确清空代表停用该项，恢复默认重新使用默认发现策略。平台查询未绑定时才尝试旧目录。必需 MCP 不可用会阻止分析启动，可选 MCP 不可用会跳过并留下缺失证据。自动构建占用的 MCP 不可再按普通分析服务转交。新任务采用当前选择，恢复任务核对原快照。</p>
-<p><strong>示例与交付</strong>　把 <code>ticket-demo</code> 仅绑定到风险分析，依次验证已连接、停用且可选、停用且必需、恢复。保留绑定矩阵、新旧任务号、实际调用和缺失提示。来源 <code>flow-bindings.js</code>、<code>analysis-extensions.js</code> 以及 companion 的 <code>intranet-build-view.js</code>。</p>
+<p><strong>分析规则</strong>　模块、分支、风险和覆盖率分析不开放通用 Skill、MCP 或必需项选择。新任务忽略旧通用绑定，恢复任务仍核对原快照。平台查询覆盖率单独配置，未绑定时才尝试旧目录。</p>
+<p><strong>风险服务</strong>　未保存映射或恢复默认时，分别查找唯一可用的 <code>DTS-mcp</code> 和 <code>codehub-mcp</code>。选择「不使用」并保存后停用对应角色。已选服务不可用时，记录缺失证据，不自动替换。自动化构建占用的 MCP 不可映射。</p>
+<p><strong>示例与交付</strong>　把 <code>ticket-demo</code> 映射到「DTS 读单」，依次验证已连接、服务停用、手动关闭映射和恢复默认。保留绑定矩阵、新旧任务号、实际调用和缺失提示。来源 <code>flow-bindings.js</code>、<code>analysis-extensions.js</code> 以及 companion 的 <code>intranet-build-view.js</code>。</p>
 </section>
 <section id="ext-08" data-group="ext" data-code="EXT-08" data-title="EXT-08 扩展生命周期"><div class="eyebrow"><a href="#ext">通用扩展</a> / EXT-08</div><h1>扩展生命周期</h1><div class="access config">配置支持</div><details><summary>本章共用规则与源码位置</summary><h1>通用扩展与执行环境</h1>
 <p>从交付物选择入口。教 Agent 一种工作方法用 Skill，需要可重复调用的工具用 MCP。流水线需要真实的任务号、轮询和产物登记时优先查 <a href="#build">BUILD</a>。本章源码路径默认相对 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，涉及其他仓库时另标。</p>
@@ -1103,14 +1097,14 @@ node tools/check_reader.mjs</code></pre>
 <p>源码定位用下列仓库前缀。Desktop 指 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，Companion 指 <code>dsh-pangea/plugins/dsh-pangea-companion/src/</code>，Agent 指 <code>pangea-agent/src/pangea_agent/</code>。示例命令在本套件根目录执行。<code>python</code> 使用 Python 3.10 以上版本。<code>pangea</code> 指已安装配套分析引擎的命令行环境，也可在该环境使用 <code>python -m pangea_agent.cli.main</code>。桌面用户可以直接走界面，无须另装命令行工具。</p>
 <h3>四种分析共用的配置</h3>
 <p>新建分析时按 <a href="#file-templates-analysis-task-input-json">任务字段示例</a> 对照界面填写。这个片段用于解释字段，不能直接提交给 <code>runs create</code>。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 <code>depth</code> 在引擎支持时可选模型复审，速度型 <code>speed</code> 不启用该项。目标按界面可选项选产品行为或接口契约。</p>
-<p>在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
+<p>模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
 <div class="directory"><a href="#ana-01"><span>ANA-01</span>平台覆盖率查询</a><a href="#ana-02"><span>ANA-02</span>覆盖率文件导入</a><a href="#ana-03"><span>ANA-03</span>模块分析</a><a href="#ana-04"><span>ANA-04</span>分支分析</a><a href="#ana-05"><span>ANA-05</span>覆盖率分析</a><a href="#ana-06"><span>ANA-06</span>风险分析</a><a href="#ana-07"><span>ANA-07</span>DTS 问题单查询</a><a href="#ana-08"><span>ANA-08</span>CodeHub MR 差异查询</a><a href="#ana-09"><span>ANA-09</span>历史缺陷库</a><a href="#ana-10"><span>ANA-10</span>测试工具源码</a><a href="#ana-11"><span>ANA-11</span>多代码仓分析</a><a href="#ana-12"><span>ANA-12</span>测试方法论</a></div></section>
 <section id="ana-01" data-group="ana" data-code="ANA-01" data-title="ANA-01 平台覆盖率查询"><div class="eyebrow"><a href="#ana">分析与覆盖率</a> / ANA-01</div><h1>平台覆盖率查询</h1><div class="access open">开放扩展</div><details><summary>本章共用规则与源码位置</summary><h1>分析与覆盖率接入</h1>
 <p>准备一个内网平台适配器，先查 ANA-01、07、08。准备离线资料，先查 ANA-02、09、12 和 <a href="#data">数据格式</a>。改变分析取证范围，查 ANA-03～06、10、11。各处的“冻结”表示当前分析任务（Run）保存所选版本，之后更改绑定不会自动改变该任务的输入。</p>
 <p>源码定位用下列仓库前缀。Desktop 指 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，Companion 指 <code>dsh-pangea/plugins/dsh-pangea-companion/src/</code>，Agent 指 <code>pangea-agent/src/pangea_agent/</code>。示例命令在本套件根目录执行。<code>python</code> 使用 Python 3.10 以上版本。<code>pangea</code> 指已安装配套分析引擎的命令行环境，也可在该环境使用 <code>python -m pangea_agent.cli.main</code>。桌面用户可以直接走界面，无须另装命令行工具。</p>
 <h3>四种分析共用的配置</h3>
 <p>新建分析时按 <a href="#file-templates-analysis-task-input-json">任务字段示例</a> 对照界面填写。这个片段用于解释字段，不能直接提交给 <code>runs create</code>。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 <code>depth</code> 在引擎支持时可选模型复审，速度型 <code>speed</code> 不启用该项。目标按界面可选项选产品行为或接口契约。</p>
-<p>在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
+<p>模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
 </details><p><strong>目标和入口</strong>　把一个内网覆盖率目录的函数、行和分支缺口转成可选资产。复制 <a href="#file-templates-analysis-coverage-demo-SKILL-md">coverage-demo</a> 整个目录，改名并同步 YAML 的 name，保留 <a href="#file-templates-analysis-coverage-demo-scripts-coverage_query-py">scripts/coverage_query.py</a>。用公司平台的只读查询和字段转换替换脚本中的演示分支。先在隔离目录验收，再通过「Skills」安装目录或 ZIP，在「设置 → 流程绑定 → 覆盖率查询」选择它。新建分析 → 添加覆盖率 → 平台查询。选择技能后无需把目录命名为 <code>coverage-query</code>，但脚本相对路径固定。只有 <code>SKILL.md</code> 的单文件包缺少入口。显式选择失效时重新绑定。未显式指定时旧版命令行仍可能按环境变量下的旧目录查找。</p>
 <p><strong>先跑通离线例子</strong></p>
 <pre class="powershell"><code>python -B tests/test_analysis.py -v
@@ -1208,7 +1202,7 @@ pangea assets query-coverage --data-root &quot;$data&quot; --coverage-skill-root
 <p>源码定位用下列仓库前缀。Desktop 指 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，Companion 指 <code>dsh-pangea/plugins/dsh-pangea-companion/src/</code>，Agent 指 <code>pangea-agent/src/pangea_agent/</code>。示例命令在本套件根目录执行。<code>python</code> 使用 Python 3.10 以上版本。<code>pangea</code> 指已安装配套分析引擎的命令行环境，也可在该环境使用 <code>python -m pangea_agent.cli.main</code>。桌面用户可以直接走界面，无须另装命令行工具。</p>
 <h3>四种分析共用的配置</h3>
 <p>新建分析时按 <a href="#file-templates-analysis-task-input-json">任务字段示例</a> 对照界面填写。这个片段用于解释字段，不能直接提交给 <code>runs create</code>。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 <code>depth</code> 在引擎支持时可选模型复审，速度型 <code>speed</code> 不启用该项。目标按界面可选项选产品行为或接口契约。</p>
-<p>在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
+<p>模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
 </details><p><strong>入口和交付物</strong>　已有平台导出文件时，在「添加覆盖率 → 本地文件」交付 XLSX 或 combined JSON。也可先从资产库导入，再选已有资产。以 <a href="#file-templates-analysis-coverage-columns-csv">表头与两行示例</a> 作为制表源，按列保存为真正的 XLSX，首行表头，各行使用数值计数。直接更改 CSV 扩展名会导致解析失败。需要保留平台行号、块号、未知分支时，直接按 <a href="#file-examples-analysis-combined-json">JSON 示例</a> 转换。</p>
 <table>
 <thead>
@@ -1235,8 +1229,8 @@ pangea assets query-coverage --data-root &quot;$data&quot; --coverage-skill-root
 <p>源码定位用下列仓库前缀。Desktop 指 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，Companion 指 <code>dsh-pangea/plugins/dsh-pangea-companion/src/</code>，Agent 指 <code>pangea-agent/src/pangea_agent/</code>。示例命令在本套件根目录执行。<code>python</code> 使用 Python 3.10 以上版本。<code>pangea</code> 指已安装配套分析引擎的命令行环境，也可在该环境使用 <code>python -m pangea_agent.cli.main</code>。桌面用户可以直接走界面，无须另装命令行工具。</p>
 <h3>四种分析共用的配置</h3>
 <p>新建分析时按 <a href="#file-templates-analysis-task-input-json">任务字段示例</a> 对照界面填写。这个片段用于解释字段，不能直接提交给 <code>runs create</code>。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 <code>depth</code> 在引擎支持时可选模型复审，速度型 <code>speed</code> 不启用该项。目标按界面可选项选产品行为或接口契约。</p>
-<p>在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
-</details><p><strong>用途和入口</strong>　新建分析选择 <code>module-analysis</code>，关注完整业务路径，允许 MCP，暂未开放自定义 Skill。将示例中的场景改为此值，去掉 <code>dts_context</code>。选择 <a href="#file-templates-analysis-requirement-md">需求</a> 和 <a href="#file-templates-analysis-design-md">设计</a> 资产，覆盖率可选。预期得到结构化流程、业务用例和有依据的轻量风险。</p>
+<p>模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
+</details><p><strong>用途和入口</strong>　新建分析选择 <code>module-analysis</code>，关注完整业务路径。将示例中的场景改为此值，去掉 <code>dts_context</code>。选择 <a href="#file-templates-analysis-requirement-md">需求</a> 和 <a href="#file-templates-analysis-design-md">设计</a> 资产，覆盖率可选。预期得到结构化流程、业务用例和有依据的轻量风险。</p>
 <p><strong>验证与交付</strong>　以关闭请求为例，核对正常、超时和恢复路径是否连通，用例能否观测恢复。无依据的风险可保留未决。源码预览为空先确认主仓和目录。交付流程、用例及相应源码引用。见 Agent <code>rubrics/builtin/scene_module.md</code>、<code>flow_schema.py</code>。</p>
 </section>
 <section id="ana-04" data-group="ana" data-code="ANA-04" data-title="ANA-04 分支分析"><div class="eyebrow"><a href="#ana">分析与覆盖率</a> / ANA-04</div><h1>分支分析</h1><div class="access config">配置支持</div><details><summary>本章共用规则与源码位置</summary><h1>分析与覆盖率接入</h1>
@@ -1244,8 +1238,8 @@ pangea assets query-coverage --data-root &quot;$data&quot; --coverage-skill-root
 <p>源码定位用下列仓库前缀。Desktop 指 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，Companion 指 <code>dsh-pangea/plugins/dsh-pangea-companion/src/</code>，Agent 指 <code>pangea-agent/src/pangea_agent/</code>。示例命令在本套件根目录执行。<code>python</code> 使用 Python 3.10 以上版本。<code>pangea</code> 指已安装配套分析引擎的命令行环境，也可在该环境使用 <code>python -m pangea_agent.cli.main</code>。桌面用户可以直接走界面，无须另装命令行工具。</p>
 <h3>四种分析共用的配置</h3>
 <p>新建分析时按 <a href="#file-templates-analysis-task-input-json">任务字段示例</a> 对照界面填写。这个片段用于解释字段，不能直接提交给 <code>runs create</code>。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 <code>depth</code> 在引擎支持时可选模型复审，速度型 <code>speed</code> 不启用该项。目标按界面可选项选产品行为或接口契约。</p>
-<p>在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
-</details><p><strong>用途和入口</strong>　新建分析选择 <code>branch-analysis</code>，输入业务条件、状态和顺序的关注范围，可选覆盖率和 MCP。自定义 Skill 暂未开放。示例问题为“正常响应、先超时后回调、重复回调各如何影响名额”。输出应包含业务分支、覆盖说明、用例和未能验证的条件。该场景无正式风险账本要求。</p>
+<p>模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
+</details><p><strong>用途和入口</strong>　新建分析选择 <code>branch-analysis</code>，输入业务条件、状态和顺序的关注范围，可选覆盖率。示例问题为“正常响应、先超时后回调、重复回调各如何影响名额”。输出应包含业务分支、覆盖说明、用例和未能验证的条件。该场景无正式风险账本要求。</p>
 <p><strong>验证与交付</strong>　每个分支给出触发条件、操作、可观察结果和用例编号。预期的超时返回本身不算缺陷。做不到延迟回调时写清缺少的环境能力。交付分支到用例的对照及缺口。见 Agent <code>rubrics/builtin/scene_branch.md</code>、<code>rubrics/builtin/scene_branch_review.md</code>。</p>
 </section>
 <section id="ana-05" data-group="ana" data-code="ANA-05" data-title="ANA-05 覆盖率分析"><div class="eyebrow"><a href="#ana">分析与覆盖率</a> / ANA-05</div><h1>覆盖率分析</h1><div class="access config">配置支持</div><details><summary>本章共用规则与源码位置</summary><h1>分析与覆盖率接入</h1>
@@ -1253,8 +1247,8 @@ pangea assets query-coverage --data-root &quot;$data&quot; --coverage-skill-root
 <p>源码定位用下列仓库前缀。Desktop 指 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，Companion 指 <code>dsh-pangea/plugins/dsh-pangea-companion/src/</code>，Agent 指 <code>pangea-agent/src/pangea_agent/</code>。示例命令在本套件根目录执行。<code>python</code> 使用 Python 3.10 以上版本。<code>pangea</code> 指已安装配套分析引擎的命令行环境，也可在该环境使用 <code>python -m pangea_agent.cli.main</code>。桌面用户可以直接走界面，无须另装命令行工具。</p>
 <h3>四种分析共用的配置</h3>
 <p>新建分析时按 <a href="#file-templates-analysis-task-input-json">任务字段示例</a> 对照界面填写。这个片段用于解释字段，不能直接提交给 <code>runs create</code>。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 <code>depth</code> 在引擎支持时可选模型复审，速度型 <code>speed</code> 不启用该项。目标按界面可选项选产品行为或接口契约。</p>
-<p>在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
-</details><p><strong>用途和入口</strong>　新建分析选 <code>coverage-analysis</code>，至少选一份有效覆盖率输入，可由查询、文件或已有资产提供。分析阶段只开放自定义 MCP。查询用 Skill 绑定在 ANA-01。任务输出为匹配诊断、补测用例和无法直接覆盖的原因。</p>
+<p>模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
+</details><p><strong>用途和入口</strong>　新建分析选 <code>coverage-analysis</code>，至少选一份有效覆盖率输入，可由查询、文件或已有资产提供。查询用 Skill 单独绑定，见 ANA-01。任务输出为匹配诊断、补测用例和无法直接覆盖的原因。</p>
 <p><strong>验证与交付</strong>　用样例 <code>src/single/q000.c</code> 的 <code>release_0</code> 对照真实或合成源码。路径优先精确匹配，其次后缀匹配。跨仓同名有多个候选时保留歧义。行和查询分支按文件、行号定位，平台分支号不可代替源码分支标识。只将主责范围内可唯一定位的真实缺口列入补测，未知计数单列。交付资产来源、匹配和歧义记录、补测步骤与重新测量计划。验证恢复未更换资产。见 Agent <code>coverage_diagnostics.py</code>、<code>documents/coverage.py</code>、<code>rubrics/builtin/scene_coverage.md</code>。</p>
 </section>
 <section id="ana-06" data-group="ana" data-code="ANA-06" data-title="ANA-06 风险分析"><div class="eyebrow"><a href="#ana">分析与覆盖率</a> / ANA-06</div><h1>风险分析</h1><div class="access config">配置支持</div><details><summary>本章共用规则与源码位置</summary><h1>分析与覆盖率接入</h1>
@@ -1262,8 +1256,8 @@ pangea assets query-coverage --data-root &quot;$data&quot; --coverage-skill-root
 <p>源码定位用下列仓库前缀。Desktop 指 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，Companion 指 <code>dsh-pangea/plugins/dsh-pangea-companion/src/</code>，Agent 指 <code>pangea-agent/src/pangea_agent/</code>。示例命令在本套件根目录执行。<code>python</code> 使用 Python 3.10 以上版本。<code>pangea</code> 指已安装配套分析引擎的命令行环境，也可在该环境使用 <code>python -m pangea_agent.cli.main</code>。桌面用户可以直接走界面，无须另装命令行工具。</p>
 <h3>四种分析共用的配置</h3>
 <p>新建分析时按 <a href="#file-templates-analysis-task-input-json">任务字段示例</a> 对照界面填写。这个片段用于解释字段，不能直接提交给 <code>runs create</code>。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 <code>depth</code> 在引擎支持时可选模型复审，速度型 <code>speed</code> 不启用该项。目标按界面可选项选产品行为或接口契约。</p>
-<p>在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
-</details><p><strong>用途和入口</strong>　新建分析选 <code>risk-analysis</code>。在风险流程绑定可用 Skill、MCP，并按需指定 DTS、CodeHub 两个角色。服务必须在本流程选择的 MCP 中。输入可带问题单、MR、历史缺陷与覆盖率。使用 <a href="#file-templates-analysis-task-input-json">任务片段</a> 填真实数据。输出包括风险排查计划、检查记录、风险证据与验证建议。</p>
+<p>模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
+</details><p><strong>用途和入口</strong>　新建分析选 <code>risk-analysis</code>。需要在线读单或查看 MR 时，在「设置 → 流程绑定 → 风险分析服务映射」选择 DTS 和 CodeHub 对应的 MCP 服务。输入可带问题单、MR、历史缺陷与覆盖率。使用 <a href="#file-templates-analysis-task-input-json">任务片段</a> 填真实数据。输出包括风险排查计划、检查记录、风险证据与验证建议。</p>
 <p><strong>验证与交付</strong>　按异常回滚、时序并发、资源生命周期、内存问题分辨证据。对“超时未归还”先检查当前版本是否已有一次性清理，再看晚到回调是否重复归还。读单失败标明证据缺失，不能把旧问题等同现版本缺陷。交付问题单与修复证据、当前路径、排除条件、可执行验证或打桩需求。见 Agent <code>rubrics/builtin/scene_risk_blueprint.md</code>、<code>risk_v2_schema.py</code>。</p>
 </section>
 <section id="ana-07" data-group="ana" data-code="ANA-07" data-title="ANA-07 DTS 问题单查询"><div class="eyebrow"><a href="#ana">分析与覆盖率</a> / ANA-07</div><h1>DTS 问题单查询</h1><div class="access open">开放扩展</div><details><summary>本章共用规则与源码位置</summary><h1>分析与覆盖率接入</h1>
@@ -1271,8 +1265,8 @@ pangea assets query-coverage --data-root &quot;$data&quot; --coverage-skill-root
 <p>源码定位用下列仓库前缀。Desktop 指 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，Companion 指 <code>dsh-pangea/plugins/dsh-pangea-companion/src/</code>，Agent 指 <code>pangea-agent/src/pangea_agent/</code>。示例命令在本套件根目录执行。<code>python</code> 使用 Python 3.10 以上版本。<code>pangea</code> 指已安装配套分析引擎的命令行环境，也可在该环境使用 <code>python -m pangea_agent.cli.main</code>。桌面用户可以直接走界面，无须另装命令行工具。</p>
 <h3>四种分析共用的配置</h3>
 <p>新建分析时按 <a href="#file-templates-analysis-task-input-json">任务字段示例</a> 对照界面填写。这个片段用于解释字段，不能直接提交给 <code>runs create</code>。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 <code>depth</code> 在引擎支持时可选模型复审，速度型 <code>speed</code> 不启用该项。目标按界面可选项选产品行为或接口契约。</p>
-<p>在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
-</details><p><strong>用途和入口</strong>　为风险分析提供按单号只读查询。照 <a href="#file-templates-extensions-mcp_stdio-py">MCP 服务模板</a> 开发，注册后在风险分析流程将该服务映射到 DTS 读单。任务填写 <code>dts_context.dts_ids</code>，单号可换行或逗号分隔。宿主提供角色和服务名，实际工具名及参数由服务的 <code>tools/list</code> 声明。模板中的 <code>read_ticket</code> 是演示名。</p>
+<p>模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
+</details><p><strong>用途和入口</strong>　为风险分析提供按单号只读查询。照 <a href="#file-templates-extensions-mcp_stdio-py">MCP 服务模板</a> 开发，注册后在「风险分析服务映射」中将该服务映射到「DTS 读单」。任务填写 <code>dts_context.dts_ids</code>，单号可换行或逗号分隔。宿主提供角色和服务名，实际工具名及参数由服务的 <code>tools/list</code> 声明。模板中的 <code>read_ticket</code> 是演示名。</p>
 <p><strong>调用与验证</strong>　先用 <a href="#file-examples-extensions-requests-jsonl">请求序列</a> 查 <code>DTS00000001</code> 和 <code>DTS00000002</code>，应区分命中、未命中。生产实现需替换演示单号规则和数据源，建议返回单号、标题、现象、触发、根因、修复、模块与 MR 链接。无权限、超时分别报错，避免折成查无此单。任务规划时检查实际调用及证据引用，失败可使用已导入的历史记录并写明缺口。交付服务源码、输入输出定义、脱敏回执和角色映射。见 Desktop <code>analysis-extensions.js</code>、Companion <code>source-first-acp.js</code>、Agent <code>rubrics/builtin/scene_risk_blueprint.md</code>。</p>
 </section>
 <section id="ana-08" data-group="ana" data-code="ANA-08" data-title="ANA-08 CodeHub MR 差异查询"><div class="eyebrow"><a href="#ana">分析与覆盖率</a> / ANA-08</div><h1>CodeHub MR 差异查询</h1><div class="access open">开放扩展</div><details><summary>本章共用规则与源码位置</summary><h1>分析与覆盖率接入</h1>
@@ -1280,7 +1274,7 @@ pangea assets query-coverage --data-root &quot;$data&quot; --coverage-skill-root
 <p>源码定位用下列仓库前缀。Desktop 指 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，Companion 指 <code>dsh-pangea/plugins/dsh-pangea-companion/src/</code>，Agent 指 <code>pangea-agent/src/pangea_agent/</code>。示例命令在本套件根目录执行。<code>python</code> 使用 Python 3.10 以上版本。<code>pangea</code> 指已安装配套分析引擎的命令行环境，也可在该环境使用 <code>python -m pangea_agent.cli.main</code>。桌面用户可以直接走界面，无须另装命令行工具。</p>
 <h3>四种分析共用的配置</h3>
 <p>新建分析时按 <a href="#file-templates-analysis-task-input-json">任务字段示例</a> 对照界面填写。这个片段用于解释字段，不能直接提交给 <code>runs create</code>。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 <code>depth</code> 在引擎支持时可选模型复审，速度型 <code>speed</code> 不启用该项。目标按界面可选项选产品行为或接口契约。</p>
-<p>在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
+<p>模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
 </details><p><strong>用途和入口</strong>　把风险分析的 CodeHub 角色映射到提供 MR 差异的 MCP。可沿用 <a href="#file-templates-extensions-mcp_stdio-py">MCP 服务模板</a> 的协议层，重写工具描述、参数、返回 Schema 和查询方法。先确认内部授权范围及项目标识。此角色只读变更，团队知识库的仓库同步及投稿另行配置。</p>
 <p><strong>调用示例</strong>　任务取 <a href="#file-templates-analysis-task-input-json">示例</a> 中的 <code>dts_context.mr_urls</code>，每行一个真实 MR 链接。建议工具收 <code>mr_url</code>，返回项目、MR 编号、基线和目标提交、文件路径、增删片段、是否截断与后续游标。字段为服务设计建议，PANGEA 没有为所有服务固定方法名。返回前核对所查项目与请求一致，分片时保持同一修订版。</p>
 <p><strong>验证与交付</strong>　选一个已知 MR，逐文件核对修复前后条件。空差异、权限不足、版本变化和截断分别给回执。未取得正文时保留未决与原因。交付服务、样例、分页记录、引用的文件和提交。见 Desktop <code>flow-bindings.js</code>、Companion <code>workbench-api.js</code>、Agent <code>dts_patterns.py</code> 的 <code>freeze_dts_context</code>。</p>
@@ -1290,7 +1284,7 @@ pangea assets query-coverage --data-root &quot;$data&quot; --coverage-skill-root
 <p>源码定位用下列仓库前缀。Desktop 指 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，Companion 指 <code>dsh-pangea/plugins/dsh-pangea-companion/src/</code>，Agent 指 <code>pangea-agent/src/pangea_agent/</code>。示例命令在本套件根目录执行。<code>python</code> 使用 Python 3.10 以上版本。<code>pangea</code> 指已安装配套分析引擎的命令行环境，也可在该环境使用 <code>python -m pangea_agent.cli.main</code>。桌面用户可以直接走界面，无须另装命令行工具。</p>
 <h3>四种分析共用的配置</h3>
 <p>新建分析时按 <a href="#file-templates-analysis-task-input-json">任务字段示例</a> 对照界面填写。这个片段用于解释字段，不能直接提交给 <code>runs create</code>。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 <code>depth</code> 在引擎支持时可选模型复审，速度型 <code>speed</code> 不启用该项。目标按界面可选项选产品行为或接口契约。</p>
-<p>在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
+<p>模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
 </details><p><strong>用途和入口</strong>　风险分析的“DTS 真实案例反哺”支持离线故障拓扑卡。普通缺陷文档及审核见 <a href="#data-03">DATA-03</a>。将内网导出映射为 <a href="#file-examples-analysis-dts-json">DTS 数组</a>，在离线 DTS 文件导入处选择文件。支持 JSON、CSV、XLSX、MD、TXT、diff、patch。命令行可复用 ANA-01 的临时数据目录。</p>
 <pre class="powershell"><code>pangea dts-patterns ingest --data-root &quot;$data&quot; --path examples/analysis/dts.json
 pangea dts-patterns list --data-root &quot;$data&quot;</code></pre>
@@ -1302,7 +1296,7 @@ pangea dts-patterns list --data-root &quot;$data&quot;</code></pre>
 <p>源码定位用下列仓库前缀。Desktop 指 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，Companion 指 <code>dsh-pangea/plugins/dsh-pangea-companion/src/</code>，Agent 指 <code>pangea-agent/src/pangea_agent/</code>。示例命令在本套件根目录执行。<code>python</code> 使用 Python 3.10 以上版本。<code>pangea</code> 指已安装配套分析引擎的命令行环境，也可在该环境使用 <code>python -m pangea_agent.cli.main</code>。桌面用户可以直接走界面，无须另装命令行工具。</p>
 <h3>四种分析共用的配置</h3>
 <p>新建分析时按 <a href="#file-templates-analysis-task-input-json">任务字段示例</a> 对照界面填写。这个片段用于解释字段，不能直接提交给 <code>runs create</code>。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 <code>depth</code> 在引擎支持时可选模型复审，速度型 <code>speed</code> 不启用该项。目标按界面可选项选产品行为或接口契约。</p>
-<p>在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
+<p>模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
 </details><p><strong>用途和入口</strong>　新建分析 → 分析资料 → 测试工具代码。选择已登记工具仓中的目录（例如 <code>cli</code>，展开后验证 <code>cli/session.py</code> 在清单中），按 <a href="#file-templates-analysis-task-input-json">示例</a> 的 <code>test_tool_sources=[{repo_id,paths}]</code> 独立预览，确认匹配数。这里给分析 Agent 查操作方法，选择文件不会执行工具，也不会扩大被测源码范围。</p>
 <p><strong>验证与交付</strong>　以 <code>cli/session.py</code> 为例，说明实际存在的命令、参数、运行位置、版本前提、观测和清理，并引用文件位置。将共用说明的真实记录编号关联到用例。工具只能查询时，标注无法制造超时。若文件变动使预览过期，重新预览以获取 <code>test_tool_preview_id</code> 与 <code>expected_test_tool_revision</code>。交付所选路径、版本、操作说明和用例关联。见 Companion <code>repositories/scope.js</code>、<code>source-first-acp.js</code>，Agent <code>inventory/test_tool_sources.py</code>。</p>
 </section>
@@ -1311,7 +1305,7 @@ pangea dts-patterns list --data-root &quot;$data&quot;</code></pre>
 <p>源码定位用下列仓库前缀。Desktop 指 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，Companion 指 <code>dsh-pangea/plugins/dsh-pangea-companion/src/</code>，Agent 指 <code>pangea-agent/src/pangea_agent/</code>。示例命令在本套件根目录执行。<code>python</code> 使用 Python 3.10 以上版本。<code>pangea</code> 指已安装配套分析引擎的命令行环境，也可在该环境使用 <code>python -m pangea_agent.cli.main</code>。桌面用户可以直接走界面，无须另装命令行工具。</p>
 <h3>四种分析共用的配置</h3>
 <p>新建分析时按 <a href="#file-templates-analysis-task-input-json">任务字段示例</a> 对照界面填写。这个片段用于解释字段，不能直接提交给 <code>runs create</code>。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 <code>depth</code> 在引擎支持时可选模型复审，速度型 <code>speed</code> 不启用该项。目标按界面可选项选产品行为或接口契约。</p>
-<p>在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
+<p>模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
 </details><p><strong>用途和入口</strong>　先登记各仓库，再在新建分析选择一个主仓和关联仓。参考 <a href="#file-templates-analysis-task-input-json">任务片段</a>，<code>repository=queue-core</code>，<code>source_scope=["src/queue"]</code>，<code>related_repositories=["queue-client"]</code>。使用 <code>behavior-test-v2</code> 和 <code>repository-local-v1</code>，引擎须声明关联仓能力。关联仓使用已登记的名称，不填本机路径、主仓名称或重复值。</p>
 <p><strong>验证与交付</strong>　保留源码范围预览、主仓和关联仓修订记录。以客户端调用与核心函数各一处为例，核对报告能按仓库还原调用关系。重名文件不得任意选一个。增量任务若拒绝更换关联仓，保留基线，另建任务验证新范围。交付仓库清单、版本与跨仓证据。见 Companion <code>pangea-api.js</code> 的 <code>relatedRepositoryFields</code>、<code>workbench-api.js</code> 与 <code>repositories/scope.js</code>。</p>
 </section>
@@ -1320,7 +1314,7 @@ pangea dts-patterns list --data-root &quot;$data&quot;</code></pre>
 <p>源码定位用下列仓库前缀。Desktop 指 <code>pangea-desktop/rc4/plugins/dsh-pangea-product/</code>，Companion 指 <code>dsh-pangea/plugins/dsh-pangea-companion/src/</code>，Agent 指 <code>pangea-agent/src/pangea_agent/</code>。示例命令在本套件根目录执行。<code>python</code> 使用 Python 3.10 以上版本。<code>pangea</code> 指已安装配套分析引擎的命令行环境，也可在该环境使用 <code>python -m pangea_agent.cli.main</code>。桌面用户可以直接走界面，无须另装命令行工具。</p>
 <h3>四种分析共用的配置</h3>
 <p>新建分析时按 <a href="#file-templates-analysis-task-input-json">任务字段示例</a> 对照界面填写。这个片段用于解释字段，不能直接提交给 <code>runs create</code>。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 <code>depth</code> 在引擎支持时可选模型复审，速度型 <code>speed</code> 不启用该项。目标按界面可选项选产品行为或接口契约。</p>
-<p>在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
+<p>模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop <code>analysis-extensions.js</code>、<code>flow-bindings.js</code>，Companion <code>analysis-scenes.js</code>、<code>workbench-api.js</code>，Agent <code>analysis_scenarios.py</code>。</p>
 </details><p><strong>用途和入口</strong>　从资产库已批准历史缺陷提炼可复用检查项，或用引擎导入 <a href="#file-templates-analysis-methodology-json">方法论候选模板</a>。按 <a href="#file-schemas-ana-methodology-schema-json">候选 Schema</a> 准备 UTF-8 JSON。将 <code>source_item_ids</code> 替换为真实已批准缺陷的完整候选键 <code>&lt;asset_id&gt;:&lt;item_id&gt;</code>（取 <code>candidate_id</code>），不能使用资产编号或 DTS 单号代替。更新生成时间和适用条件，在同一份数据目录执行。</p>
 <pre class="powershell"><code>pangea methodologies import --data-root &quot;$data&quot; --input templates/analysis/methodology.json
 pangea methodologies list --data-root &quot;$data&quot; --status candidate</code></pre>
@@ -3130,11 +3124,11 @@ D:\Demo\mcp-env\Scripts\python.exe -m pip check</code></pre>
 <p><strong>交付</strong>　填 <a href="#file-templates-acceptance-md">验收记录</a>，附首个失败点、最小复现、预期、实际、已做恢复和未验证项。隔离副本上重验同一操作，失败时保留结果，避免覆盖原证据。见 <a href="#help">分症状排查</a>。来源 dsh-pangea <code>plugins/dsh-pangea-companion/src/diagnostic-bundle.js</code> 和 <code>client.js</code>。</p>
 </section>
 <section id="file-baseline-json" data-group="files" data-title="baseline.json"><div class="eyebrow"><a href="#files">附件目录</a></div><h2>baseline.json</h2><pre><code>{
-  &quot;version&quot;: &quot;5.0.9&quot;,
+  &quot;version&quot;: &quot;5.0.10&quot;,
   &quot;branch&quot;: &quot;langgraph&quot;,
-  &quot;desktop&quot;: &quot;933fd2cd68c768aa8ac1cdb39c1425481fd23dbf&quot;,
+  &quot;desktop&quot;: &quot;01ddb628252169d45c98211479455140f2161b13&quot;,
   &quot;components&quot;: {
-    &quot;dshPangea&quot;: &quot;063252cb4487c4ab672bebded8883178ad6d15a2&quot;,
+    &quot;dshPangea&quot;: &quot;be638f8f728546cf57b3f18420c24af1dc0f7a49&quot;,
     &quot;pangeaAgent&quot;: &quot;ba61d31e498d8eedccb7b99b8e4cb6b83ae5faf4&quot;,
     &quot;pangeaVerify&quot;: &quot;7ea30e247910ce08acf82060d6fe9b700f740e52&quot;
   }
@@ -7577,7 +7571,7 @@ for (const path of [&#x27;templates/extensions/triage-note&#x27;, &#x27;examples
     assert.ok(row.coverage)
     const value = bindingPatch({flow:&#x27;coverage-query&#x27;, binding:{skill:row.key}}, [row], {})
     assert.equal(resolveCoverage({entries:[row], policy:{value}, unavailable:{}}).root, folder)
-    for (const flow of [&#x27;module-analysis&#x27;, &#x27;branch-analysis&#x27;, &#x27;coverage-analysis&#x27;]) {
+    for (const flow of [&#x27;module-analysis&#x27;, &#x27;branch-analysis&#x27;, &#x27;coverage-analysis&#x27;, &#x27;risk-analysis&#x27;]) {
       assert.throws(() =&gt; bindingPatch({flow, binding:{skills:[row.key], mcp:[], required:[]}}, [row], {}))
     }
   }
@@ -7586,6 +7580,14 @@ for (const path of [&#x27;templates/extensions/triage-note&#x27;, &#x27;examples
 const raw = {serverName:&#x27;ticket-demo&#x27;, command:&#x27;python&#x27;, args:[&#x27;-I&#x27;, &#x27;-B&#x27;, join(kit,&#x27;templates/extensions/mcp_stdio.py&#x27;)], transport:&#x27;stdio&#x27;}
 const row = {name:raw.serverName, state:&#x27;on&#x27;, raw}
 assert.equal(forwardingReason(row), &#x27;&#x27;)
+const service = {kind:&#x27;mcp&#x27;,name:row.name,id:&#x27;demo-id&#x27;,eligible:true,enabled:true}
+catalogKeys([service])
+const flow = &#x27;risk-analysis&#x27;
+const binding = {dts:service.key, codehub:&#x27;&#x27;}
+const saved = bindingPatch({flow,binding},[service],{}).flowBindings[0]
+assert.equal(saved.dts, service.id)
+assert.equal(saved.codehub, &#x27;&#x27;)
+assert.throws(() =&gt; bindingPatch({flow, binding:{...binding,mcp:[service.key]}},[service],{}))
 assert.ok(forwardingReason({...row, raw:{...raw, cwd:kit}}))
 console.log(&#x27;Source checks passed. No platform or device calls.&#x27;)
 </code></pre></section>

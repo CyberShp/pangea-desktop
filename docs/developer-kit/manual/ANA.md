@@ -8,7 +8,7 @@
 
 新建分析时按 [任务字段示例](../templates/analysis/task-input.json) 对照界面填写。这个片段用于解释字段，不能直接提交给 `runs create`。实际仓库、可选模型、来源和预览回执由宿主获取。主仓选定后预览源码，确认实际文件再开始。标准型 `depth` 在引擎支持时可选模型复审，速度型 `speed` 不启用该项。目标按界面可选项选产品行为或接口契约。
 
-在「设置 → 流程绑定」按场景单独配置。必需 MCP 加载失败会阻断启动，可选 MCP 失败应记录缺失证据。恢复原任务沿用已保存扩展版本。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop `analysis-extensions.js`、`flow-bindings.js`，Companion `analysis-scenes.js`、`workbench-api.js`，Agent `analysis_scenarios.py`。
+模块、分支、风险和覆盖率分析由平台管理，新任务不加载通用 Skill、MCP 或旧必需项。风险分析可单独映射 DTS 和 CodeHub 服务，服务不可用时记录缺失证据。恢复原任务仍核对原快照中的扩展版本及必需项。变更服务地址或脚本后，用新任务验收。交付时保留场景、版本、目标、主仓和范围、所用资产编号、Run 编号以及一条能从结果追到来源的证据。共享源码为 Desktop `analysis-extensions.js`、`flow-bindings.js`，Companion `analysis-scenes.js`、`workbench-api.js`，Agent `analysis_scenarios.py`。
 
 <a id="ana-01"></a>
 
@@ -86,7 +86,7 @@ pangea assets query-coverage --data-root "$data" --coverage-skill-root "$skill" 
 
 **接入级别** 配置支持
 
-**用途和入口**　新建分析选择 `module-analysis`，关注完整业务路径，允许 MCP，暂未开放自定义 Skill。将示例中的场景改为此值，去掉 `dts_context`。选择 [需求](../templates/analysis/requirement.md) 和 [设计](../templates/analysis/design.md) 资产，覆盖率可选。预期得到结构化流程、业务用例和有依据的轻量风险。
+**用途和入口**　新建分析选择 `module-analysis`，关注完整业务路径。将示例中的场景改为此值，去掉 `dts_context`。选择 [需求](../templates/analysis/requirement.md) 和 [设计](../templates/analysis/design.md) 资产，覆盖率可选。预期得到结构化流程、业务用例和有依据的轻量风险。
 
 **验证与交付**　以关闭请求为例，核对正常、超时和恢复路径是否连通，用例能否观测恢复。无依据的风险可保留未决。源码预览为空先确认主仓和目录。交付流程、用例及相应源码引用。见 Agent `rubrics/builtin/scene_module.md`、`flow_schema.py`。
 
@@ -96,7 +96,7 @@ pangea assets query-coverage --data-root "$data" --coverage-skill-root "$skill" 
 
 **接入级别** 配置支持
 
-**用途和入口**　新建分析选择 `branch-analysis`，输入业务条件、状态和顺序的关注范围，可选覆盖率和 MCP。自定义 Skill 暂未开放。示例问题为“正常响应、先超时后回调、重复回调各如何影响名额”。输出应包含业务分支、覆盖说明、用例和未能验证的条件。该场景无正式风险账本要求。
+**用途和入口**　新建分析选择 `branch-analysis`，输入业务条件、状态和顺序的关注范围，可选覆盖率。示例问题为“正常响应、先超时后回调、重复回调各如何影响名额”。输出应包含业务分支、覆盖说明、用例和未能验证的条件。该场景无正式风险账本要求。
 
 **验证与交付**　每个分支给出触发条件、操作、可观察结果和用例编号。预期的超时返回本身不算缺陷。做不到延迟回调时写清缺少的环境能力。交付分支到用例的对照及缺口。见 Agent `rubrics/builtin/scene_branch.md`、`rubrics/builtin/scene_branch_review.md`。
 
@@ -106,7 +106,7 @@ pangea assets query-coverage --data-root "$data" --coverage-skill-root "$skill" 
 
 **接入级别** 配置支持
 
-**用途和入口**　新建分析选 `coverage-analysis`，至少选一份有效覆盖率输入，可由查询、文件或已有资产提供。分析阶段只开放自定义 MCP。查询用 Skill 绑定在 ANA-01。任务输出为匹配诊断、补测用例和无法直接覆盖的原因。
+**用途和入口**　新建分析选 `coverage-analysis`，至少选一份有效覆盖率输入，可由查询、文件或已有资产提供。查询用 Skill 单独绑定，见 ANA-01。任务输出为匹配诊断、补测用例和无法直接覆盖的原因。
 
 **验证与交付**　用样例 `src/single/q000.c` 的 `release_0` 对照真实或合成源码。路径优先精确匹配，其次后缀匹配。跨仓同名有多个候选时保留歧义。行和查询分支按文件、行号定位，平台分支号不可代替源码分支标识。只将主责范围内可唯一定位的真实缺口列入补测，未知计数单列。交付资产来源、匹配和歧义记录、补测步骤与重新测量计划。验证恢复未更换资产。见 Agent `coverage_diagnostics.py`、`documents/coverage.py`、`rubrics/builtin/scene_coverage.md`。
 
@@ -116,7 +116,7 @@ pangea assets query-coverage --data-root "$data" --coverage-skill-root "$skill" 
 
 **接入级别** 配置支持
 
-**用途和入口**　新建分析选 `risk-analysis`。在风险流程绑定可用 Skill、MCP，并按需指定 DTS、CodeHub 两个角色。服务必须在本流程选择的 MCP 中。输入可带问题单、MR、历史缺陷与覆盖率。使用 [任务片段](../templates/analysis/task-input.json) 填真实数据。输出包括风险排查计划、检查记录、风险证据与验证建议。
+**用途和入口**　新建分析选 `risk-analysis`。需要在线读单或查看 MR 时，在「设置 → 流程绑定 → 风险分析服务映射」选择 DTS 和 CodeHub 对应的 MCP 服务。输入可带问题单、MR、历史缺陷与覆盖率。使用 [任务片段](../templates/analysis/task-input.json) 填真实数据。输出包括风险排查计划、检查记录、风险证据与验证建议。
 
 **验证与交付**　按异常回滚、时序并发、资源生命周期、内存问题分辨证据。对“超时未归还”先检查当前版本是否已有一次性清理，再看晚到回调是否重复归还。读单失败标明证据缺失，不能把旧问题等同现版本缺陷。交付问题单与修复证据、当前路径、排除条件、可执行验证或打桩需求。见 Agent `rubrics/builtin/scene_risk_blueprint.md`、`risk_v2_schema.py`。
 
@@ -126,7 +126,7 @@ pangea assets query-coverage --data-root "$data" --coverage-skill-root "$skill" 
 
 **接入级别** 开放扩展
 
-**用途和入口**　为风险分析提供按单号只读查询。照 [MCP 服务模板](../templates/extensions/mcp_stdio.py) 开发，注册后在风险分析流程将该服务映射到 DTS 读单。任务填写 `dts_context.dts_ids`，单号可换行或逗号分隔。宿主提供角色和服务名，实际工具名及参数由服务的 `tools/list` 声明。模板中的 `read_ticket` 是演示名。
+**用途和入口**　为风险分析提供按单号只读查询。照 [MCP 服务模板](../templates/extensions/mcp_stdio.py) 开发，注册后在「风险分析服务映射」中将该服务映射到「DTS 读单」。任务填写 `dts_context.dts_ids`，单号可换行或逗号分隔。宿主提供角色和服务名，实际工具名及参数由服务的 `tools/list` 声明。模板中的 `read_ticket` 是演示名。
 
 **调用与验证**　先用 [请求序列](../examples/extensions/requests.jsonl) 查 `DTS00000001` 和 `DTS00000002`，应区分命中、未命中。生产实现需替换演示单号规则和数据源，建议返回单号、标题、现象、触发、根因、修复、模块与 MR 链接。无权限、超时分别报错，避免折成查无此单。任务规划时检查实际调用及证据引用，失败可使用已导入的历史记录并写明缺口。交付服务源码、输入输出定义、脱敏回执和角色映射。见 Desktop `analysis-extensions.js`、Companion `source-first-acp.js`、Agent `rubrics/builtin/scene_risk_blueprint.md`。
 

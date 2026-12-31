@@ -1,9 +1,9 @@
 {
-  "version": "5.0.9",
+  "version": "5.0.10",
   "branch": "langgraph",
-  "desktop": "933fd2cd68c768aa8ac1cdb39c1425481fd23dbf",
+  "desktop": "01ddb628252169d45c98211479455140f2161b13",
   "components": {
-    "dshPangea": "063252cb4487c4ab672bebded8883178ad6d15a2",
+    "dshPangea": "be638f8f728546cf57b3f18420c24af1dc0f7a49",
     "pangeaAgent": "ba61d31e498d8eedccb7b99b8e4cb6b83ae5faf4",
     "pangeaVerify": "7ea30e247910ce08acf82060d6fe9b700f740e52"
   }
